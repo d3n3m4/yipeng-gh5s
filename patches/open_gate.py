@@ -1,12 +1,19 @@
 """
-Dynamic Open Gate 3:2 (3744x2496) / Anamorphic 4:3 (3328x2496) / optional Square 1:1 (2496x2496)
-across ALL 3 System Frequencies (23.98p NTSC, 24.00p Cinema, 25.00p PAL) + Dual Playback + StartEnc resize.
+Dynamic aspect modes: 3:2 (3744x2496) / Anamorphic 4:3 (3328x2496) / optional Square 1:1 (2496x2496)
+/ optional Open Gate (3680x2496, 99.2% of the sensor) across ALL 3 System Frequencies
+(23.98p NTSC, 24.00p Cinema, 25.00p PAL) + Dual Playback + StartEnc resize.
+
+Naming: "Open Gate" is reserved for the full-sensor mode (`enable_full_og`, CLI `--enable-open-gate`).
+The 3:2 mode reads 3840x2560 (86% of the sensor, widest 3:2 inside the MFT image circle) and is
+NOT an open gate. The module/function/label names (`open_gate`, `apply_open_gate`, `get_og_mode`,
+`G_OG_*`) are historical and kept for API stability.
 
 How Dual-Aspect Switching Works on the Camera:
   When `dual_aspect=True` (default), the GH5S's persistent Aspect Ratio setting ([0x05fcf000 + 0xd0])
   controls which geometry is used in 10-bit 4:2:2 4K/A modes (23.98p / 24.00p / 25.00p):
     - 4:3 (0x0100) -> 3328x2496 (stock 4:3 Anamorphic, 3680x2760 sensor crop, 4:3 LV/OSD)
-    - 3:2 (0x0200) or 16:9 (0x0300) -> 3744x2496 (Open Gate 3:2, 3840x2560 sensor crop, 3:2 LV/OSD)
+    - 3:2 (0x0200) or 16:9 (0x0300) -> 3744x2496 (3:2, 3840x2560 sensor crop, 3:2 LV/OSD)
+    - 16:9 (0x0300, when `enable_full_og=True`) -> 3680x2496 (Open Gate, 4080x2768 sensor crop, 3:2 LV/OSD)
     - 1:1 (0x0400, when `enable_1x1=True`) -> 2496x2496 (Square 1:1, 2752x2752 sensor crop, 1:1 LV/OSD)
 
 Safety Isolation:
@@ -40,6 +47,7 @@ from .common import (
     G_ACTIVE_A4K_W,
     G_CONFIG_FLAGS,
     G_OG_CODE_BASE,
+    G_PHOTO_RAW_WH,
     G_VIDEO_MENU_BASE,
     PB2_CAVE_BASE,
     PROG_DATA_DELTA,
@@ -131,17 +139,19 @@ SPS_W_ADDRS = (0x07375714, 0x07375B34, 0x07381C5C, 0x073825BC)
 
 def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[str, int]]:
     """
-    Build all dynamic Open Gate / Dual-Aspect Thumb-2 cave handlers in `program`.
+    Build all dynamic aspect-mode (3:2 / 4:3 / 1:1 / Open Gate) Thumb-2 cave handlers in `program`.
 
     Mode code returned by `get_og_mode`:
-      0 -> 4:3  (3328 x 2496, crop 3680x2760, ExTele 3328x2496, LV 0x11e, OSD 0x100, HDMI 4:3)
-      1 -> 3:2  (3744 x 2496, crop 3840x2560, ExTele 3840x2560, LV 0x21b, OSD 0x200, HDMI 3:2)
-      2 -> 1:1  (2496 x 2496, crop 2752x2752, ExTele 2752x2752, LV 0x416, OSD 0x400, HDMI 1:1)
+      0 -> 4:3       (3328 x 2496, crop 3680x2760, ExTele 3328x2496, LV 0x11e, OSD 0x100, HDMI 4:3)
+      1 -> 3:2       (3744 x 2496, crop 3840x2560, ExTele 3840x2560, LV 0x21b, OSD 0x200, HDMI 3:2)
+      2 -> 1:1       (2496 x 2496, crop 2752x2752, ExTele 2752x2752, LV 0x416, OSD 0x400, HDMI 1:1)
+      3 -> Open Gate (3680 x 2496, crop 4080x2768, ExTele 4080x2768, LV 0x21b, OSD 0x200, HDMI 3:2)
+           Activated when Aspect Ratio == 16:9 (0x0300) and G_CONFIG_FLAGS bit5 (enable_full_og) == 1.
     """
     tb = ThumbBuilder(base_va)
 
     # -----------------------------------------------------------------------
-    # Helper 0: get_og_mode() -> r0 in {0, 1, 2} (preserves r1..r12, 8B stack aligned!)
+    # Helper 0: get_og_mode() -> r0 in {0, 1, 2, 3} (preserves r1..r12, 8B stack aligned!)
     # -----------------------------------------------------------------------
     tb.align4()
     tb.label("get_og_mode")
@@ -154,22 +164,29 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.ldrh(2, 2, 0)                    # [0x05fcf0d0]: 0x100=4:3, 0x200=3:2, 0x300=16:9, 0x400=1:1
     tb.cmp_w(2, 0x0100)
     tb.b("mode_ret_4x3", cond="eq")
+    tb.cmp_w(2, 0x0300)
+    tb.b("mode_chk_full_og", cond="eq")
     tb.cmp_w(2, 0x0400)
     tb.b("mode_ret_3x2", cond="ne")
     tb.tst_imm(1, 1)                    # bit0 = enable_1x1
     tb.b("mode_ret_3x2", cond="eq")
     tb.movs(0, 2)                       # 1:1 Square
     tb.pop([1, 2, 3], pc=True)
+    tb.label("mode_chk_full_og")
+    tb.tst_imm(1, 32)                   # bit5 = enable_full_og (Open Gate 4080x2768 -> 3680x2496)
+    tb.b("mode_ret_3x2", cond="eq")
+    tb.movs(0, 3)                       # Open Gate (99.2% of the sensor)
+    tb.pop([1, 2, 3], pc=True)
     tb.label("mode_ret_4x3")
     tb.movs(0, 0)                       # 4:3 Anamorphic
     tb.pop([1, 2, 3], pc=True)
     tb.label("mode_fixed_3x2")
     tb.label("mode_ret_3x2")
-    tb.movs(0, 1)                       # 3:2 Open Gate
+    tb.movs(0, 1)                       # 3:2
     tb.pop([1, 2, 3], pc=True)
 
     # -----------------------------------------------------------------------
-    # Helper 1: get_og_width() -> r0 in {3328, 3744, 2496} (preserves r1..r12, 8B aligned!)
+    # Helper 1: get_og_width() -> r0 in {3328, 3744, 2496, 3680} (preserves r1..r12, 8B aligned!)
     # -----------------------------------------------------------------------
     tb.align4()
     tb.label("get_og_width")
@@ -178,6 +195,8 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.cbz(0, "w_4x3")
     tb.cmp_imm(0, 2)
     tb.b("w_1x1", cond="eq")
+    tb.cmp_imm(0, 3)
+    tb.b("w_full_og", cond="eq")
     tb.movw(0, 3744)
     tb.pop([1], pc=True)
     tb.label("w_4x3")
@@ -185,6 +204,9 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.pop([1], pc=True)
     tb.label("w_1x1")
     tb.movw(0, 2496)
+    tb.pop([1], pc=True)
+    tb.label("w_full_og")
+    tb.movw(0, 3680)
     tb.pop([1], pc=True)
 
     # -----------------------------------------------------------------------
@@ -214,7 +236,60 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.pop([1, 2, 3], pc=True)
 
     # -----------------------------------------------------------------------
-    # Hook 1: ISP Normal A4K crop (0x061c3382 -> stores W to [r4], H in r0, b 0x061c33ce)
+    # Helper 2b: is_r11_target_a4k(r0=r11) -> r0=1 if 4K/A video (Panasonic's 0x062a969c:
+    # r11 in {19,20,21,52,53,54} — critically includes r11==20 used by 24.00p CINEMA!).
+    # Preserves r2..r12! Excludes Still Photo, UHD, C4K, FHD, and 4K Photo (16,17,50,51).
+    # -----------------------------------------------------------------------
+    tb.align4()
+    tb.label("is_r11_target_a4k")
+    tb.b_w(0x062A969C)                  # tail-call stock is_a4k_video(r11)!
+
+    # -----------------------------------------------------------------------
+    # Helper 2c: is_video_mode() -> r0=1 if Creative Video / Movie REC / Movie LiveView, 0 if Still Photo.
+    # Replaces 0x061C3B40 (which only checks UHD/4K-Photo and returns 0 in 4K/A!).
+    # Checks: 0x061F76BA() (Video mode/RecArea==Video) || 0x0613B7A2() (Movie REC) || [0x0861E78C]==2.
+    # Preserves r2..r12, strictly 8B stack aligned!
+    # -----------------------------------------------------------------------
+    tb.align4()
+    tb.label("is_video_mode")
+    tb.push([1], lr=True)               # 2 regs = 8B aligned
+    tb.bl(0x061F76BA)                   # 1 in Creative Video M / Video framing, 0 in Still Photo
+    tb.cmp_imm(0, 0)
+    tb.b("ivm_yes", cond="ne")
+    tb.bl(0x0613B7A2)                   # 1 while Movie REC is active
+    tb.cmp_imm(0, 0)
+    tb.b("ivm_yes", cond="ne")
+    tb.mov32(1, 0x0861E78C)             # [0x0861E684 + 264]: 2 == Movie pipeline
+    tb.ldrb(0, 1, 0)
+    tb.cmp_imm(0, 2)
+    tb.b("ivm_yes", cond="eq")
+    tb.movs(0, 0)
+    tb.pop([1], pc=True)
+    tb.label("ivm_yes")
+    tb.movs(0, 1)
+    tb.pop([1], pc=True)
+
+    # -----------------------------------------------------------------------
+    # Hook 1a: ISP Normal 10-bit A4K intercept (bl @ 0x061c3352, BEFORE r11 is overwritten
+    # and BEFORE r5==1 [3840x2560] / r5==2 [4016x2256] branches can bypass Open Gate!)
+    # -----------------------------------------------------------------------
+    tb.align4()
+    tb.label("isp_normal_a4k_intercept")
+    tb.push([0], lr=True)               # save r0 ([sp,#4]) & lr (8B stack aligned!)
+    tb.mov_reg(0, 11)
+    tb.bl("is_r11_target_a4k")
+    tb.cbz(0, "norm_a4k_fallback")
+    tb.bl("is_video_mode")              # 1=Video (Creative Video / REC), 0=Still Photo (preserves r4..r11)
+    tb.cbz(0, "norm_a4k_fallback")
+    tb.pop([0], lr=True)                # restore exact 0x061c3246 stack frame
+    tb.b("isp_crop_normal")
+    tb.label("norm_a4k_fallback")
+    tb.pop([0], lr=True)
+    tb.b_w(0x062A9EA6)                  # tail-call stock 0x062a9ea6(ctx)
+
+    # -----------------------------------------------------------------------
+    # Hook 1b: ISP Normal A4K crop (stores W to [r4], H in r0, b 0x061c33ce)
+    # `crop_n_4x3` is also hooked directly at 0x061c3382 for Still Photo Full RAW coexistence!
     # -----------------------------------------------------------------------
     tb.align4()
     tb.label("isp_crop_normal")
@@ -222,11 +297,30 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.cbz(0, "crop_n_4x3")
     tb.cmp_imm(0, 2)
     tb.b("crop_n_1x1", cond="eq")
+    tb.cmp_imm(0, 3)
+    tb.b("crop_n_full_og", cond="eq")
     tb.movw(0, 3840)                    # 3:2 full multi-aspect sensor field
     tb.str_(0, 4, 0)
     tb.movw(0, 2560)
     tb.b_w(0x061C33CE)
     tb.label("crop_n_4x3")
+    # If optional --photo-full-raw populated G_PHOTO_RAW_WH and we are in Still Photo mode
+    # (is_video_mode() == 0), use its (W, H) while keeping Video 4K/A 4:3 exact stock (3680x2760)!
+    tb.mov32(1, G_PHOTO_RAW_WH)
+    tb.ldrh(2, 1, 0)
+    tb.movw(3, 0xFFFF)
+    tb.cmp_reg(2, 3)
+    tb.b("crop_n_4x3_stock", cond="eq")
+    tb.cbz(2, "crop_n_4x3_stock")
+    tb.bl("is_video_mode")              # 1=Video, 0=Still Photo (r4 preserved!)
+    tb.cmp_imm(0, 0)
+    tb.b("crop_n_4x3_stock", cond="ne")
+    tb.mov32(1, G_PHOTO_RAW_WH)
+    tb.ldrh(0, 1, 0)                    # Photo Full RAW W (4016 or 4080)
+    tb.str_(0, 4, 0)
+    tb.ldrh(0, 1, 2)                    # Photo Full RAW H (2760 or 2768)
+    tb.b_w(0x061C33CE)
+    tb.label("crop_n_4x3_stock")
     tb.movw(0, 3680)                    # stock 4:3
     tb.str_(0, 4, 0)
     tb.movw(0, 2760)
@@ -236,9 +330,30 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.str_(0, 4, 0)
     tb.movw(0, 2752)
     tb.b_w(0x061C33CE)
+    tb.label("crop_n_full_og")
+    tb.movw(0, 4080)                    # Open Gate: 16x16-aligned sensor field (4080x2768, 99.2% of IMX294)
+    tb.str_(0, 4, 0)
+    tb.movw(0, 2768)
+    tb.b_w(0x061C33CE)
 
     # -----------------------------------------------------------------------
-    # Hook 2: ISP ExTele A4K crop (0x061c329a -> stores W to [r4], H in r0, b 0x061c33ce)
+    # Hook 2a: ISP ExTele/LiveView 10-bit A4K intercept (bl @ 0x061c3288; r0==r11 on entry).
+    # Intercepts BEFORE r5==1/2/3 branches so Open Gate is never hijacked, while leaving
+    # 4K Photo (0x061c327a -> 0x061c328e) and 8-bit 50p/60p (r11==20) 100% stock!
+    # -----------------------------------------------------------------------
+    tb.align4()
+    tb.label("isp_extele_a4k_intercept")
+    tb.push([0], lr=True)               # save r0 (r11) & lr (8B stack aligned!)
+    tb.bl("is_r11_target_a4k")
+    tb.cbz(0, "extele_a4k_fallback")
+    tb.pop([0], lr=True)                # restore exact 0x061c3246 stack frame
+    tb.b("isp_crop_extele")
+    tb.label("extele_a4k_fallback")
+    tb.pop([0], lr=True)
+    tb.b_w(0x062A969C)                  # tail-call stock 0x062a969c(r11)
+
+    # -----------------------------------------------------------------------
+    # Hook 2b: ISP ExTele A4K crop (stores W to [r4], H in r0, b 0x061c33ce)
     # -----------------------------------------------------------------------
     tb.align4()
     tb.label("isp_crop_extele")
@@ -246,6 +361,8 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.cbz(0, "crop_e_4x3")
     tb.cmp_imm(0, 2)
     tb.b("crop_e_1x1", cond="eq")
+    tb.cmp_imm(0, 3)
+    tb.b("crop_e_full_og", cond="eq")
     tb.movw(0, 3840)                    # 3:2 full multi-aspect FOV in LiveView/ExTele
     tb.str_(0, 4, 0)
     tb.movw(0, 2560)
@@ -260,6 +377,36 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.str_(0, 4, 0)
     tb.movw(0, 2752)
     tb.b_w(0x061C33CE)
+    tb.label("crop_e_full_og")
+    tb.movw(0, 4080)                    # Open Gate: 16x16-aligned sensor field in LiveView/ExTele
+    tb.str_(0, 4, 0)
+    tb.movw(0, 2768)
+    tb.b_w(0x061C33CE)
+
+    # -----------------------------------------------------------------------
+    # Hook 2c: Saturating unsigned-underflow guards for 0x061c4424 (`4016 - W`, `2760 - H`)
+    # Prevents `UDIV` unsigned wrap (~2.14B offset) whenever W > 4016 or H > 2760 (e.g. 4080x2768).
+    # -----------------------------------------------------------------------
+    tb.align4()
+    tb.label("clamp_x_4488")
+    tb.cmp_reg(12, 4)                   # cmp r12 (4016), r4 (W)
+    tb.b("clamp_x_zero", cond="lo")
+    tb.hw(0xEBAC, 0x0104)               # sub.w r1, r12, r4
+    tb.b_w(0x061C448C)
+    tb.label("clamp_x_zero")
+    tb.movs(1, 0)
+    tb.b_w(0x061C448C)
+
+    tb.align4()
+    tb.label("clamp_y_449a")
+    tb.lsls_imm(5, 5, 1)                # lsls r5, r5, #1 (stock 0x061c449c)
+    tb.cmp_reg(7, 3)                    # cmp r7 (2760), r3 (H)
+    tb.b("clamp_y_zero", cond="lo")
+    tb.hw(0x1AF9)                       # subs r1, r7, r3 (stock 0x061c449a)
+    tb.b_w(0x061C449E)
+    tb.label("clamp_y_zero")
+    tb.movs(1, 0)
+    tb.b_w(0x061C449E)
 
     # -----------------------------------------------------------------------
     # Hook 3: ISP RAW->YC clamp W (called via `bl` at 0x062dff2a; r0 IS LIVE!)
@@ -427,23 +574,25 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
 
     tb.label("sync_is_a4k10")
     # r4 = index 0..7 into desc_table (0,1 = 29.97p; 2..7 = 23.98p / 25.00p / 24.00p)
-    tb.bl("get_og_mode")                # r0 = mode (0=4:3, 1=3:2, 2=1:1)
-    # Safety guard: if 29.97p (r4 < 2) and mode == 1 (3744 > L5.1), require allow_2997p (bit1)
+    tb.bl("get_og_mode")                # r0 = mode (0=4:3, 1=3:2, 2=1:1, 3=Open Gate)
+    # Safety guard: if 29.97p (r4 < 2) and mode in {1 (3744), 3 (3680)} (> L5.1 MB/s), require allow_2997p (bit1)
     tb.cmp_imm(4, 2)
     tb.b("sync_mode_ok", cond="hs")
-    tb.cmp_imm(0, 1)
-    tb.b("sync_mode_ok", cond="ne")
+    tb.tst_imm(0, 1)                    # odd modes (1=3:2, 3=Open Gate) exceed L5.1 MB/s at 29.97p
+    tb.b("sync_mode_ok", cond="eq")
     tb.mov32(1, G_CONFIG_FLAGS)
     tb.ldr(1, 1, 0)
     tb.tst_imm(1, 2)                    # bit1 = allow_2997p
     tb.b("sync_mode_ok", cond="ne")
-    tb.movs(0, 0)                       # clamp 29.97p 3:2 -> safe 4:3 (3328)
+    tb.movs(0, 0)                       # clamp 29.97p 3:2 / Open Gate -> safe 4:3 (3328)
 
     tb.label("sync_mode_ok")
-    # Convert mode -> r5 = W (3328 / 3744 / 2496)
+    # Convert mode -> r5 = W (3328 / 3744 / 2496 / 3680)
     tb.cbz(0, "sync_w_4x3")
     tb.cmp_imm(0, 2)
     tb.b("sync_w_1x1", cond="eq")
+    tb.cmp_imm(0, 3)
+    tb.b("sync_w_full_og", cond="eq")
     tb.movw(5, 3744)
     tb.b("sync_have_w")
     tb.label("sync_w_4x3")
@@ -451,6 +600,9 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.b("sync_have_w")
     tb.label("sync_w_1x1")
     tb.movw(5, 2496)
+    tb.b("sync_have_w")
+    tb.label("sync_w_full_og")
+    tb.movw(5, 3680)
 
     tb.label("sync_have_w")
     # Publish active width W to shared G_ACTIVE_A4K_W (cached; flushed via Spinlock-#24 CleanDCacheAll below)
@@ -621,16 +773,17 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
 
 def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, int]]:
     """
-    Build postboot2 ARM32 + Thumb-2 dual-mode & 3-aspect playback cave at 0x076EE000.
-    Accepts 3328x2496 (4:3), 3744x2496 (3:2), and 2496x2496 (1:1) simultaneously!
+    Build postboot2 ARM32 + Thumb-2 dual-mode & 4-aspect playback cave at 0x076EE000.
+    Accepts 3328x2496 (4:3), 3744x2496 (3:2), 3680x2496 (Open Gate), and 2496x2496 (1:1) simultaneously!
     """
     # Part 1: ARM32 handlers (0x076EE000..)
     ab = ArmBuilder(base_va)
 
-    # 1) pb2_size_code (hooked from 0x0720c62c): pure 7-insn leaf (r0=W, r1=H) -> size_code==5
+    # 1) pb2_size_code (hooked from 0x0720c62c): pure leaf (r0=W, r1=H) -> size_code==5
     ab.label("pb2_size_code")
     ab.cmp_imm(0, 3328)
     ab.cmp_imm(0, 3744, cond="ne")
+    ab.cmp_imm(0, 3680, cond="ne")
     ab.cmp_imm(0, 2496, cond="ne")
     ab.cmp_imm(1, 2496, cond="eq")
     ab.mov_imm(0, 5, cond="eq")
@@ -648,6 +801,7 @@ def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, in
     ab.mov32(4, G_ACTIVE_A4K_W)
     ab.ldr(3, 4, 0)                     # r3 = W from program
     ab.cmp_imm(3, 3744)
+    ab.cmp_imm(3, 3680, cond="ne")
     ab.cmp_imm(3, 3328, cond="ne")
     ab.cmp_imm(3, 2496, cond="ne")
     ab.b("sel_valid_w", cond="eq")
@@ -668,11 +822,13 @@ def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, in
     assert thumb_base % 4 == 0
     tb = ThumbBuilder(thumb_base)
 
-    # 3) pb2_isp_sync (hooked from 0x06ff4c7e): r0=W -> accept {3328, 3744, 2496} -> 0x06ff4c9e (H==2496 -> 0x9c)
+    # 3) pb2_isp_sync (hooked from 0x06ff4c7e): r0=W -> accept {3328, 3744, 3680, 2496} -> 0x06ff4c9e (H==2496 -> 0x9c)
     tb.label("pb2_isp_sync")
     tb.cmp_w(0, 3328)
     tb.b("sync_hit", cond="eq")
     tb.cmp_w(0, 3744)
+    tb.b("sync_hit", cond="eq")
+    tb.cmp_w(0, 3680)
     tb.b("sync_hit", cond="eq")
     tb.cmp_w(0, 2496)
     tb.b("sync_hit", cond="eq")
@@ -680,12 +836,14 @@ def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, in
     tb.label("sync_hit")
     tb.b_w(0x06FF4C9E)
 
-    # 4) pb2_4k_tag (hooked from 0x07017ff2): r2=W -> accept {3328, 3744, 2496} -> 0x07018070 (H==2496 -> tag 0xc)
+    # 4) pb2_4k_tag (hooked from 0x07017ff2): r2=W -> accept {3328, 3744, 3680, 2496} -> 0x07018070 (H==2496 -> tag 0xc)
     tb.align4()
     tb.label("pb2_4k_tag")
     tb.cmp_w(2, 3328)
     tb.b("tag_hit", cond="eq")
     tb.cmp_w(2, 3744)
+    tb.b("tag_hit", cond="eq")
+    tb.cmp_w(2, 3680)
     tb.b("tag_hit", cond="eq")
     tb.cmp_w(2, 2496)
     tb.b("tag_hit", cond="eq")
@@ -695,13 +853,15 @@ def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, in
 
     # 5) pb2_play_box (hooked from 0x07001e76): r0=W, r1=H
     #    3328x2496 -> 1440x1080 (4:3, 0x07001ebe)
-    #    3744x2496 -> 1620x1080 (3:2, 0x07001eb8)
+    #    3744x2496 / 3680x2496 -> 1620x1080 (3:2 / Open Gate, 0x07001eb8)
     #    2496x2496 -> 1080x1080 (1:1, 0x07001e92)
     tb.align4()
     tb.label("pb2_play_box")
     tb.cmp_w(0, 3328)
     tb.b("play_4x3", cond="eq")
     tb.cmp_w(0, 3744)
+    tb.b("play_3x2", cond="eq")
+    tb.cmp_w(0, 3680)
     tb.b("play_3x2", cond="eq")
     tb.cmp_w(0, 2496)
     tb.b("play_1x1", cond="eq")
@@ -723,13 +883,15 @@ def build_pb2_og_cave(base_va: int = PB2_CAVE_BASE) -> tuple[bytes, dict[str, in
 
     # 6) pb2_mov_thumb (hooked from 0x071f1380): r1=W, r0=H
     #    3328x2496 -> 320x240 (4:3, 0x071f13ba)
-    #    3744x2496 -> 352x240 (3:2, 0x071f13dc)
+    #    3744x2496 / 3680x2496 -> 352x240 (3:2 / Open Gate 1.474:1, 0x071f13dc)
     #    2496x2496 -> 240x240 (1:1, 0x071f13ac)
     tb.align4()
     tb.label("pb2_mov_thumb")
     tb.cmp_w(1, 3328)
     tb.b("th_4x3", cond="eq")
     tb.cmp_w(1, 3744)
+    tb.b("th_3x2", cond="eq")
+    tb.cmp_w(1, 3680)
     tb.b("th_3x2", cond="eq")
     tb.cmp_w(1, 2496)
     tb.b("th_1x1", cond="eq")
@@ -838,6 +1000,7 @@ def apply_open_gate(
     *,
     dual_aspect: bool = True,
     enable_1x1: bool = False,
+    enable_full_og: bool = False,
     allow_2997p: bool = False,
     longg_bitrate: int = 200,
     alli_bitrate: int = 400,
@@ -846,8 +1009,8 @@ def apply_open_gate(
     video_menu_aspect: bool = True,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """
-    Install the full dynamic Open Gate 3:2 / Anamorphic 4:3 (/ Square 1:1) patch set
-    across 23.98p NTSC, 24.00p Cinema, and 25.00p PAL.
+    Install the dynamic 3:2 / Anamorphic 4:3 (/ Square 1:1 / Open Gate 4080x2768->3680x2496)
+    patch set across 23.98p NTSC, 24.00p Cinema, and 25.00p PAL.
     """
     assert longg_bitrate in LONGG_BITRATE_CHOICES, f"Unsupported longg_bitrate: {longg_bitrate}"
     assert alli_bitrate in ALLI_BITRATE_CHOICES, f"Unsupported alli_bitrate: {alli_bitrate}"
@@ -859,13 +1022,14 @@ def apply_open_gate(
         | (4 if longg_bitrate != 150 else 0)
         | (8 if dual_aspect else 0)
         | (16 if scale_all_4k else 0)
+        | (32 if enable_full_og else 0)
         | ((longg_bitrate & 0xFFF) << 8)
         | ((alli_bitrate & 0xFFF) << 20)
     )
     ps.add_cave_bytes(
         G_ACTIVE_A4K_W,
         struct.pack("<II", 0, cfg_flags),
-        "Shared Open Gate runtime state + config flags",
+        "Shared aspect-mode runtime state + config flags",
         MODULE,
     )
 
@@ -874,16 +1038,21 @@ def apply_open_gate(
 
     # 2. Program cave + all 11 dynamic hooks
     prog_code, prog_labels = build_program_og_cave(G_OG_CODE_BASE)
-    ps.add_cave_bytes(G_OG_CODE_BASE, prog_code, "program dynamic Open Gate / Dual-Aspect cave", MODULE)
+    ps.add_cave_bytes(G_OG_CODE_BASE, prog_code, "program dynamic aspect-mode cave", MODULE)
 
-    # Hook 1 & 2: ISP Sensor Crop (Normal & ExTele)
-    ps.add_bytes(0x061C3382, thumb_movw(0, 3680), thumb_b_w(0x061C3382, prog_labels["isp_crop_normal"]),
-                 "ISP crop normal A4K -> dynamic", MODULE)
-    ps.add_bytes(0x061C329A, thumb_movw(0, 3328), thumb_b_w(0x061C329A, prog_labels["isp_crop_extele"]),
-                 "ISP crop ExTele A4K -> dynamic", MODULE)
-    # Full 3:2 LiveView FOV when r5==1 (3504x2336 -> 3840x2560, does not affect 4:3 r5==0 or 1:1 r5==3!)
-    ps.add_bytes(0x061C32A6, thumb_movw(0, 3504), thumb_movw(0, 3840), "ExTele r5==1 3:2 FOV W (3840)", MODULE)
-    ps.add_bytes(0x061C32AC, thumb_movw(0, 2336), thumb_movw(0, 2560), "ExTele r5==1 3:2 FOV H (2560)", MODULE)
+    # Hook 1 & 2: ISP Sensor Crop (Normal & ExTele 10-bit A4K intercepts + 4:3 Photo coexistence + 4424 clamp)
+    ps.add_bytes(0x061C3352, thumb_bl(0x061C3352, 0x062A9EA6),
+                 thumb_bl(0x061C3352, prog_labels["isp_normal_a4k_intercept"]),
+                 "ISP crop normal 10-bit A4K intercept (before r5==1/2)", MODULE)
+    ps.add_bytes(0x061C3382, thumb_movw(0, 3680), thumb_b_w(0x061C3382, prog_labels["crop_n_4x3"]),
+                 "ISP crop 4:3 fallback (Photo Full RAW coexistence / 50p-60p stock)", MODULE)
+    ps.add_bytes(0x061C3288, thumb_bl(0x061C3288, 0x062A969C),
+                 thumb_bl(0x061C3288, prog_labels["isp_extele_a4k_intercept"]),
+                 "ISP crop ExTele 10-bit A4K intercept (preserves 4K Photo & 50p/60p)", MODULE)
+    ps.add_bytes(0x061C4488, bytes.fromhex("aceb0401"), thumb_b_w(0x061C4488, prog_labels["clamp_x_4488"]),
+                 "ISP 0x061c4424 saturating X-offset clamp (4016 - W)", MODULE)
+    ps.add_bytes(0x061C449A, bytes.fromhex("f91a6d00"), thumb_b_w(0x061C449A, prog_labels["clamp_y_449a"]),
+                 "ISP 0x061c4424 saturating Y-offset clamp (2760 - H)", MODULE)
 
     # Hook 3 & 4: ISP RAW->YC active clamp + YC output W (0x061b71d0 MUST use b.w because LR=120 is live!)
     ps.add_bytes(0x062DFF2A, thumb_movw(4, 3328), thumb_bl(0x062DFF2A, prog_labels["isp_clamp_w"]),

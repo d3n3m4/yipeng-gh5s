@@ -26,11 +26,13 @@ PB2_CAVE_BASE = 0x076EE000
 PB2_CAVE_END = 0x076F1000   # 12 KiB reserved inside 200 KiB trailing padding
 
 # Shared runtime state inside PROG_CAVE (readable from both `program` and `postboot2`!)
-G_ACTIVE_A4K_W = 0x06AA1000   # u32: active 4K/A width (0=default, 3328, 3744, 2496)
-G_CONFIG_FLAGS = 0x06AA1004   # u32: bit0=1x1, bit1=2997p, bit2=longg_mod, bit3=dual_aspect, bit4=all4k, [8:19]=longg_M, [20:31]=alli_M
+G_ACTIVE_A4K_W = 0x06AA1000   # u32: active 4K/A width (0=default, 3328, 3744, 2496, 3680)
+G_CONFIG_FLAGS = 0x06AA1004   # u32: bit0=1x1, bit1=2997p, bit2=longg_mod, bit3=dual_aspect, bit4=all4k, bit5=open_gate (full sensor), [8:19]=longg_M, [20:31]=alli_M
+G_PHOTO_RAW_WH = 0x06AA1008   # u32: optional Still Photo 4:3 Full RAW (H<<16)|W (0xFFFFFFFF when disabled)
 G_LPCM_CODE_BASE = 0x06AA1010
 G_OG_CODE_BASE = 0x06AA1140
 G_VIDEO_MENU_BASE = 0x06AA1800  # 288B: relocated 35-item Motion Picture menu (incl. Aspect Ratio 0x000c)
+G_PHOTO_RAW_CODE_BASE = 0x06AA1A00  # standalone Still Photo Full RAW ISP crop guard (inside 0x06AA1000..0x06AA2000)
 
 # Permanent firmware rollback unlock (only written in UPD flash builds, NEVER in RAM tests)
 SD_ROLLBACK_FLAG_VA = 0x0603801A

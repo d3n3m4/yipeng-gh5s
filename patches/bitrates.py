@@ -256,7 +256,7 @@ def apply_bitrate_scaling(
     include_2997p: bool = True,
 ) -> None:
     """
-    Apply GAIA hardware RC bitrate scaling to 10-bit 4K/A (Open Gate / Anamorphic),
+    Apply GAIA hardware RC bitrate scaling to 10-bit 4K/A (3:2 / Open Gate / Anamorphic),
     and optionally to standard 10-bit C4K (4096x2160) & UHD 4K (3840x2160) when `scale_all_4k=True`.
     """
     assert longg_bitrate in LONGG_BITRATE_CHOICES

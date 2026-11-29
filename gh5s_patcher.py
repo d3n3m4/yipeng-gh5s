@@ -3,11 +3,16 @@
 GH5S Pro Mod — Modular Firmware Patcher & Volatile RAM Tester for Panasonic Lumix DC-GH5S (V2.5).
 
 Features:
-  --open-gate         Dynamic Open Gate 3:2 (3744x2496) <-> Anamorphic 4:3 (3328x2496) across
+  --aspect-modes      Dynamic 3:2 (3744x2496) <-> Anamorphic 4:3 (3328x2496) across
                       23.98p (NTSC), 24.00p (Cinema), and 25.00p (PAL) + Video Menu Aspect Ratio
-                      + Dual Playback + Green Stripe Fix.
+                      + Dual Playback + Green Stripe Fix. 3:2 reads 3840x2560 (86% of the sensor,
+                      widest 3:2 inside the MFT image circle).
+                      (Formerly --open-gate: still accepted, with a deprecation warning.)
   --fixed-3x2         Lock 10-bit 4K/A to 3:2 (3744x2496) instead of switching via Aspect Ratio menu.
-  --enable-1x1        Also enable Square 1:1 (2496x2496) Open Gate when Aspect Ratio == 1:1.
+  --enable-1x1        Also enable Square 1:1 (2496x2496) when Aspect Ratio == 1:1.
+  --enable-open-gate  Map Aspect Ratio == 16:9 to Open Gate: 99.2% of the sensor
+                      (4080x2768 16x16 sensor field -> 3680x2496 10-bit 4:2:2, ratio 1.474:1).
+                      Requires --aspect-modes. (Alias: --enable-full-og.)
   --allow-2997p       [Experimental] Allow 3744x2496 at 29.97p (1.09M MB/s > H.264 L5.1).
   --sd-profile P      SD card speed preset: v30-eco (100M/200M), v30 (150M/200M),
                       v60 (200M/400M, default), v90 (250M/500M, experimental).
@@ -16,7 +21,7 @@ Features:
   --scale-all-4k      Also apply LongGOP/ALL-I bitrate scaling to C4K (4096x2160) & UHD 4K (3840x2160).
   --lpcm24-menu       Unlock native 16-bit / 24-bit LPCM menu toggle (XLR Mic Adaptor Setting)
                       for internal & 3.5mm mics without DMW-XLR1 (preserves real XLR1 & 16-bit Wind Cut).
-  --gh7-extras        Unlock Video Guide Line / Aspect Marker inside 3:2 Open Gate & 4:3 Anamorphic.
+  --gh7-extras        Unlock Video Guide Line / Aspect Marker inside 3:2, Open Gate & 4:3 Anamorphic.
   --playback-fix-only Apply ONLY the in-camera green vertical stripe playback fix (42 B in postboot2).
 
 Execution Modes:
@@ -74,7 +79,7 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
         or args.scale_all_4k
     )
     resolved_br: tuple[int, int] | None = None
-    if args.open_gate or bitrate_requested:
+    if args.aspect_modes or bitrate_requested:
         resolved_br = resolve_bitrates(
             sd_profile=args.sd_profile or "v60",
             longg_bitrate=args.longg_bitrate,
@@ -83,13 +88,14 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
 
     if args.lpcm24_menu:
         apply_lpcm24_menu(ps)
-    if args.open_gate:
+    if args.aspect_modes:
         assert resolved_br is not None
         longg_mbps, alli_mbps = resolved_br
         apply_open_gate(
             ps,
             dual_aspect=not args.fixed_3x2,
             enable_1x1=args.enable_1x1,
+            enable_full_og=args.enable_open_gate,
             allow_2997p=args.allow_2997p,
             longg_bitrate=longg_mbps,
             alli_bitrate=alli_mbps,
@@ -113,7 +119,7 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
 
     if not ps.patches:
         raise SystemExit(
-            "No patches generated. Pass --all, or combine --open-gate / --lpcm24-menu / --gh7-extras / --sd-profile."
+            "No patches generated. Pass --all, or combine --aspect-modes / --lpcm24-menu / --gh7-extras / --sd-profile."
         )
     return ps, resolved_br
 
@@ -122,14 +128,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="GH5S V2.5 Pro Mod — Patcher & Volatile RAM Tester")
 
     feat = ap.add_argument_group("Features")
-    feat.add_argument("--all", action="store_true", help="Enable --open-gate --lpcm24-menu --gh7-extras --enable-1x1")
-    feat.add_argument("--open-gate", action="store_true", help="Dynamic 4:3 (3328x2496) <-> 3:2 (3744x2496) Open Gate + Video Menu Aspect Ratio + Dual Playback + Green Stripe Fix")
+    feat.add_argument("--all", action="store_true", help="Enable --aspect-modes --lpcm24-menu --gh7-extras --enable-1x1")
+    feat.add_argument("--aspect-modes", action="store_true", help="Dynamic 4:3 (3328x2496) <-> 3:2 (3744x2496) + Video Menu Aspect Ratio + Dual Playback + Green Stripe Fix")
+    feat.add_argument("--open-gate", dest="legacy_open_gate", action="store_true", help="Deprecated alias of --aspect-modes (the 3:2 mode is not an open gate; see --enable-open-gate)")
     feat.add_argument("--fixed-3x2", action="store_true", help="Use fixed 3:2 (3744x2496) instead of Aspect Ratio menu switching")
     feat.add_argument("--no-video-menu-aspect", action="store_true", help="Do not add Aspect Ratio directly into the Motion Picture menu tab")
     feat.add_argument("--enable-1x1", action="store_true", help="Enable 1:1 Square (2496x2496) when Aspect Ratio == 1:1")
+    feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.2%% of the sensor (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
     feat.add_argument("--allow-2997p", action="store_true", help="[Experimental] Enable 3744x2496 on 29.97p (exceeds H.264 L5.1)")
     feat.add_argument("--lpcm24-menu", action="store_true", help="Native 16-bit / 24-bit LPCM toggle via unlocked XLR Mic Adaptor menu")
-    feat.add_argument("--gh7-extras", action="store_true", help="Unlock Video Guide Line / Aspect Marker in Open Gate & Anamorphic")
+    feat.add_argument("--gh7-extras", action="store_true", help="Unlock Video Guide Line / Aspect Marker in 3:2, Open Gate & Anamorphic")
     feat.add_argument("--playback-fix-only", action="store_true", help="Only apply the 42B in-camera playback green stripe fix")
 
     br = ap.add_argument_group("Bitrate & SD Card Profiles")
@@ -137,7 +145,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--sd-profile",
         choices=tuple(SD_PROFILES.keys()),
         default=None,
-        help="SD card preset: v30-eco (100M/200M), v30 (150M/200M), v60 (200M/400M, default with --open-gate), v90 (250M/500M)",
+        help="SD card preset: v30-eco (100M/200M), v30 (150M/200M), v60 (200M/400M, default with --aspect-modes), v90 (250M/500M)",
     )
     br.add_argument(
         "--longg-bitrate",
@@ -188,8 +196,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--version-hex", default="0x0260", help="UPD version u16 hex (default: 0x0260 = V2.6)")
 
     args = ap.parse_args(argv)
+    if args.legacy_open_gate:
+        print(
+            "WARNING: --open-gate is deprecated, renamed --aspect-modes (dynamic 3:2 / 4:3). "
+            "The 3:2 mode reads 86% of the sensor and is not an open gate; "
+            "for the full-sensor mode add --enable-open-gate.",
+            file=sys.stderr,
+        )
+        args.aspect_modes = True
+    if args.enable_open_gate and not (args.aspect_modes or args.all):
+        ap.error("--enable-open-gate requires --aspect-modes (or --all)")
     if args.all:
-        args.open_gate = True
+        args.aspect_modes = True
         args.lpcm24_menu = True
         args.gh7_extras = True
         args.enable_1x1 = True
@@ -206,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  TOTAL           : {len(ps.patches):4d} halfwords")
     if resolved_br is not None:
         lg, ai = resolved_br
-        scope = "4K/A + C4K + UHD 4K" if args.scale_all_4k else "4K/A (Open Gate / Anamorphic)"
+        scope = "4K/A + C4K + UHD 4K" if args.scale_all_4k else "4K/A (3:2 / Open Gate / Anamorphic)"
         prof = args.sd_profile or "v60"
         print(f"  BITRATES ({prof:7s}): LongGOP={lg}M ({lg/8:.1f} MB/s), ALL-I={ai}M ({ai/8:.1f} MB/s) [{scope}]")
 

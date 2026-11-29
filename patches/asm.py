@@ -234,8 +234,11 @@ class ThumbBuilder:
         self.raw(thumb_cmp_w(rn, val))
 
     def cmp_reg(self, rn: int, rm: int) -> None:
-        assert 0 <= rn <= 7 and 0 <= rm <= 7
-        self.hw(0x4280 | (rm << 3) | rn)
+        assert 0 <= rn <= 14 and 0 <= rm <= 14
+        if rn <= 7 and rm <= 7:
+            self.hw(0x4280 | (rm << 3) | rn)
+        else:
+            self.hw(0x4500 | ((rn & 8) << 4) | (rm << 3) | (rn & 7))
 
     def subs_imm8(self, rd: int, imm8: int) -> None:
         assert 0 <= rd <= 7 and 0 <= imm8 <= 0xFF

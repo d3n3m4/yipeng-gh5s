@@ -362,38 +362,42 @@ def run_ram_action(
         passive = [p for p in ps.patches if _is_passive(p)]
         hooks = [p for p in ps.patches if not _is_passive(p)]
 
-        # 1. Stage all passive caves/data in cached memory (fast, zero live-code risk; flushed in op80 Step A!)
-        w_passive = 0
-        for idx, p in enumerate(passive, 1):
-            target_val = p.new_u16 if apply_mode else p.old_u16
-            if live_cached[p.addr] != target_val:
-                _write_u16_cached(r, p.addr, target_val, allowed)
-                w_passive += 1
-            if idx % 350 == 0 or idx == len(passive):
-                print(f"  [{action.upper()} CAVES/DATA] {idx}/{len(passive)} ({w_passive} staged)", flush=True)
+        def _stage_passive() -> None:
+            w_passive = 0
+            for idx, p in enumerate(passive, 1):
+                target_val = p.new_u16 if apply_mode else p.old_u16
+                if live_cached[p.addr] != target_val:
+                    _write_u16_cached(r, p.addr, target_val, allowed)
+                    w_passive += 1
+                if idx % 350 == 0 or idx == len(passive):
+                    print(f"  [{action.upper()} CAVES/DATA] {idx}/{len(passive)} ({w_passive} staged)", flush=True)
 
-        # 2. Write IRQ-disabled atomic hook installer + packed hook table into dead 0xFF cave (cached + uncached)
+        def _exec_atomic(tbl_bytes: bytes, label: str) -> None:
+            for off in range(0, len(atomic_code), 2):
+                _write_u16_both(r, ATOMIC_CODE_VA + off, struct.unpack_from("<H", atomic_code, off)[0], allowed=None)
+            for off in range(0, len(tbl_bytes), 2):
+                _write_u16_both(r, ATOMIC_TBL_VA + off, struct.unpack_from("<H", tbl_bytes, off)[0], allowed=None)
+            print(f"  [{action.upper()} ATOMIC] {label} ({len(atomic_code)} B installer + {len(tbl_bytes)} B table).", flush=True)
+            try:
+                for off in range(0, len(stub_atomic), 2):
+                    _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", stub_atomic, off)[0], allowed=None)
+                rep = _send_16(r, _build_16_req(0x80, 0, 0))
+                print(f"  [ATOMIC-OP80] {label} + L1/L2/I-cache flush OK (reply={rep[:6].hex()})", flush=True)
+            finally:
+                for off in range(0, len(orig_stub), 2):
+                    _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", orig_stub, off)[0], allowed=None)
+                print("  [CLEANUP] Original postboot5 op80 stub restored.", flush=True)
+
         hook_tbl = _pack_hook_table(hooks, apply_mode=apply_mode)
-        for off in range(0, len(atomic_code), 2):
-            _write_u16_both(r, ATOMIC_CODE_VA + off, struct.unpack_from("<H", atomic_code, off)[0], allowed=None)
-        for off in range(0, len(hook_tbl), 2):
-            _write_u16_both(r, ATOMIC_TBL_VA + off, struct.unpack_from("<H", hook_tbl, off)[0], allowed=None)
-        print(
-            f"  [{action.upper()} ATOMIC] Loaded {len(atomic_code)} B installer + "
-            f"{len(hook_tbl)} B hook table ({len(hooks)} halfwords).",
-            flush=True,
-        )
-
-        # 3. Execute ONE atomic op80: flush caves -> IRQs-OFF hook install -> flush L1/L2 + I-cache invalidate!
-        try:
-            for off in range(0, len(stub_atomic), 2):
-                _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", stub_atomic, off)[0], allowed=None)
-            rep = _send_16(r, _build_16_req(0x80, 0, 0))
-            print(f"  [ATOMIC-OP80] IRQ-disabled hook install + L1/L2/I-cache flush OK (reply={rep[:6].hex()})", flush=True)
-        finally:
-            for off in range(0, len(orig_stub), 2):
-                _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", orig_stub, off)[0], allowed=None)
-            print("  [CLEANUP] Original postboot5 op80 stub restored.", flush=True)
+        if apply_mode:
+            # APPLY order: stage passive caves/data FIRST (dead while unhooked), then install hooks atomically!
+            _stage_passive()
+            _exec_atomic(hook_tbl, f"Install {len(hooks)} hook halfwords")
+        else:
+            # RESTORE order: unhook atomically FIRST (so live code stops jumping into caves), then clear caves + flush!
+            _exec_atomic(hook_tbl, f"Restore {len(hooks)} hook halfwords")
+            _stage_passive()
+            _exec_atomic(struct.pack("<I", 0), "Flush restored caves/data to DRAM")
 
         # 4. Verify 100% of hooks + passive caves landed identically in BOTH cached & uncached DRAM!
         for p in hooks:

@@ -105,7 +105,7 @@ def test_caves_disasm() -> None:
     _assert_8b_stack_aligned(lpcm_lines, "lpcm24_menu")
     print(f"[PASS] lpcm24_menu cave: {len(lpcm_code)} B, {len(lpcm_lines)} Thumb-2 insns (strict 8B aligned), labels={sorted(lpcm_labels)}")
 
-    # 2. Program Open Gate cave (code ends right at `desc_table` label!)
+    # 2. Program aspect-mode cave (open_gate.py) (code ends right at `desc_table` label!)
     og_code, og_labels = build_program_og_cave(G_OG_CODE_BASE)
     code_end = og_labels["desc_table"] - G_OG_CODE_BASE
     og_lines = disasm_bytes(og_code[:code_end], "thumbv7a")
@@ -237,7 +237,9 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         ("og_v30_eco_full", dict(lpcm=True, og=True, dual=True, prof="v30-eco", sq=True, gh7=True)),
         ("og_v30_full", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, gh7=True)),
         ("og_v60_default_full", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, gh7=True)),
-        ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, gh7=True, all4k=True)),
+        ("og_v30_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True)),
+        ("og_v60_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, full_og=True, gh7=True)),
+        ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, full_og=True, gh7=True, all4k=True)),
         ("og_custom_300m_600m", dict(lpcm=True, og=True, dual=True, lg=300, ai=600, sq=True, gh7=True, all4k=True)),
         ("og_fixed_3x2_full", dict(lpcm=True, og=True, dual=False, prof="v60", sq=False, gh7=True)),
     ]
@@ -251,6 +253,7 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
                 ps,
                 dual_aspect=cfg["dual"],
                 enable_1x1=cfg["sq"],
+                enable_full_og=cfg.get("full_og", False),
                 longg_bitrate=lg,
                 alli_bitrate=ai,
                 scale_all_4k=cfg.get("all4k", False),
