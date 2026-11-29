@@ -159,7 +159,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         choices=tuple(PHOTO_FULL_RAW_PROFILES.keys()),
         metavar="RES",
-        help="[Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760 [11.1 MP]; optional: 4080x2768 [11.3 MP])",
+        help="[Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760 [11.1 MP]; optional: 4080x2760 [11.3 MP], 4080x2768 [11.3 MP])",
     )
     feat.add_argument("--playback-fix-only", action="store_true", help="Only apply the 42B in-camera playback green stripe fix")
 

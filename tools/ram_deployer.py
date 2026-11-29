@@ -28,6 +28,7 @@ from patches.asm import ThumbBuilder
 from patches.common import (
     G_ACTIVE_A4K_W,
     G_CONFIG_FLAGS,
+    G_PHOTO_RAW_WH,
     PB2_CAVE_BASE,
     PB2_CAVE_END,
     PB5_BASE,
@@ -294,6 +295,20 @@ def dump_live_status(r) -> None:
         print(f"  [LIVE] G_CONFIG_FLAGS            : 0x{cfg_flags:08x} ({flags_str})")
     else:
         print(f"  [LIVE] G_CONFIG_FLAGS            : 0x{cfg_flags:08x} (stock/unpatched)")
+    photo_wh = read_u32(r, G_PHOTO_RAW_WH)
+    if photo_wh not in (0, 0xFFFFFFFF):
+        print(f"  [LIVE] G_PHOTO_RAW_WH            : {photo_wh & 0xFFFF}x{(photo_wh >> 16) & 0xFFFF} (0x{photo_wh:08x})")
+    else:
+        print(f"  [LIVE] G_PHOTO_RAW_WH            : 0x{photo_wh:08x} (disabled)")
+    # Read Panasonic internal error log ring buffer (0x062A39F4 -> 10 words @ 0x08573FE4, last/max @ 0x081A71E4)
+    err_last = read_u32(r, 0x081A71E4)
+    err_max = read_u32(r, 0x081A71E8)
+    err_ring = [read_u32(r, 0x08573FE4 + 4 * i) for i in range(10)]
+    non_zero = [e for e in err_ring if e]
+    if non_zero or err_last or err_max:
+        print(f"  [LIVE] FW Error Log (0x062A39F4) : last={err_last} max={err_max} ring={err_ring}")
+    else:
+        print("  [LIVE] FW Error Log (0x062A39F4) : clean (all zeros)")
 
 
 def run_ram_action(
