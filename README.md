@@ -1,6 +1,6 @@
 # Yi Peng (`yipeng-gh5s`)
 
-Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)**: true **Open Gate (`4080×2768` → `3680×2496`, 99.3% of the sensor)**, dynamic **`3:2` (`3744×2496`)**, **`4:3` (`3328×2496`)**, and **`1:1` Square (`2496×2496`)** 10-bit 4:2:2 internal video, native **24-bit LPCM** without the XLR1 adapter, **SD bitrate profiles** (incl. V30-compatible **`200M ALL-I`** and V60 **`200M LongGOP / 400M ALL-I`**), **Video Guide Lines** in all aspect modes, and the **in-camera playback green-stripe fix**.
+Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)**: true **Open Gate Video (`4080×2768` → `3680×2496`, 99.3% of the sensor)**, **Full-Sensor Still Photo 14-bit RAW (`4080×2768` `.RW2`, `11.29 MP`, 99.3% of the sensor)**, dynamic **`3:2` (`3744×2496`)**, **`4:3` (`3328×2496`)**, and **`1:1` Square (`2496×2496`)** 10-bit 4:2:2 internal video, native **24-bit LPCM** without the XLR1 adapter, **SD bitrate profiles** (incl. V30-compatible **`200M ALL-I`** and V60 **`200M LongGOP / 400M ALL-I`**), **Video Guide Lines** in all aspect modes, and the **in-camera playback green-stripe fix**.
 
 ![Yi Peng GH5S 3:2 3744x2496 Low-Light Still](assets/yipeng_hero_3x2.jpg)
 *Unedited `3744×2496` `24p` 10-bit 4:2:2 `V-Log L` frame grab (V-Log L → Rec.709 preview) from a 58 GB / 51.8 min real-world night shoot (113 consecutive clips, 0 decode errors).*
@@ -78,6 +78,14 @@ Unlocks **`XLR Mic Adaptor Setting`** without spoofing DMW-XLR1 hardware detecti
 ### 4. Video Guide Line Unlock (`--gh7-extras`)
 Removes the stock `16:9`-only check (`0x06357248`) so Panasonic's built-in **Video Guide Line** (`2.39:1` / `2.35:1`, etc.) works in `3:2`, `Open Gate`, `4:3`, and `1:1`.
 
+### 5. Full-Sensor Still Photo 14-bit RAW (`--photo-full-raw`)
+Overrides the Still Photo **`4:3`** slot (`3680×2760`, `10.16 MP`) to capture **99.3% of the oversized IMX294CJK sensor** in native 14-bit (mechanical) and 12-bit (electronic) **`.RW2`** — matching Open Gate video (`1.90×` 35mm crop, `+11.2%` vs stock `4:3`, `+14.9%` vs stock `3:2`) while leaving **`3:2`**, **`16:9`**, **`1:1`**, and **4K/A `4:3` Video** 100% stock:
+
+* **Lifting Panasonic's `18.00 MiB` single-chunk DRAM cap (2 instructions):** At boot (`0x0618EBFC`), Panasonic slices free DRAM into `18.00 MiB` (`0x01200000`) chunks, and single-shot Still RAW DMA (`0x061ED8EE`) allocates from `Pool #2` (`Group 1`, `can_coalesce = 0`), causing any RAW `> 18.00 MiB` (`> ~10.3 MP`) to fail allocation. Redirecting `0x061ED95A` & `0x061ED956` to **`Pool #1`** (`Group 4`, `can_coalesce = 1`, already used inside `0x061ED8EE` up to `64.00 MiB`) unlocks full-sensor `19.72 MiB` 14-bit `.RW2` captures cleanly across single shots, `RAW+JPEG`, 12-bit `ESHTR`, and bursts.
+* **Automatic `.RW2` metadata & wide LiveView:** Panasonic's `postboot2` RW2 writer (`0x073E2758`) automatically emits the full `SensorWidth` (`4104`), `SensorHeight` (`2784`), and `SensorBorders` (`4080×2768`) directly from `0x069B4C60` / `0x069B4D00` with zero `postboot2` edits, while `G_PHOTO_RAW_WH` widens Still Photo `4:3` LiveView framing.
+* **Profiles:** `--photo-full-raw` defaults to **`4080x2768`** (`11.29 MP`, `4080×2784` in Darktable / `4104×2784` in LibRaw, zero Optical Black edges); optional **`4080x2760`** (`11.26 MP`) and **`4000x2760`** (`11.04 MP`).
+* **In-camera `RAW+JPEG` note:** In `RAW+JPEG` mode, the accompanying `.JPG` stays stock `3680×2760` (`4:3`) while the `.RW2` contains the full `4080×2768` (`11.29 MP`) sensor frame.
+
 ---
 
 ## Quick Start
@@ -93,10 +101,10 @@ export GH5S_FW_DIR=/path/to/GH5S_V25_decrypted
 python3 tests/test_offline.py
 
 # 3. Test safely in 100% volatile RAM first (USB Service Mode 04da:2370; remove battery 5s to revert)
-python3 gh5s_patcher.py --all --enable-open-gate --sd-profile v60 --ram-apply --confirm-ram-only
+python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --sd-profile v60 --ram-apply --confirm-ram-only
 
 # 4. Build roundtrip-verified GH5S_V26.bin + stock rollback GH5S_V27.bin (use --sd-profile v30 for UHS-I V30)
-python3 gh5s_patcher.py --all --enable-open-gate --sd-profile v60 \
+python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --sd-profile v60 \
   --orig-fw /path/to/GH5S_V25.bin \
   --key-file /path/to/gh5s_aes5_key.bin \
   --aes5-lib /path/to/libpana_aes5.so \
@@ -117,7 +125,8 @@ python3 gh5s_patcher.py --all --enable-open-gate --sd-profile v60 \
 | Feature / Profile | Offline | Hardware Verified (`ffprobe` + On-Camera) |
 |---|---|---|
 | Dynamic `4:3 ↔ 3:2 ↔ 1:1` + Video Menu `Aspect Ratio` + Dynamic SPS + Green-Stripe Playback Fix | Yes | **Verified** — 113 consecutive real-world clips (`51.8 min`, `58 GB`, max take `4m26s` / `5.06 GB`), `0` decode errors, native `V-LogL/V-Gamut` XML metadata & mixed playback |
-| **Open Gate** (`--enable-open-gate`, `16:9` slot → `4080×2768` sensor → `3680×2496` `1.474:1`) | Yes | **Verified (RAM & NAND)** — fixed-camera registration vs `3:2` (`+15.0%` sensor area, `1.064× W` / `1.081× H`, `MAE 0.87/255`), `150M` LongGOP & `200M` ALL-I (`0` decode errors, 24-bit LPCM, stock Still Photo RAW intact) |
+| **Open Gate Video** (`--enable-open-gate`, `16:9` slot → `4080×2768` sensor → `3680×2496` `1.474:1`) | Yes | **Verified (RAM & NAND)** — fixed-camera registration vs `3:2` (`+15.0%` sensor area, `1.064× W` / `1.081× H`, `MAE 0.87/255`), `150M` LongGOP & `200M` ALL-I (`0` decode errors, 24-bit LPCM, stock Still Photo RAW intact) |
+| **Full-Sensor Still Photo RAW** (`--photo-full-raw`, `4:3` slot → `4080×2768` `11.29 MP` 14-bit `.RW2`) | Yes | **Verified (RAM)** — 11 consecutive captures (`19.72 MiB` 14-bit RAW, `RAW+JPEG`, 12-bit `ESHTR`, burst) + `4080×2760` & `4000×2760`; decoded cleanly by **Darktable** (`4080×2784`) & **LibRaw** (`4104×2784`), zero Optical Black borders |
 | `v30` Profile (`150M LongGOP / 200M ALL-I`) | Yes | **Verified** — `11.50s` @ `209.7 Mbps` ALL-I (`12/12K`), `0` errors on UHS-I V30 SD |
 | `v60` Profile (`200M LongGOP / 400M ALL-I`) | Yes | **Verified (RAM & NAND)** — `31s` & `68.5s` continuous clips + permanent NAND flash on UHS-II V60 |
 | `16-bit ↔ 24-bit` LPCM Toggle (`lpcm24_menu`) | Yes | **Verified** — `pcm_s24be` (`90.6%` non-zero LSBs) + clean 16-bit toggle |

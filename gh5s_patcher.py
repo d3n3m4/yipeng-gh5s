@@ -23,8 +23,9 @@ Features:
                       for internal & 3.5mm mics without DMW-XLR1 (preserves real XLR1 & 16-bit Wind Cut).
   --gh7-extras        Unlock Video Guide Line / Aspect Marker inside 3:2, Open Gate & 4:3 Anamorphic.
   --photo-full-raw [RES]
-                      [Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760
-                      [11.1 MP]; optional: 4080x2768 [11.3 MP]). Zero postboot2 edits; coexists with --aspect-modes.
+                      Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP,
+                      99.3% active sensor]; optional: 4080x2760 [11.26 MP], 4000x2760 [11.04 MP]).
+                      Zero postboot2 edits; coexists cleanly with --aspect-modes & --enable-open-gate.
   --playback-fix-only Apply ONLY the in-camera green vertical stripe playback fix (42 B in postboot2).
 
 Execution Modes:
@@ -159,7 +160,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         choices=tuple(PHOTO_FULL_RAW_PROFILES.keys()),
         metavar="RES",
-        help="[Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760 [11.1 MP]; optional: 4080x2760 [11.3 MP], 4080x2768 [11.3 MP])",
+        help="Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP, HW-verified]; optional: 4080x2760, 4000x2760, 4016x2760)",
     )
     feat.add_argument("--playback-fix-only", action="store_true", help="Only apply the 42B in-camera playback green stripe fix")
 

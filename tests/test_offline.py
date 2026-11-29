@@ -246,12 +246,12 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         ("og_v30_full", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, gh7=True)),
         ("og_v60_default_full", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, gh7=True)),
         ("og_v30_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True)),
-        ("photo_full_raw_4016", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4016x2760")),
+        ("photo_full_raw_4080x2768", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2768")),
         ("photo_full_raw_4080x2760", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2760")),
-        ("photo_full_raw_4080", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2768")),
-        ("og_full_plus_photo_4016", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4016x2760")),
+        ("photo_full_raw_4000x2760", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4000x2760")),
+        ("og_full_plus_photo_4080x2768", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, full_og=True, gh7=True, photo="4080x2768")),
         ("og_full_plus_photo_4080x2760", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4080x2760")),
-        ("og_full_plus_photo_4080", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4080x2768")),
+        ("og_full_plus_photo_4000x2760", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4000x2760")),
         ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, full_og=True, gh7=True, all4k=True)),
         ("og_custom_300m_600m", dict(lpcm=True, og=True, dual=True, lg=300, ai=600, sq=True, gh7=True, all4k=True)),
         ("og_fixed_3x2_full", dict(lpcm=True, og=True, dual=False, prof="v60", sq=False, gh7=True)),
@@ -299,7 +299,7 @@ def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: byte
     apply_lpcm24_menu(ps)
     apply_open_gate(ps, dual_aspect=True, enable_1x1=True, enable_full_og=True, longg_bitrate=150, alli_bitrate=200, include_playback_fix=True)
     apply_gh7_extras(ps)
-    apply_photo_full_raw(ps, profile="4016x2760", hook_isp_crop=False)
+    apply_photo_full_raw(ps, profile="4080x2768", hook_isp_crop=False)
 
     by_addr = {p.addr: p for p in ps.patches}
     monitored: list[tuple[bytes, int, int, str]] = []
