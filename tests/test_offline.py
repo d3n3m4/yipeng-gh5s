@@ -38,6 +38,7 @@ from patches.bitrates import (
 from patches.common import (
     G_LPCM_CODE_BASE,
     G_OG_CODE_BASE,
+    G_PHOTO_RAW_CODE_BASE,
     PB2_CAVE_BASE,
     PROG_BASE,
     PROG_DATA_DELTA,
@@ -56,6 +57,7 @@ from patches.open_gate import (
     build_pb2_og_cave,
     build_program_og_cave,
 )
+from patches.photo_full_raw import apply_photo_full_raw, build_photo_raw_isp_cave
 from patches.playback_fix import apply_playback_fix
 from tools.ram_deployer import ATOMIC_CODE_VA, STUB_ADDR, build_atomic_hook_installer
 
@@ -122,7 +124,13 @@ def test_caves_disasm() -> None:
     assert not any("mcr" in ln for ln in arm_lines), f"Unexpected mcr p15 in postboot2 cave: {arm_lines}"
     print(f"[PASS] open_gate pb2 cave: {split} B ARM32 ({len(arm_lines)} insns) + {len(pb2_code)-split} B Thumb-2 ({len(th_lines)} insns)")
 
-    # 4. Atomic IRQ-disabled RAM hook installer + op80 trampoline
+    # 4. Standalone Photo Full RAW ISP guard cave (pure Thumb-2, zero postboot2 edits)
+    photo_code, photo_labels = build_photo_raw_isp_cave(G_PHOTO_RAW_CODE_BASE)
+    photo_lines = disasm_bytes(photo_code, "thumbv7a")
+    _assert_8b_stack_aligned(photo_lines, "photo_full_raw")
+    print(f"[PASS] photo_full_raw cave: {len(photo_code)} B, {len(photo_lines)} Thumb-2 insns (strict 8B aligned), labels={sorted(photo_labels)}")
+
+    # 5. Atomic IRQ-disabled RAM hook installer + op80 trampoline
     stub_atomic, atomic_code = build_atomic_hook_installer()
     stub_lines = disasm_bytes(stub_atomic, "thumbv7a")
     atom_lines = disasm_bytes(atomic_code, "thumbv7a")
@@ -238,7 +246,10 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         ("og_v30_full", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, gh7=True)),
         ("og_v60_default_full", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, gh7=True)),
         ("og_v30_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True)),
-        ("og_v60_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, full_og=True, gh7=True)),
+        ("photo_full_raw_4016", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4016x2760")),
+        ("photo_full_raw_4080", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2768")),
+        ("og_full_plus_photo_4016", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4016x2760")),
+        ("og_full_plus_photo_4080", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4080x2768")),
         ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, full_og=True, gh7=True, all4k=True)),
         ("og_custom_300m_600m", dict(lpcm=True, og=True, dual=True, lg=300, ai=600, sq=True, gh7=True, all4k=True)),
         ("og_fixed_3x2_full", dict(lpcm=True, og=True, dual=False, prof="v60", sq=False, gh7=True)),
@@ -266,8 +277,12 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
             apply_bitrate_scaling(ps, longg_bitrate=lg, alli_bitrate=ai, scale_all_4k=cfg.get("all4k", False))
         if cfg.get("gh7"):
             apply_gh7_extras(ps)
+        if cfg.get("photo"):
+            apply_photo_full_raw(ps, profile=cfg["photo"], hook_isp_crop=not cfg.get("og"))
         mod_prog, mod_pb2, pd, p2d = ps.apply_to_images(stock_prog, stock_pb2, unlock_sd_rollback=True)
         assert len(mod_prog) == len(stock_prog) and len(mod_pb2) == len(stock_pb2)
+        if cfg.get("photo") and not cfg.get("og") and not cfg.get("pb"):
+            assert len(p2d) == 0, f"Standalone photo_full_raw must not touch postboot2 (got {len(p2d)} B)"
         print(f"[PASS] Config {name:24s}: {len(ps.patches):4d} hws -> prog={len(pd):4d} B, pb2={len(p2d):4d} B  {ps.summary_by_module()}")
 
 

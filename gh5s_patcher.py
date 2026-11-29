@@ -22,6 +22,9 @@ Features:
   --lpcm24-menu       Unlock native 16-bit / 24-bit LPCM menu toggle (XLR Mic Adaptor Setting)
                       for internal & 3.5mm mics without DMW-XLR1 (preserves real XLR1 & 16-bit Wind Cut).
   --gh7-extras        Unlock Video Guide Line / Aspect Marker inside 3:2, Open Gate & 4:3 Anamorphic.
+  --photo-full-raw [RES]
+                      [Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760
+                      [11.1 MP]; optional: 4080x2768 [11.3 MP]). Zero postboot2 edits; coexists with --aspect-modes.
   --playback-fix-only Apply ONLY the in-camera green vertical stripe playback fix (42 B in postboot2).
 
 Execution Modes:
@@ -54,6 +57,11 @@ from patches.common import PatchSet, load_decrypted_v25
 from patches.gh7_extras import apply_gh7_extras
 from patches.lpcm24_menu import apply_lpcm24_menu
 from patches.open_gate import apply_open_gate
+from patches.photo_full_raw import (
+    DEFAULT_PHOTO_FULL_RAW_PROFILE,
+    PHOTO_FULL_RAW_PROFILES,
+    apply_photo_full_raw,
+)
 from patches.playback_fix import apply_playback_fix
 
 
@@ -116,10 +124,16 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
 
     if args.gh7_extras:
         apply_gh7_extras(ps)
+    if args.photo_full_raw is not None:
+        apply_photo_full_raw(
+            ps,
+            profile=args.photo_full_raw,
+            hook_isp_crop=not args.aspect_modes,
+        )
 
     if not ps.patches:
         raise SystemExit(
-            "No patches generated. Pass --all, or combine --aspect-modes / --lpcm24-menu / --gh7-extras / --sd-profile."
+            "No patches generated. Pass --all, or combine --aspect-modes / --lpcm24-menu / --gh7-extras / --photo-full-raw / --sd-profile."
         )
     return ps, resolved_br
 
@@ -138,6 +152,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     feat.add_argument("--allow-2997p", action="store_true", help="[Experimental] Enable 3744x2496 on 29.97p (exceeds H.264 L5.1)")
     feat.add_argument("--lpcm24-menu", action="store_true", help="Native 16-bit / 24-bit LPCM toggle via unlocked XLR Mic Adaptor menu")
     feat.add_argument("--gh7-extras", action="store_true", help="Unlock Video Guide Line / Aspect Marker in 3:2, Open Gate & Anamorphic")
+    feat.add_argument(
+        "--photo-full-raw",
+        nargs="?",
+        const=DEFAULT_PHOTO_FULL_RAW_PROFILE,
+        default=None,
+        choices=tuple(PHOTO_FULL_RAW_PROFILES.keys()),
+        metavar="RES",
+        help="[Experimental] Override 4:3 Still Photo RAW to Full Sensor (default: 4016x2760 [11.1 MP]; optional: 4080x2768 [11.3 MP])",
+    )
     feat.add_argument("--playback-fix-only", action="store_true", help="Only apply the 42B in-camera playback green stripe fix")
 
     br = ap.add_argument_group("Bitrate & SD Card Profiles")
@@ -227,6 +250,9 @@ def main(argv: list[str] | None = None) -> int:
         scope = "4K/A + C4K + UHD 4K" if args.scale_all_4k else "4K/A (3:2 / Open Gate / Anamorphic)"
         prof = args.sd_profile or "v60"
         print(f"  BITRATES ({prof:7s}): LongGOP={lg}M ({lg/8:.1f} MB/s), ALL-I={ai}M ({ai/8:.1f} MB/s) [{scope}]")
+    if args.photo_full_raw is not None:
+        pw, ph = PHOTO_FULL_RAW_PROFILES[args.photo_full_raw]
+        print(f"  PHOTO FULL RAW  : 4:3 slot -> {pw}x{ph} ({pw*ph/1e6:.2f} MP, Video 4K/A 4:3 preserved)")
 
     if args.build_upd is not None:
         from tools.upd_builder import build_and_verify_upd
