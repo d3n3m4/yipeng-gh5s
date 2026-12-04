@@ -22,7 +22,7 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 ## Full-Sensor Open Gate on the GH5S
 
-Unlike standard 4:3 Micro Four Thirds bodies (GH5 / GH6 / GH7 / G9 II — `225 mm²`), the GH5S uses an oversized multi-aspect **IMX294CJK** sensor (`18.96 × 12.86 mm` = `243.9 mm²`). Unlocking `4080×2768` (`242 mm²`) gives **`+7.6%` more active sensor area than GH7 / G9 II Open Gate** (`+21%` vs GH7 cropped to 3:2) with near-1:1 readout, fast ~15 ms rolling shutter, and Dual Native ISO `400 / 2500`.
+Unlike standard 4:3 Micro Four Thirds bodies (GH5 / GH6 / GH7 / G9 II — `225 mm²`), the GH5S uses an oversized multi-aspect **IMX294CJK** sensor (`18.96 × 12.86 mm` = `243.9 mm²`). Unlocking `4080×2768` (`242 mm²`) gives **`+7.6%` more active sensor area than standard MFT 4:3 Open Gate** (GH7 / G9 II) with near-1:1 readout, fast ~15 ms rolling shutter, and Dual Native ISO `400 / 2500`.
 
 ![GH5S Multi-Aspect Sensor — Stock vs Yi Peng](assets/yipeng_sensor_open_gate.png)
 
@@ -45,7 +45,7 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 2. **`2. COLOR`:** 17-entry 3D Film & Photo Style ring (`Portra 400`, `Classic Chrome`, `Eterna`, `Classic Neg.`, `Nostalgic Neg.`, `Kodachrome 64`, `CineStill 800T`, `Kodak 2383`, `SD Custom LUT` + stock styles), live ISP `-5..+5` sliders (`Contrast`, `Sharpness`, `NR`, `Saturation`), V-Log View Assist.
 3. **`3. ASSIST`:** 10 Cinema Guides (`XPan 65:24`, `2.39:1`, `1.85:1`, `9:16`, `Phi 1.618`, `3×3`, `Center +`), B&W Viewfinder, Focus Peaking, Zebra, Constant Preview, Night LV Boost.
 4. **`4. AUDIO`:** `16/24-bit` LPCM (`96 kHz` auto-exposed with DMW-XLR1), Mic Gain (`-12..+6 dB`), calibrated 16-step stereo Peak-Hold VU + 8s waveform, Limiter, Wind Cut, Headphone Volume, Audio Monitor.
-5. **`5. OSD / SYSTEM`:** LiveView HUD (`OFF` by default / `Top` / `Full` / `Minimal`), Menu Trigger, SD `.YP3` LUT hot-loader (`LUT1..4.YP3`), SD `YIPENG.CFG` save/load, 5 GHz Wi-Fi AP launcher, Language.
+5. **`5. OSD`:** LiveView HUD (`OFF` by default / `Top` / `Full` / `Minimal`), Menu Trigger, SD `.YP3` LUT hot-loader (`LUT1..4.YP3`), SD `YIPENG.CFG` save/load, 5 GHz Wi-Fi AP launcher, Language.
 
 ---
 
