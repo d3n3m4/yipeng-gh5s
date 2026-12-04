@@ -468,13 +468,20 @@ def test_modular_lut_and_wifi_suite() -> None:
     e_type, e_machine = struct.unpack_from("<HH", cgi_raw, 16)
     e_phoff, _, _, _, e_phentsize, e_phnum = struct.unpack_from("<IIIHHH", cgi_raw, 28)
     assert e_type == 2 and e_machine == 40, f"Expected static ARM ELF EXEC, got {(e_type, e_machine)}"
+    assert e_phnum > 0 and e_phentsize == 32, f"Unexpected ELF32 phdr layout: {(e_phentsize, e_phnum)}"
     for idx in range(e_phnum):
         p_type = struct.unpack_from("<I", cgi_raw, e_phoff + idx * e_phentsize)[0]
         assert p_type not in (2, 3), f"Unexpected dynamic/interp program header {p_type} in static yipeng.cgi!"
     print(f"[PASS] wifi_web/yipeng.cgi ({len(cgi_raw)} B static ARMv7 EABI5, zero libc/PT_INTERP) verified")
 
-    # 5. Verify Wireless Studio HTTP/UDP/XML/YP3 self-test
+    # 5. Verify Wireless Studio HTTP/UDP/XML/YP3 self-test + rejected command error handling
     assert run_self_test() == 0
+    from tools.yipeng_wifi_studio import GH5SWirelessBridge
+    br = GH5SWirelessBridge("example.invalid", 49152)
+    br.connected = True
+    br._cam_http = lambda *a, **k: (403, b"err_reject")  # type: ignore[method-assign]
+    rep = br.execute_action({"action": "toggle_rec"})
+    assert rep["ok"] is False and br.state["rec"] is False, f"Rejected REC must not flip state: {rep}"
 
 
 def main() -> int:

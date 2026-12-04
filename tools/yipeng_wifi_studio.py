@@ -332,6 +332,15 @@ class GH5SWirelessBridge:
     # ------------------------------------------------------------------
     # High-Level Studio Actions
     # ------------------------------------------------------------------
+    def _cam_req_ok(self, path: str) -> bytes:
+        code, body = self._cam_http(path)
+        if code != 200:
+            raise OSError(f"Camera HTTP {code} on {path}")
+        low = body.lower()
+        if b"<result>err" in low or b"\"ok\":false" in low or low.startswith(b"err"):
+            raise OSError(f"Camera rejected {path}: {body[:80].decode('ascii', errors='replace')}")
+        return body
+
     def execute_action(self, payload: dict[str, object]) -> dict[str, object]:
         act = str(payload.get("action", ""))
         val = str(payload.get("value", ""))
@@ -345,61 +354,63 @@ class GH5SWirelessBridge:
         try:
             if act == "set_style":
                 cam_style = PHOTO_STYLE_MAP.get(val, "portrait")
-                self._cam_http(f"/cam.cgi?mode=setsetting&type=colormode&value={cam_style}")
+                self._cam_req_ok(f"/cam.cgi?mode=setsetting&type=colormode&value={cam_style}")
                 if "bank" in payload and self.has_native_cgi:
                     b_id = int(payload["bank"])
-                    self._cam_http(f"/yipeng.cgi?op=set_bank&val={b_id}")
+                    self._cam_req_ok(f"/yipeng.cgi?op=set_bank&val={b_id}")
                     self.state["film_bank"] = b_id
                 self.state["style"] = val
                 self.state["last_msg"] = f"Film / Style -> {val}"
 
             elif act == "set_iso":
-                self._cam_http(f"/cam.cgi?mode=setsetting&type=iso&value={urllib.parse.quote(val)}")
+                self._cam_req_ok(f"/cam.cgi?mode=setsetting&type=iso&value={urllib.parse.quote(val)}")
                 self.state["iso"] = val
                 self.state["last_msg"] = f"ISO -> {val}"
 
             elif act == "set_wb":
-                self._cam_http(f"/cam.cgi?mode=setsetting&type=whitebalance&value={urllib.parse.quote(val)}")
+                self._cam_req_ok(f"/cam.cgi?mode=setsetting&type=whitebalance&value={urllib.parse.quote(val)}")
                 self.state["wb"] = val
                 self.state["last_msg"] = f"White Balance -> {val}"
 
             elif act == "toggle_rec":
                 want = not bool(self.state.get("rec", False))
                 cmd = "video_recstart" if want else "video_recstop"
-                self._cam_http(f"/cam.cgi?mode=camcmd&value={cmd}")
+                self._cam_req_ok(f"/cam.cgi?mode=camcmd&value={cmd}")
                 self.state["rec"] = want
                 self.state["last_msg"] = "RECORDING STARTED" if want else "Recording stopped"
 
             elif act == "capture":
-                self._cam_http("/cam.cgi?mode=camcmd&value=capture")
+                self._cam_req_ok("/cam.cgi?mode=camcmd&value=capture")
                 self.state["last_msg"] = "Captured still frame"
 
             elif act == "oneshot_af":
-                self._cam_http("/cam.cgi?mode=camcmd&value=oneshot_af")
+                self._cam_req_ok("/cam.cgi?mode=camcmd&value=oneshot_af")
                 self.state["last_msg"] = "Triggered One-Shot AF"
 
             elif act == "super_res_burst":
                 count = max(2, min(8, int(val or "4")))
                 for i in range(count):
-                    self._cam_http("/cam.cgi?mode=camcmd&value=capture")
+                    self._cam_req_ok("/cam.cgi?mode=camcmd&value=capture")
                     time.sleep(0.32)
                 self.state["last_msg"] = f"Captured {count}x Handheld Super-Res RAW stack!"
 
             elif act in ("set_fc", "set_mask", "set_bank") and self.has_native_cgi:
                 iv = int(val)
-                self._cam_http(f"/yipeng.cgi?op={act}&val={iv}")
+                self._cam_req_ok(f"/yipeng.cgi?op={act}&val={iv}")
                 key = {"set_fc": "false_color", "set_mask": "cropmask", "set_bank": "film_bank"}[act]
                 self.state[key] = iv
                 self.state["last_msg"] = f"Native {key} -> {iv}"
 
             elif act == "reconnect":
-                self.connect_camera()
+                if not self.connect_camera():
+                    return {"ok": False, "error": str(self.state["last_msg"]), "state": self.get_public_state()}
 
             else:
                 return {"ok": False, "error": f"Unsupported action or requires Phase-3 yipeng.cgi: {act}", "state": self.get_public_state()}
 
             return {"ok": True, "state": self.get_public_state()}
         except (OSError, ValueError) as exc:
+            self.state["last_msg"] = str(exc)
             return {"ok": False, "error": str(exc), "state": self.get_public_state()}
 
     def _execute_demo_action(self, act: str, val: str, payload: dict[str, object]) -> dict[str, object]:

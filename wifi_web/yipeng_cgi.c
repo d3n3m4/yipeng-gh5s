@@ -159,26 +159,24 @@ int cgi_main(int argc, char **argv) {
         return 0;
     }
 
-    /* Auto-probe RTOS physical page 0x06AA5000 first, then high alias 0x86AA5000 */
-    long map_res = sys6(192, 0, 4096, PROT_RW, MAP_SHARED, fd, (long)(PHYS_SHARED_PAGE_LO >> 12));
-    if ((unsigned long)map_res <= 0xFFFFF000ul) {
-        volatile uint8_t *probe_ctrl = ((volatile uint8_t *)map_res) + OFF_OSD_CTRL;
-        if (((*(volatile uint32_t *)probe_ctrl) >> 16) != 0x5950u) {
-            long map_hi = sys6(192, 0, 4096, PROT_RW, MAP_SHARED, fd, (long)(PHYS_SHARED_PAGE_HI >> 12));
-            if ((unsigned long)map_hi <= 0xFFFFF000ul) {
-                volatile uint8_t *hi_ctrl = ((volatile uint8_t *)map_hi) + OFF_OSD_CTRL;
-                if (((*(volatile uint32_t *)hi_ctrl) >> 16) == 0x5950u) {
-                    sys2(91, map_res, 4096);
-                    map_res = map_hi;
-                } else {
-                    sys2(91, map_hi, 4096);
-                }
+    /* Auto-probe RTOS physical page 0x06AA5000 first, then high alias 0x86AA5000.
+     * Require a valid "YP.." (0x5950xxxx) OsdCtrl magic before allowing any write! */
+    long map_res = -1;
+    uint32_t cand_pages[2] = { PHYS_SHARED_PAGE_LO, PHYS_SHARED_PAGE_HI };
+    for (int i = 0; i < 2; i++) {
+        long m = sys6(192, 0, 4096, PROT_RW, MAP_SHARED, fd, (long)(cand_pages[i] >> 12));
+        if ((unsigned long)m <= 0xFFFFF000ul) {
+            volatile uint8_t *probe_ctrl = ((volatile uint8_t *)m) + OFF_OSD_CTRL;
+            if (((*(volatile uint32_t *)probe_ctrl) >> 16) == 0x5950u) {
+                map_res = m;
+                break;
             }
+            sys2(91, m, 4096);
         }
     }
     if ((unsigned long)map_res > 0xFFFFF000ul) {
         sys1(6, fd);
-        write_str("Status: 500 Internal Server Error\r\nContent-Type: application/json\r\n\r\n{\"ok\":false,\"err\":\"mmap\"}\n");
+        write_str("Status: 503 Service Unavailable\r\nContent-Type: application/json\r\n\r\n{\"ok\":false,\"err\":\"magic_or_mmap\"}\n");
         return 0;
     }
 
@@ -228,6 +226,11 @@ int cgi_main(int argc, char **argv) {
             ctrl[0xB8] = 8u;
             __asm__ volatile("dmb sy" ::: "memory");
             *(volatile uint32_t *)(ctrl + 0xCC) = 2u;  /* WIFI_CMD_UPLOAD_YP3 */
+        } else {
+            write_str("Status: 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{\"ok\":false,\"err\":\"yp3\"}\n");
+            sys2(91, map_res, 4096);
+            sys1(6, fd);
+            return 0;
         }
     }
 

@@ -132,5 +132,5 @@ Use `--sd-profile` or override `--longg-bitrate` (`100–300` Mbps) / `--alli-bi
 
 ---
 
-## Disclaimer
-Always test in **volatile RAM** first and use a **fully charged battery** before flashing NAND. Provided AS-IS under the [MIT License](LICENSE); use at your own risk.
+## Disclaimer & License
+Always test in **volatile RAM** first and use a **fully charged battery** before flashing NAND. Provided AS-IS under the [MIT License](LICENSE); use at your own risk. Embedded bitmap menu glyphs (`osd_c/fonts_noto.h`) are derived from Google **Noto Sans**, licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
