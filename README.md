@@ -24,7 +24,7 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 Unlike standard 4:3 Micro Four Thirds bodies (GH5 / GH6 / GH7 / G9 II — `225 mm²`), the GH5S uses an oversized multi-aspect **IMX294CJK** sensor (`18.96 × 12.86 mm` = `243.9 mm²`). Unlocking `4080×2768` (`242 mm²`) gives **`+7.6%` more active sensor area than GH7 / G9 II Open Gate** (`+21%` vs GH7 cropped to 3:2) with near-1:1 readout, fast ~15 ms rolling shutter, and Dual Native ISO `400 / 2500`.
 
-![GH5S Multi-Aspect Sensor — Stock vs Yi Peng 3:2 vs Open Gate](assets/yipeng_sensor_open_gate.png)
+![GH5S Multi-Aspect Sensor — Stock vs Yi Peng](assets/yipeng_sensor_open_gate.png)
 
 | Mode (Menu / `Fn4`) | 10-bit 4K/A Video (`23.98 / 24 / 25p`) | Sensor Readout | Active Area | Optical Notes |
 |---|---|---|---|---|
