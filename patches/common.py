@@ -21,7 +21,7 @@ PB5_BASE = 0x07760000
 
 # Verified 100%-0xFF trailing flash padding caves (zero references in stock V2.5; within single b.w/bl range)
 PROG_CAVE_BASE = 0x06AA1000
-PROG_CAVE_END = 0x06AA4000  # 12 KiB reserved inside 764 KiB trailing padding
+PROG_CAVE_END = 0x06AD8000  # 220 KiB reserved inside 767.8 KiB trailing padding
 PB2_CAVE_BASE = 0x076EE000
 PB2_CAVE_END = 0x076F1000   # 12 KiB reserved inside 200 KiB trailing padding
 
@@ -33,6 +33,14 @@ G_LPCM_CODE_BASE = 0x06AA1010
 G_OG_CODE_BASE = 0x06AA1140
 G_VIDEO_MENU_BASE = 0x06AA1800  # 288B: relocated 35-item Motion Picture menu (incl. Aspect Ratio 0x000c)
 G_PHOTO_RAW_CODE_BASE = 0x06AA1A00  # standalone Still Photo Full RAW ISP crop guard (inside 0x06AA1000..0x06AA2000)
+# 0x06AA2000..0x06AA2FFF reserved for ram_deployer atomic hook installer
+G_FILM_SIM_CODE_BASE = 0x06AA3000   # In-camera hardware 9x9x9 3D LUT Film Simulation selector hook
+G_FILM_BANK_TBL_BASE = 0x06AA3080   # 16 x u32 table of hardware 3D LUT descriptor VAs (8 ROM + 1 SD Custom)
+G_FILM_SIM_LUT_BASE = 0x06AA3100    # 4 x 2,284B (9,136B) primary Venus Engine hardware 9x9x9 YCbCr 3D LUTs
+G_CUSTOM_LUT_BASE = 0x06AA5500      # 2,284B (0x8EC) hot-reloadable SD Custom 9x9x9 3D LUT slot (/YIPENG/CUSTOM.YP3)
+G_OSD_CTRL_BASE = 0x06AA5F00        # 256B shared Yi Peng Cinema OS control & live telemetry block
+G_OSD_CODE_BASE = 0x06AA6000        # 136 KiB freestanding Thumb-2 Yi Peng Cinema OS v3.2 HUD & Menu
+G_FILM_SIM_EXT_BASE = 0x06AC8000    # Extended ROM 3D LUT bank (Fuji Eterna, Classic Neg, Nostalgic Neg, Kodak 2383)
 
 # Permanent firmware rollback unlock (only written in UPD flash builds, NEVER in RAM tests)
 SD_ROLLBACK_FLAG_VA = 0x0603801A

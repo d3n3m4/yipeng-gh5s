@@ -12,7 +12,7 @@ How It Works:
       bits (+0xB4..+0xBC) at <= 36.0 Mbit (80% of 45M CPB) so CPB can never underflow.
       (200M LongGOP live-verified for 68.5s & 31s continuous clips on GH5S hardware!)
 
-  - ALL-Intra 10-bit (stock 400M -> 200 / 250 / 300 / 400 / 500 / 600 Mbps):
+  - ALL-Intra 10-bit (stock 400M -> 200 / 250 / 300 / 350 / 400 / 500 / 600 Mbps):
       Uses Panasonic's exact reverse-engineered ALL-I RC formula (reproduces Panasonic's
       official 200M ALL-I RC struct bit-for-bit at 24.00p/25.00p/29.97p and within 1 bit
       at 23.98p!): scales peak bitrate (+0x08), CPB size (+0x0C, capped at stock 50.0 Mbit),
@@ -43,7 +43,7 @@ SD_PROFILES: dict[str, tuple[int, int]] = {
 }
 
 LONGG_BITRATE_CHOICES: tuple[int, ...] = (100, 120, 150, 200, 250, 300)
-ALLI_BITRATE_CHOICES: tuple[int, ...] = (200, 250, 300, 400, 500, 600)
+ALLI_BITRATE_CHOICES: tuple[int, ...] = (200, 250, 300, 350, 400, 500, 600)
 
 # Framerate rational descriptors: fps_key -> (fps_nom, fps_num, fps_den)
 FPS_SPECS: dict[str, tuple[int, int, int]] = {

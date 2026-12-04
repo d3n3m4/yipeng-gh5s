@@ -1,6 +1,6 @@
 # Yi Peng (`yipeng-gh5s`)
 
-Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)**: true **Open Gate Video (`4080×2768` → `3680×2496`, 99.3% of the sensor)**, **Full-Sensor Still Photo 14-bit RAW (`4080×2768` `.RW2`, `11.29 MP`, 99.3% of the sensor)**, dynamic **`3:2` (`3744×2496`)**, **`4:3` (`3328×2496`)**, and **`1:1` Square (`2496×2496`)** 10-bit 4:2:2 internal video, native **24-bit LPCM** without the XLR1 adapter, **SD bitrate profiles** (incl. V30-compatible **`200M ALL-I`** and V60 **`200M LongGOP / 400M ALL-I`**), **Video Guide Lines** in all aspect modes, and the **in-camera playback green-stripe fix**.
+Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)**: true **Open Gate Video (`4080×2768` → `3680×2496`, 99.3% of the sensor)**, **Full-Sensor Still Photo 14-bit RAW (`4080×2768` `.RW2`, `11.29 MP`, 99.3% of the sensor)**, dynamic **`3:2` (`3744×2496`)**, **`4:3` (`3328×2496`)**, and **`1:1` Square (`2496×2496`)** 10-bit 4:2:2 internal video, **8+1 Hardware `9×9×9` 3D LUT Film Bank & Modular SD `.YP3` LUTs (`--film-sim`)**, **Yi Peng OS v4.9 (`--osd-cinema`, XL `32/26/20 px` anti-aliased `Noto Sans`, `< 16 ms` L1/L2 cached `60 Hz` rendering, 5 tabs × 6 rows = 30 live controls, native live shooting Photo Style & Tone ISP engine, double-click `SET` reset, 10 Cinema Guides, SD `YIPENG.CFG`, 5 languages, clean LiveView & HDMI)**, **5 GHz Wi-Fi Studio (`tools/yipeng_wifi_studio.py` + `wifi_web/`)**, native **24-bit LPCM** without the XLR1 adapter, **SD bitrate profiles**, **Video Guide Lines** in all aspect modes, and the **in-camera playback green-stripe fix**.
 
 ![Yi Peng GH5S 3:2 3744x2496 Low-Light Still](assets/yipeng_hero_3x2.jpg)
 *Unedited `3744×2496` `24p` 10-bit 4:2:2 `V-Log L` frame grab (V-Log L → Rec.709 preview) from a 58 GB / 51.8 min real-world night shoot (113 consecutive clips, 0 decode errors).*
@@ -86,11 +86,38 @@ Overrides the Still Photo **`4:3`** slot (`3680×2760`, `10.16 MP`) to capture *
 * **Profiles:** `--photo-full-raw` defaults to **`4080x2768`** (`11.29 MP`, `4080×2784` in Darktable / `4104×2784` in LibRaw, zero Optical Black edges); optional **`4080x2760`** (`11.26 MP`) and **`4000x2760`** (`11.04 MP`).
 * **In-camera `RAW+JPEG` note:** In `RAW+JPEG` mode, the accompanying `.JPG` stays stock `3680×2760` (`4:3`) while the `.RW2` contains the full `4080×2768` (`11.29 MP`) sensor frame.
 
+### 6. Extended 8+1 Hardware `9×9×9` 3D LUT Film Bank & Modular SD `.YP3` LUTs (`--film-sim`)
+Wires 4 unused entries (`slots 27..30`) in Panasonic's Venus Engine ISP 3D LUT table (`0x069C88A8`) plus a 9-entry descriptor bank (`0x06AA3080`) dynamically routed at 60 fps through `slot 27` using native **`b8 = 15` 8-bit signed-delta precision** (`program`-only, zero `postboot1`/`postboot2` edits):
+* **4 Direct PhotoStyle Slots:** **`Portrait` → Kodak Portra 400** (or active Yi Peng LUT bank) · **`Scenery` → Fuji Classic Chrome** · **`Vivid` → Kodak Kodachrome 64** · **`Cinelike V` → CineStill 800T**.
+* **4 Extended Fujifilm & Print Cinema Stocks (`0x06AC8000`):** **`Fuji ETERNA Cinema`** (soft cinematographic toe/shoulder, muted cyan/skin) · **`Fuji Classic Neg.`** (Superia filmic contrast, cool cyan shadows / warm highlights) · **`Fuji Nostalgic Neg.`** (New Color amber highlights, deep emerald shadows) · **`Kodak Vision3 2383 Print`** (classic theatrical print S-curve & split-tone).
+* **Modular SD Card `.YP3` 3D LUT Hot-Loading (`tools/cube_to_yp3.py`):** Convert any standard `17³ / 33³ / 65³` `.cube` LUT into a CRC-32 verified `2,304`-byte `.YP3` hardware LUT (`LUT1.YP3` .. `LUT4.YP3` at SD root or `/YIPENG/`, Slot 1 `A:\` or Slot 2 `B:\`) and hot-swap it live from **`5. SYSTEM → SD Custom LUT`** with zero reflashing and zero reboot!
+* Runs at 60 fps in LiveView, EVF, SOOC JPEG, and internal 10-bit video at base ISO 160 while keeping 14-bit `.RW2` RAW **100% unmodified** and preserving all stock Creative Controls, Monochrome filters, `Standard`, `Natural`, `Cinelike D`, `V-Log L`, `HLG`, `Like709`, and `L.Monochrome D`.
+
+### 7. Yi Peng OS v4.9 Custom Camera & Cinema OS (`--osd-cinema`)
+Freestanding Thumb-2 C engine (`osd_c/osd_cinema.c`, `116.5 KiB` inside `program`'s `768 KiB` `0xFF` trailing cave at `0x06AA6000`) opened instantaneously via **`Fn4 / Delete`** on the LiveView shooting screen (`0x1001` — while keeping `Delete` 100% native in Playback, Stock Menus, and WB/ISO pickers via live `0x08196D68` screen-ID tracking, and resetting Panasonic's Auto-Sleep timer on every key/dial input):
+
+![Yi Peng OS v4.9 XL Cinema Interface](assets/yipeng_os_v46.jpg)
+
+* **XL Anti-Aliased Typography & `< 16 ms` (`60 Hz`) Cached Rendering:** Smooth 2-bit anti-aliased proportional **`Noto Sans`** in three XL broadcast sizes (`32 px` SemiBold titles/values, `26 px` Medium tabs/docs, `20 px` Bold keycaps) rendered into ARMv7 Write-Back Write-Allocate L1/L2 cached framebuffer memory (`L1[0x0CB] = 0x0cb15c06` + `FN_CLEAN_DCACHE_ALL`) with surgical 2-card dial updates (`~0.4 ms`).
+* **Uniform 5-Tab × 6-Row = 30-Control Cinema Layout (zero sub-pages, clean row wrap):**
+  1. **`1. SENSOR`:** Sensor Format (`Open Gate / 3:2 / 4:3 / 1:1`), **Dual Native ISO** (`AUTO / LOW 400 / HIGH 2500`), **Shutter / Gain** (`SEC/ISO`, `180° ANGLE/ISO`, `SEC/dB`, `ANGLE/dB`), **Luminance Range** (`16-235 / 16-255 / 0-255`), **Silent Mode**, and **Stealth REC** (pure black LCD during video recording).
+  2. **`2. COLOR`:** 17-item **3D Film / Photo Style** ring (`Portra 400`, `Fuji Classic Chrome`, `Fuji Eterna`, `Fuji Classic Neg.`, `Fuji Nostalgic Neg`, `Kodachrome 64`, `CineStill 800T`, `Kodak 2383 Print`, `SD Custom LUT` + `Standard / Natural / Cinelike D / Like709 / V-Log L / HLG / L.Monochrome D / Monochrome`), live **Venus ISP bipolar `-5..0..+5` sliders** (`Contrast`, `Sharpness`, `Noise Reduction`, `Saturation`, auto-locked in Log/B&W), and **V-Log View Assist**.
+  3. **`3. ASSIST`:** 10 **Cinema Guides** (`XPan 65:24`, `2.39:1 Black/Lines/+9:16`, `1.85:1 Flat`, `9:16 Vertical`, `Golden Ratio Phi 1.618`, `Grid 3×3`, `Center +`), instant hardware **Monochrome B&W Viewfinder**, **Focus Peaking**, **Zebra Pattern** (`OFF / 1 / 2`), **Constant Preview**, and **Night LV Boost** (`OFF / MODE 1 / MODE 2`).
+  4. **`4. AUDIO`:** Native **LPCM Bit Depth** (`16/24-bit`, auto-exposing `96kHz` with DMW-XLR1), live **Mic Preamp Gain (`-12..+6 dB`)** right above the calibrated **16-Step Stereo Peak-Hold dBFS VU Meter + 8s History Waveform**, **Mic Limiter**, **Low-Cut / Wind**, live **Headphone Volume (`0..15`)**, and **Audio Monitor** (`REALTIME / REC SOUND`).
+  5. **`5. OSD`:** **LiveView HUD** (`OFF` by default for 0% overlap with native Panasonic `DISP.` screens; optional `Cinema Top` / `Full` / `Minimal` HUDs), **Menu Trigger** (`Fn4 / Q.MENU / Both`), **SD Custom LUT** (`LUT1..4.YP3` hot-loader), **SD Preset Config** (CRC-32 verified `A:\YIPENG.CFG` save/load with zero EEPROM wear), **5 GHz Wi-Fi Studio** 1-click native Wi-Fi launcher, and **Menu Language**.
+* **Double-Click `MENU/SET` Default Reset, Full-Body `26 px` `[DISP]` Sheet & Live-Preview Strip:** Double-clicking **`MENU/SET`** (`< 0.45 s`) restores the factory/recommended default on any row; pressing **`DISP.`** opens a full-screen `26 px` auto-wrapped technical guide; pressing **`SET`** on `Film / Style` or `Cinema Guides` enters the unobstructed Live-Preview strip.
+* **Matte Hardware Carbon Palette & 5 Built-in Languages (`--osd-lang {en,fr,es,de,it}`):** Neutral broadcast-calibrated dark surfaces eliminate retinal color-adaptation bias before judging film LUTs; switchable live anytime between `English`, `Français`, `Español`, `Deutsch`, and `Italiano`. **HDMI (`output != 0`) is never touched.**
+
+### 8. 5 GHz Wi-Fi Cinema Studio & Handheld Super-Res (`tools/`)
+* **Zero-Flash Wireless Cinema Studio (`tools/yipeng_wifi_studio.py`):** Pure Python 3 stdlib companion bridging any browser (`http://127.0.0.1:8085` or iPhone/iPad Safari) to the GH5S 5 GHz 802.11ac AP (`192.168.54.1`) with rate-limited `/cam.cgi` control, live UDP `49152` MJPEG viewfinder (`/stream.mjpg`), real-time IRE Waveform / 32-bin Histogram, Film Simulation / Dual Native ISO / REC control, and `4×` / `8×` Handheld Super-Res RAW burst triggers (`--demo` available offline).
+* **Optional In-Camera `rootfs1` Web App (`wifi_web/`):** Ultra-compact `3.0 KiB` freestanding static ARMv7 Linux `/dev/mem` CGI (`wifi_web/yipeng_cgi.c`, zero libc) + responsive mobile page (`wifi_web/index.html`) mapping shared DRAM `0x86AA5000` for direct Safari `http://192.168.54.1/yipeng.html` control of all 9 LUT banks, Cropmasks, and wireless `.YP3` LUT upload (`python3 wifi_web/build_wifi_web.py`).
+* **Handheld `.RW2` Super-Resolution Stacker (`tools/superres_rw2.py`):** Aligns handheld GH5S `.RW2` bursts via multi-tile sub-pixel phase correlation onto a `1.5×` (`~25.7 MP`) or `2.0×` (`~45 MP`) `16-bit` linear TIFF grid.
+
 ---
 
 ## Quick Start
 
-**Prerequisites:** Python 3.10+ (stdlib only for offline build/verify). Optional: `pyusb` (`pip install -r requirements.txt`) for USB Service Mode RAM testing, `llvm-mc` for disassembly tests.
+**Prerequisites:** Python 3.10+ (stdlib only for offline build/verify). Optional: `pyusb` (`pip install -r requirements.txt`) for USB Service Mode RAM testing, `clang` + `lld` to rebuild `osd_c/osd_cinema.bin` (`Pillow` + `Noto Sans` only if regenerating `osd_c/fonts_noto.h`), `llvm-mc` for disassembly tests.
 
 ```bash
 # 1. Standalone ARM32/Thumb-2 assembly, 8B stack alignment & CPB bounds test (needs no firmware files)
@@ -101,10 +128,13 @@ export GH5S_FW_DIR=/path/to/GH5S_V25_decrypted
 python3 tests/test_offline.py
 
 # 3. Test safely in 100% volatile RAM first (USB Service Mode 04da:2370; remove battery 5s to revert)
-python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --sd-profile v60 --ram-apply --confirm-ram-only
+#    (Use --ram-hotswap or tools/turbo_hotswap.py if an older Yi Peng build is already flashed in NAND)
+python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --film-sim --osd-cinema --osd-lang en \
+  --sd-profile v60 --ram-apply --confirm-ram-only
 
 # 4. Build roundtrip-verified GH5S_V26.bin + stock rollback GH5S_V27.bin (use --sd-profile v30 for UHS-I V30)
-python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --sd-profile v60 \
+python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --film-sim --osd-cinema --osd-lang en \
+  --sd-profile v60 \
   --orig-fw /path/to/GH5S_V25.bin \
   --key-file /path/to/gh5s_aes5_key.bin \
   --aes5-lib /path/to/libpana_aes5.so \
@@ -126,7 +156,9 @@ python3 gh5s_patcher.py --all --enable-open-gate --photo-full-raw --sd-profile v
 |---|---|---|
 | Dynamic `4:3 ↔ 3:2 ↔ 1:1` + Video Menu `Aspect Ratio` + Dynamic SPS + Green-Stripe Playback Fix | Yes | **Verified** — 113 consecutive real-world clips (`51.8 min`, `58 GB`, max take `4m26s` / `5.06 GB`), `0` decode errors, native `V-LogL/V-Gamut` XML metadata & mixed playback |
 | **Open Gate Video** (`--enable-open-gate`, `16:9` slot → `4080×2768` sensor → `3680×2496` `1.474:1`) | Yes | **Verified (RAM & NAND)** — fixed-camera registration vs `3:2` (`+15.0%` sensor area, `1.064× W` / `1.081× H`, `MAE 0.87/255`), `150M` LongGOP & `200M` ALL-I (`0` decode errors, 24-bit LPCM, stock Still Photo RAW intact) |
-| **Full-Sensor Still Photo RAW** (`--photo-full-raw`, `4:3` slot → `4080×2768` `11.29 MP` 14-bit `.RW2`) | Yes | **Verified (RAM)** — 11 consecutive captures (`19.72 MiB` 14-bit RAW, `RAW+JPEG`, 12-bit `ESHTR`, burst) + `4080×2760` & `4000×2760`; decoded cleanly by **Darktable** (`4080×2784`) & **LibRaw** (`4104×2784`), zero Optical Black borders |
+| **Full-Sensor Still Photo RAW** (`--photo-full-raw`, `4:3` slot → `4080×2768` `11.29 MP` 14-bit `.RW2`) | Yes | **Verified (RAM & NAND)** — 11 consecutive captures (`19.72 MiB` 14-bit RAW, `RAW+JPEG`, 12-bit `ESHTR`, burst) + `4080×2760` & `4000×2760`; decoded cleanly by **Darktable** (`4080×2784`) & **LibRaw** (`4104×2784`), zero Optical Black borders |
+| **8+1 Hardware `9×9×9` 3D LUT Film Bank & `.YP3` Loader** (`--film-sim`) | Yes | **Verified (RAM & NAND)** — 60 fps Venus Engine ISP `b8 = 15` 3D LUT switching across all 8 Kodak/Fuji film stocks + SD `.YP3` slot, zero `.RW2` RAW modification |
+| **Yi Peng OS v4.9 XL Cinema OS** (`--osd-cinema`, 5 languages) | Yes | **Verified (RAM)** — `900×600` L1/L2 cached `< 16 ms` rendering, instant `Fn4` toggle, double-click `SET` reset, live Video & Still Photo ISP Photo Style/Tone/Audio/Assist controls, clean native `DISP.` LiveView & HDMI |
 | `v30` Profile (`150M LongGOP / 200M ALL-I`) | Yes | **Verified** — `11.50s` @ `209.7 Mbps` ALL-I (`12/12K`), `0` errors on UHS-I V30 SD |
 | `v60` Profile (`200M LongGOP / 400M ALL-I`) | Yes | **Verified (RAM & NAND)** — `31s` & `68.5s` continuous clips + permanent NAND flash on UHS-II V60 |
 | `16-bit ↔ 24-bit` LPCM Toggle (`lpcm24_menu`) | Yes | **Verified** — `pcm_s24be` (`90.6%` non-zero LSBs) + clean 16-bit toggle |

@@ -1,5 +1,7 @@
 # Strictly exclude Panasonic firmware binaries, decrypted partitions, keys, and compiled blobs
 *.bin
+!osd_c/osd_cinema.bin
+*.o
 *.so
 *.dylib
 *.dll

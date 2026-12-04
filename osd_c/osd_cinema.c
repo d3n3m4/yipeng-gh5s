@@ -1,0 +1,3724 @@
+/*
+ * Yi Peng Cinema OS v4.4 — Flagship Cinema OS for Lumix DC-GH5S (V2.5)
+ *
+ * Linked at 0x06AA6000 (135 KiB cave inside verified 767.8 KiB 0xFF trailing padding of `program`).
+ * Fixed 20-byte entry vector table at 0x06AA6000:
+ *   +0x00 (0x06AA6000): b.w osd_gfx_hook_impl   (hooked at 0x062DE8C8, AVIO_PLANE_SetGfxDisplaySource)
+ *   +0x04 (0x06AA6004): b.w osd_key_hook_impl   (hooked at 0x0608B904, Task 240 UI msg dispatcher)
+ *   +0x08 (0x06AA6008): b.w osd_flip_entry      (hooked at 0x062DE844, AVIO_PLANE_ChangeGfxDisplayAddress)
+ *   +0x0C (0x06AA600C): b.w osd_param_hook_impl (hooked at 0x062DE63C, AVIO_PLANE_SetGfxDisplayParam)
+ *   +0x10 (0x06AA6010): b.w osd_flip2_entry     (hooked at 0x062DEBFE, AVIO_PLANE_ChangeGfxDisplayAddress2)
+ *
+ * v4.4 Architecture (Option 1 "A+" v3.0 Reborn Ultime):
+ *   - Smooth 2-Bit Anti-Aliased Proportional Noto Sans (24px SemiBold, 20px Regular, 15px Bold)
+ *   - Full-Width 876px Matte Hardware Carbon Cards + Directional Option 1 Bars + 296px Filled Value Box
+ *   - Large-Type 20px Auto-Wrapped [DISP] Technical Help Sheet across all 5 languages (EN/FR/ES/DE/IT)
+ *   - Configurable Hardware Menu Trigger: Q.MENU (default), Fn4 (Delete), or Both (saved in YIPENG.CFG)
+ *   - Zero-Overdraw Card Pipeline + Immediate VSync Wake (FN_UI_REFRESH_2) + Optional L1/L2 Cached Path
+ *   - Unified Noto Sans LiveView HUD with Live White Balance (AWB / Preset / 2500K..10000K)
+ *   - HDMI output (output != 0) NEVER touched (100% clean HDMI); Photo Mode (0x1001) kept 100% clean
+ */
+
+#include <stdint.h>
+#include "fonts_noto.h"
+#include "osd_lang.h"
+
+/* -------------------------------------------------------------------------
+ * Verified GH5S V2.5 EEPROM / RAM State Addresses
+ * ------------------------------------------------------------------------- */
+#define ADDR_EEP_LUMINANCE      0x05FCF0B0u  /* u8:  0=16-235(64-940), 2=16-255(64-1023), 1=0-255 */
+#define ADDR_EEP_ASPECT_RATIO   0x05FCF0D0u  /* u16: 0x0100=4:3, 0x0200=3:2, 0x0300=16:9(OG), 0x0400=1:1 */
+#define ADDR_EEP_CONST_PREVIEW  0x05FCF0DCu  /* u32: bit 31 = Constant Preview (0=OFF, 1=ON) */
+#define ADDR_EEP_CUST_BITS      0x05FCF0E0u  /* u32: bit 27 = Focus Peaking, bit 28 = Mic Limiter */
+#define ADDR_EEP_SILENT_MODE    0x05FCF0FCu  /* u8:  0=OFF, 1=ON (RAM mirror 0x0837353C) */
+#define ADDR_EEP_LV_BOOST       0x05FCF0FDu  /* u8:  0=OFF, 1=MODE 1, 2=MODE 2 */
+#define ADDR_EEP_WIND_CUT       0x05FCF0FEu  /* u8:  0=OFF, 1=LOW, 2=STANDARD, 3=HIGH */
+#define ADDR_EEP_ZEBRA          0x05FCF210u  /* u8:  0=OFF, 1=ZEBRA 1, 2=ZEBRA 2 */
+#define ADDR_EEP_AUDIO_MON      0x05FCF222u  /* u8:  1=REALTIME, 2=REC SOUND */
+#define ADDR_EEP_MIC_GAIN       0x05FCF224u  /* u8:  0..18 (-12 dB .. +6 dB, 12 = 0 dB) */
+#define ADDR_EEP_XLR_SETTING    0x05FCF25Cu  /* u8:  0=Int 16b, 1=48k/16b, 2=48k/24b, 3=96k/24b */
+#define ADDR_EEP_VLOG_ASSIST    0x05FCF2A2u  /* u8:  0=OFF, 1=LUT Rec.709 ON */
+#define ADDR_EEP_DUAL_ISO       0x05FCF2E9u  /* u8:  0=AUTO, 1=LOW (400/160), 2=HIGH (2500/800) */
+#define ADDR_EEP_SS_GAIN        0x05FCF313u  /* u8:  0=SEC/ISO, 1=ANGLE/ISO, 2=SEC/dB, 3=ANGLE/dB */
+#define ADDR_EEP_MONO_LV        0x05FCF31Fu  /* u8:  0=OFF, 1=B&W Finder ON */
+#define ADDR_EEP_HP_VOL         0x05FCF474u  /* u8:  0..15 (RAM mirror 0x083738B4) */
+
+#define ADDR_WIFI_STATE         0x0819907Cu  /* u32: [0x08199074 + 0x08] live net/Wi-Fi state (0=OFF) */
+#define ADDR_UI_SCREEN_ID       0x08196D68u  /* u16: 0x1001=LiveView, 0x2xxx=MovieLV, 0x3xxx=Play */
+#define ADDR_VU_LEVEL_L         0x0819949Cu  /* u32: live smoothed VU bar L (0..16) */
+#define ADDR_VU_LEVEL_R         0x081994A0u  /* u32: live smoothed VU bar R (0..16) */
+#define ADDR_VOU0_GFX_FB        0x081B9534u  /* u32: active LCD OSD frontbuffer ([0x081B952C + 0x08]) */
+#define ADDR_VOU0_GFX_STRIDE    0x081B9544u  /* u32: active LCD OSD stride 5120 ([0x081B952C + 0x18]) */
+#define ADDR_VOU0_GFX_W         0x081B9548u  /* u32: 900 */
+#define ADDR_VOU0_GFX_H         0x081B954Cu  /* u32: 600 */
+#define ADDR_VOU0_GFX_DIRTY     0x081BB344u  /* u32: [0x081B93DC + 0x1F68] 1 while flip awaits VSync */
+#define ADDR_VOU0_PIC_PLANE2    0x082D46FCu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=2) */
+#define ADDR_VOU0_PIC_PLANE3    0x082D474Cu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=3) */
+#define ADDR_PLAYBACK_SUBSTATE  0x08361BDBu  /* u8:  2 while in Playback mode */
+#define ADDR_EXP_MODE           0x0836FFD8u  /* u8:  11,16,17,18,68,75 = Creative Video / VFR (ROM 0x062C629C) */
+#define ADDR_PHOTO_STYLE_UI     0x08370014u  /* u8:  [0x0836FB40+0x4D4] live shooting UI Photo Style ID */
+#define ADDR_ISP_CONTRAST       0x08370015u  /* u8:  [+0x4D5] param #0: 0..10 (5 = 0 neutral) */
+#define ADDR_ISP_SHARPNESS      0x08370016u  /* u8:  [+0x4D6] param #1: 0..10 (5 = 0 neutral) */
+#define ADDR_ISP_SATURATION     0x08370017u  /* u8:  [+0x4D7] param #2: 0..10 (5 = 0 neutral) */
+#define ADDR_ISP_NR             0x08370018u  /* u8:  [+0x4D8] param #3: 0..10 (5 = 0 neutral) */
+#define ADDR_PHOTO_STYLE_CUR    0x0837001Eu  /* u8:  [+0x4DE] live shooting Effective Photo Style ID */
+#define ADDR_TONE_MOD_FLAG      0x08370026u  /* u8:  [+0x4E6] non-default tone parameter flag */
+
+#define ISP_PARAM_CONTRAST      0u
+#define ISP_PARAM_SHARPNESS     1u
+#define ISP_PARAM_SATURATION    2u
+#define ISP_PARAM_NR            3u
+
+#define ADDR_WB_MODE            0x08370BFDu  /* u8:  [0x08370B40+0xBD] live WB mode (0=AWB,10=K1..4,19/20=AWBc/w) */
+#define ADDR_WB_K_TABLE         0x08370C26u  /* u16[4]: [0x0836FB40+0x10E6] live K1..K4 Kelvin values */
+#define ADDR_WB_K_SLOT          0x08370F8Eu  /* u8:  active K1..K4 slot index (0..3) */
+
+#define ADDR_RAM_SILENT_MIRROR  0x0837353Cu  /* u8:  RAM mirror of Silent Mode */
+#define ADDR_RAM_XLR_EFF_FMT    0x0837369Cu  /* u8:  >0 only when physical DMW-XLR1 is attached */
+#define ADDR_RAM_HP_VOL_MIRROR  0x083738B4u  /* u8:  RAM mirror of Headphone Volume */
+#define ADDR_IS_MOVIE_REC       0x0861E896u  /* u8:  1 while recording video */
+#define ADDR_LUT_SLOT27_DESC    0x069C89ECu  /* u32: master_tbl[27].desc_ptr (Portrait dynamic bank!) */
+
+#define ADDR_G_ACTIVE_A4K_W     0x06AA1000u  /* u32: active 4K/A width */
+#define ADDR_G_CONFIG_FLAGS     0x06AA1004u  /* u32: [8:19]=longg_M, [20:31]=alli_M, bit5=open_gate */
+#define ADDR_G_PHOTO_RAW_WH     0x06AA1008u  /* u32: (H<<16)|W or 0xFFFFFFFF */
+#define ADDR_FILM_BANK_TBL      0x06AA3080u  /* 9 x u32: ROM & SD 3D LUT descriptor VAs */
+#define ADDR_CUSTOM_LUT_BASE    0x06AA5500u  /* 2,284B (0x8EC): hot-reloadable SD Custom 3D LUT */
+#define ADDR_G_OSD_CTRL         0x86AA5F00u  /* 256B uncached shared control & telemetry block */
+#define ADDR_OSD_INIT_LANG      0x86AA5FF8u  /* u32: uncached boot language index (0..4) */
+#define ADDR_OSD_HIST           0x86AC7C00u  /* 512B uncached 8s stereo VU history & REC timer block */
+
+/* -------------------------------------------------------------------------
+ * Verified Thumb-1/2 Entry Points in `program` (bit 0 = 1)
+ * ------------------------------------------------------------------------- */
+#define FN_STOCK_UI_DISPATCH    0x0608B559u  /* stock Task 240 ui_msg_dispatch(msg) */
+#define FN_FS_READ              0x06151A01u  /* fs_read(fh, buf, 0, size, 0, io_stat) */
+#define FN_FS_WRITE             0x06151B2Du  /* fs_write(fh, buf, 0, size, 0, io_stat) */
+#define FN_FS_MOUNT_REL         0x06158BBDu  /* fs_mount_token_release(tok) */
+#define FN_FS_CLOSE             0x0615C5C3u  /* fs_close(fh, 0) */
+#define FN_FS_OPEN              0x06161B9Du  /* fs_open(vol, &fh, subpath, mode_flags) */
+#define FN_HEADPHONE_SET_VOL    0x061B12CDu  /* SetHeadphoneVolume(u32 vol_0_15) */
+#define FN_LV_NOTIFY            0x061B2DFFu  /* WakeLiveViewIspPipeline() (ROM 0x06444ECC / 0x06445DAA) */
+#define FN_UI_REFRESH_1         0x06274B25u  /* NotifyUiStateChanged() */
+#define FN_SET_CONST_PREVIEW    0x062B6783u  /* SetConstantPreview(u32 0_or_1) */
+#define FN_SET_LV_BOOST         0x062B679Fu  /* SetLiveViewBoost(u32 0..2) */
+#define FN_ISP_REFRESH_NOTIFY   0x062D28D1u  /* NotifyIspStateRefresh() ([+0x4C4]=1 -> 0x062D2858) */
+#define FN_UI_REFRESH_2         0x062D28E5u  /* RefreshLiveViewIcons() */
+#define FN_FS_PARSE_PATH        0x062E43A9u  /* fs_parse_path(path, &vol, &subpath, &drive) */
+#define FN_FS_PREP_MOUNT        0x062E4479u  /* fs_prep_mount(drive, &tok, subpath) */
+#define FN_RECALC_SETTINGS      0x06352989u  /* RecalculateDependentSettings() */
+#define FN_SET_LUMINANCE        0x0635587Fu  /* SetLuminanceLevel(u32 0_2_1) */
+#define FN_SET_PEAKING          0x0635627Fu  /* SetFocusPeaking(u32 0_or_1) */
+#define FN_SET_MIC_LIMITER      0x063562FDu  /* SetMicLimiter(u32 0_or_1) */
+#define FN_SET_AUDIO_MON        0x06356447u  /* SetSoundOutput(u32 1_or_2) */
+#define FN_SET_WIND_CUT         0x06356CCDu  /* SetWindNoiseCanceller(u32 0..3) */
+#define FN_SET_VLOG_ASSIST      0x06356E9Fu  /* SetVLogViewAssist(u32 0_or_1) */
+#define FN_SET_ZEBRA            0x06357169u  /* SetZebraPattern(u32 0..2) */
+#define FN_SET_XLR_SETTING      0x06357419u  /* SetXlrLpcmSetting(u8 0..3) */
+#define FN_SET_DUAL_ISO         0x0635764Bu  /* SetDualNativeIso(u32 0..2) */
+#define FN_SET_MIC_GAIN         0x06357A09u  /* SetMicPreampGain(u32 0..18) */
+#define FN_SET_SS_GAIN          0x0635A5C1u  /* SetSsGainOperation(u32 0..3) */
+#define FN_SET_MONO_LV          0x0635A67Fu  /* SetMonochromeLiveView(u32 0_or_1) */
+#define FN_SET_ASPECT_RATIO     0x0638AC3Fu  /* SetAspectRatio(u32 exp_mode, u32 ar_u16) -> RAM+EEP+LV */
+#define FN_CHECK_TONE_MOD       0x063BBE43u  /* CheckPhotoStyleToneModified(u32 exp_mode) -> u32 */
+#define FN_SET_PHOTO_STYLE_PARAM 0x063BC21Du /* SetPhotoStyleParam(u32 ui_st, u32 idx_0_6, u32 val_0_10) */
+#define FN_FREE_KEY_POOL        0x063BF42Du  /* free_msg_pool(6, payload) */
+#define FN_APPLY_PHOTO_STYLE    0x06444C25u  /* ApplyLivePhotoStyle(u32 ui_st) (0x063BC10C+0x062B6354+Mono) */
+
+/* -------------------------------------------------------------------------
+ * Control Flags & Constants
+ * ------------------------------------------------------------------------- */
+#define OSD_MAGIC               0x59503442u  /* "YP4B" (v4.9: Live Photo Style + Photo OG Bridge + DblClick Fix) */
+#define CFG_FILE_MAGIC          0x47464359u  /* "YCFG" */
+#define YP3_FILE_MAGIC          0x4C335059u  /* "YP3L" */
+#define TAB_BAR_ROW             0xFFFFu      /* Focus on top 5-tab bar (L/R switches pages) */
+
+/* Menu Hardware Trigger Modes (Tab 5 Row 2, default = Q.MENU) */
+#define TRIG_QMENU              0u  /* Q.MENU opens/closes Yi Peng OS (default!) */
+#define TRIG_FN4                1u  /* Fn4 / Delete opens/closes (restores stock Q.MENU) */
+#define TRIG_BOTH               2u  /* Both Q.MENU and Fn4 open/close */
+#define TRIG_COUNT              3u
+
+#define FLAG_HUD_ENABLED        (1u << 0)
+#define FLAG_MENU_OPEN          (1u << 1)
+#define FLAG_REC_FRAME          (1u << 2)
+#define FLAG_VU_ENABLED         (1u << 3)
+#define FLAG_HUD_LARGE          (1u << 4)
+#define FLAG_KEY_INTERCEPT      (1u << 5)
+#define FLAG_NEED_LUT_SYNC      (1u << 6)
+#define FLAG_LIVE_PREVIEW       (1u << 7)    /* Unobstructed 82% Live-Preview strip */
+#define FLAG_STEALTH_REC        (1u << 8)    /* Pure black LCD during REC (HDMI clean) */
+#define FLAG_LANG_SHIFT         9u           /* bits [11:9]: 0=EN, 1=FR, 2=ES, 3=DE, 4=IT */
+#define FLAG_LANG_MASK          (7u << FLAG_LANG_SHIFT)
+#define FLAG_INFO_OPEN          (1u << 12)   /* Magic Lantern [DISP] Technical Info Card */
+
+/* Cinema Frame Guides (10 modes) */
+#define MASK_OFF                0u
+#define MASK_XPAN_65_24         1u
+#define MASK_239_BLACK          2u
+#define MASK_239_LINES          3u
+#define MASK_239_PLUS_9_16      4u
+#define MASK_185_FLAT           5u
+#define MASK_9_16_VERT          6u
+#define MASK_GOLDEN_PHI         7u
+#define MASK_GRID_3X3           8u
+#define MASK_CENTER_CROSS       9u
+#define MASK_COUNT              10u
+
+/* False Color / B&W Viewfinder Modes */
+#define FC_OFF                  0u
+#define FC_REC709               1u
+#define FC_VLOG_L               2u
+#define FC_MONO_BW              3u
+#define FC_COUNT                4u
+
+/* SD Operation Status Codes */
+#define SD_STAT_IDLE            0u
+#define SD_STAT_CFG_SAVED       1u
+#define SD_STAT_CFG_LOADED      2u
+#define SD_STAT_LUT_LOADED      3u
+#define SD_STAT_NO_FILE         4u
+#define SD_STAT_BAD_CRC         5u
+
+/* Task 240 UI message IDs & physical key/dial masks */
+#define MSG_ID_HW_KEY           0x000FE001u
+#define MSG_ID_TICK             0x000FE003u
+
+#define KEY_LEFT                0x00000001u
+#define KEY_RIGHT               0x00000002u
+#define KEY_UP                  0x00000004u
+#define KEY_DOWN                0x00000008u
+#define KEY_CENTER              0x00000010u  /* MENU/SET */
+#define KEY_PLAY                0x00000020u
+#define KEY_DISPLAY             0x00000040u  /* DISP -> [DISP] Info Card! */
+#define KEY_DELETE              0x00000080u  /* Corbeille / Fn4 -> Menu Trigger! */
+#define KEY_SHUTTER_HALF        0x00000100u
+#define KEY_SHUTTER_FULL        0x00000200u
+#define KEY_MOVIE               0x00000800u
+#define KEY_WIFI                0x00001000u  /* Native Fn1 / Wi-Fi launcher event! */
+#define KEY_Q_MENU              0x00002000u
+#define KEY_FN4                 0x00400000u
+#define KEY_CTRL_DIAL_L         0x04000000u
+#define KEY_CTRL_DIAL_R         0x08000000u
+
+#define DIAL_FRONT_LEFT         0x00000011u  /* Body Front (0x01) + Grip Front (0x10) in payload[5|6] */
+#define DIAL_FRONT_RIGHT        0x00000022u  /* Body Front (0x02) + Grip Front (0x20) in payload[5|6] */
+#define DIAL_REAR_LEFT          0x00000044u  /* Body Rear  (0x04) + Grip Rear  (0x40) in payload[5|6] */
+#define DIAL_REAR_RIGHT         0x00000088u  /* Body Rear  (0x08) + Grip Rear  (0x80) in payload[5|6] */
+#define KEY_WIFI_W1             0x00000800u  /* Verified payload[4..5] Wi-Fi bit */
+
+#define JOY_LEFT                0x00000021u  /* Joystick Left  (0x01) + Grip (0x20) in payload[9|10] */
+#define JOY_RIGHT               0x00000042u  /* Joystick Right (0x02) + Grip (0x40) in payload[9|10] */
+#define JOY_UP                  0x00000084u  /* Joystick Up    (0x04) + Grip (0x80) in payload[9|10] */
+#define JOY_DOWN                0x00000108u  /* Joystick Down  (0x08) + Grip (0x100) in payload[9|10] */
+#define JOY_CENTER              0x00000210u  /* Joystick Push  (0x10) + Grip (0x200) in payload[9]    */
+
+/* GH5S OSD pixel format: 0xRRGGBBAA (alpha in low byte) */
+#define RGBA(r, g, b, a) ((((uint32_t)(r)) << 24) | (((uint32_t)(g)) << 16) | (((uint32_t)(b)) << 8) | ((uint32_t)(a)))
+
+/* Matte Hardware Carbon v4.4 Palette (Option 1 "A+" — neutral broadcast monitor calibration) */
+#define COL_BG_PURE             RGBA(0x0A, 0x0A, 0x0C, 0xFF)
+#define COL_BG_DARK             RGBA(0x0D, 0x0E, 0x10, 0xFF)
+#define COL_VAL_BOX             RGBA(0x0D, 0x0E, 0x11, 0xFF)
+#define COL_SUM_BG              RGBA(0x11, 0x12, 0x15, 0xFF)
+#define COL_HDR_BG              RGBA(0x13, 0x14, 0x17, 0xFF)
+#define COL_CARD_BG             RGBA(0x15, 0x16, 0x1A, 0xFF)
+#define COL_CARD_SEL            RGBA(0x1D, 0x1F, 0x25, 0xFF)
+#define COL_KEYCAP_BG           RGBA(0x20, 0x22, 0x28, 0xFF)
+#define COL_VU_OFF              RGBA(0x24, 0x26, 0x2D, 0xFF)
+#define COL_BORDER              RGBA(0x28, 0x2A, 0x30, 0xFF)
+#define COL_LINE                RGBA(0x2A, 0x2C, 0x34, 0xFF)
+#define COL_STEEL               RGBA(0x4A, 0x4F, 0x5A, 0xFF)
+#define COL_GREY_BAR            RGBA(0x52, 0x56, 0x62, 0xFF)
+#define COL_HUD_BG              RGBA(0x0D, 0x0E, 0x10, 0xE6)
+#define COL_WHITE               RGBA(0xF8, 0xF9, 0xFA, 0xFF)
+#define COL_TEXT                RGBA(0xE0, 0xE2, 0xE6, 0xFF)
+#define COL_MUTED               RGBA(0x92, 0x96, 0x9E, 0xFF)
+#define COL_BAR_IDLE            RGBA(0x8A, 0x8E, 0x98, 0xFF)
+#define COL_DIM                 RGBA(0x60, 0x64, 0x6C, 0xFF)
+#define COL_AMBER               RGBA(0xF5, 0xA6, 0x23, 0xFF)
+#define COL_ROSE                RGBA(0xEC, 0x4E, 0x72, 0xFF)
+#define COL_CYAN                RGBA(0x2A, 0xBC, 0xEC, 0xFF)
+#define COL_GREEN               RGBA(0x2E, 0xCC, 0x71, 0xFF)
+#define COL_VIOLET              RGBA(0x9E, 0x86, 0xF8, 0xFF)
+#define COL_RED                 RGBA(0xEF, 0x44, 0x44, 0xFF)
+#define COL_YELLOW              RGBA(0xFA, 0xCC, 0x15, 0xFF)
+#define COL_CROP                RGBA(0xFF, 0xFF, 0xFF, 0xC8)
+#define COL_CROSSHAIR           RGBA(0xFF, 0xFF, 0xFF, 0xB9)
+#define COL_PHI                 RGBA(0xF5, 0xA6, 0x23, 0xB8)
+#define COL_MASK_BLACK          RGBA(0x00, 0x00, 0x00, 0xEC)
+
+/* Verified ROM touch panel RTOS handlers (Task 240 src_id == 0x3006 @ 0x0608B9DA) */
+#define SRC_ID_TOUCH_PANEL      0x00003006u
+#define FN_FREE_TOUCH_POOL      0x063BF159u  /* void free_touch_pool(void *payload) */
+#define FN_ACK_TOUCH_EVT        0x062A555Fu  /* void ack_touch_evt(uint32_t evt_id, uint32_t flag) */
+#define FN_PARSE_TOUCH_EVT      0x062A5C7Du  /* void parse_touch_evt(const uint32_t raw[4], uint32_t out[4]) */
+#define FN_TOUCH_RAW1_EVT       0x06290241u  /* void handle_touch_raw1(uint32_t w1, uint32_t w2) */
+
+/* LiveView HUD Profiles (Magic Lantern zero-overlap LCD & EVF presets with auto lcdevf) */
+#define HUD_PROF_OFF            0u  /* 100% Stock Lumix LiveView                       */
+#define HUD_PROF_TOP            1u  /* 42px Cinema Top Bar + Native Lumix Bottom Expo  */
+#define HUD_PROF_FULL           2u  /* 42px Top + 42px 16-Step VU (Wipes Lumix Icons)  */
+#define HUD_PROF_AUDIO          3u  /* 42px Bottom 16-Step Studio VU Bar Only          */
+#define HUD_PROF_MINIMAL        4u  /* 28px OLED EVF Top Ribbon (EVF Auto Default)     */
+#define HUD_PROF_COUNT          5u
+
+#define VU_HIST_COLS            195u /* 195 * 4px = 780px (7.8s @ 25Hz) */
+
+/* False Color IRE Contour Palette (semi-transparent so focus & details remain sharp!) */
+#define COL_FC_PURPLE           RGBA(0x93, 0x33, 0xEA, 0xD8)
+#define COL_FC_BLUE             RGBA(0x25, 0x63, 0xEB, 0xCA)
+#define COL_FC_CYAN             RGBA(0x06, 0xB6, 0xD4, 0xCE)
+#define COL_FC_GREEN            RGBA(0x22, 0xC5, 0x5E, 0xDC)
+#define COL_FC_PINK             RGBA(0xFB, 0x71, 0x85, 0xDC)
+#define COL_FC_YELLOW           RGBA(0xFA, 0xCC, 0x15, 0xDC)
+#define COL_FC_RED              RGBA(0xEF, 0x44, 0x44, 0xEA)
+
+/* -------------------------------------------------------------------------
+ * Structs matching GH5S V2.5 memory layouts
+ * ------------------------------------------------------------------------- */
+typedef struct {
+    uint32_t output;     /* +0x00: 0=LCD/EVF, 1=HDMI */
+    uint32_t selPlane;   /* +0x04 */
+    uint32_t fb_addr;    /* +0x08 */
+    uint32_t stride;     /* +0x0C: bytes per row (5120 on LCD) */
+    uint32_t x;          /* +0x10 */
+    uint32_t y;          /* +0x14 */
+    uint32_t width;      /* +0x18: 900 on LCD */
+    uint32_t height;     /* +0x1C: 600 on LCD */
+    uint32_t lcdevf;     /* +0x20: 0=LCD, 1=EVF */
+} GfxSrc;
+
+typedef struct {
+    uint32_t dest_id;    /* +0x00 */
+    uint32_t src_id;     /* +0x04 */
+    uint32_t msg_id;     /* +0x08 */
+    uint32_t *payload;   /* +0x0C */
+    uint32_t size;       /* +0x10 */
+} UiMsg;
+
+/* 204-byte control & telemetry block at 0x06AA5F00 (0xF8 = boot lang u32) */
+typedef struct {
+    uint32_t magic;                  /* +0x00: 0x59503332 ("YP32") */
+    uint32_t flags;                  /* +0x04: bitmask FLAG_* */
+    uint32_t cropmask;               /* +0x08: MASK_* (0..9) */
+    uint32_t menu_cursor;            /* +0x0C: low16=row(0..5), high16=tab(0..4) */
+    uint32_t frame_cnt;              /* +0x10 */
+    uint32_t last_output;            /* +0x14 */
+    uint32_t last_selPlane;          /* +0x18 */
+    uint32_t last_fb_addr;           /* +0x1C */
+    uint32_t last_stride;            /* +0x20 */
+    uint32_t last_x;                 /* +0x24 */
+    uint32_t last_y;                 /* +0x28 */
+    uint32_t last_w;                 /* +0x2C */
+    uint32_t last_h;                 /* +0x30 */
+    uint32_t last_lcdevf;            /* +0x34 */
+    uint32_t key_event_cnt;          /* +0x38 */
+    uint32_t key_log[4][4];          /* +0x3C..0x7B */
+    uint32_t wav_rec_state;          /* +0x7C */
+    uint32_t vu_peak_l;              /* +0x80 */
+    uint32_t vu_peak_r;              /* +0x84 */
+    uint32_t vu_hold_l;              /* +0x88 */
+    uint32_t vu_hold_r;              /* +0x8C */
+    uint32_t vu_clip_timer;          /* +0x90 */
+    uint32_t menu_toggle_key;        /* +0x94: KEY_DELETE (0x80) */
+    uint32_t tick_cnt;               /* +0x98 */
+    uint32_t last_menu_fb;           /* +0x9C */
+    uint32_t last_menu_tab;          /* +0xA0 */
+    uint32_t last_menu_state;        /* +0xA4 */
+    uint32_t clear_pending_fb;       /* +0xA8 */
+    uint32_t rec_border_fb;          /* +0xAC */
+    uint32_t rec_clear_fb;           /* +0xB0 */
+    uint32_t last_ui_screen;         /* +0xB4 */
+    uint8_t  active_film_bank;       /* +0xB8: 0,4,5,6,7,8 when routed on slot 27 */
+    uint8_t  false_color_mode;       /* +0xB9: 0=OFF, 1=FC709, 2=FCVLog, 3=MonoBW */
+    uint8_t  sd_lut_slot;            /* +0xBA: 0..3 -> LUT1.YP3 .. LUT4.YP3 */
+    uint8_t  sd_status;              /* +0xBB: SD_STAT_* */
+    uint8_t  spot_ire;               /* +0xBC: 0..100 live center spot IRE % */
+    uint8_t  fc_dirty;               /* +0xBD: 1 while False Color pixels are on OSD */
+    uint16_t status_timer;           /* +0xBE: feedback countdown ticks */
+    char     sd_lut_name[12];        /* +0xC0..0xCB: active SD .YP3 ASCII label */
+    uint32_t wifi_cmd;               /* +0xCC: Linux /dev/mem -> RTOS Task240 mailbox */
+    uint32_t last_hud_fb;            /* +0xD0: zero-flicker HUD framebuffer tracker */
+    uint32_t last_hud_hash;          /* +0xD4: zero-flicker HUD state hash */
+    uint32_t last_menu_row;          /* +0xD8: previous highlighted row for 2-row diff */
+    uint16_t last_hud_ire_x;         /* +0xDC: cached X position of live IRE% text */
+    uint16_t last_hud_ire_y;         /* +0xDE: cached Y position of live IRE% text */
+    uint8_t  last_spot_ire_drawn;    /* +0xE0: last IRE% value painted on front buffer */
+    uint8_t  last_info_open;         /* +0xE1: previous [DISP] card state */
+    uint8_t  last_fc_tick;           /* +0xE2: False Color refresh pacing counter */
+    uint8_t  pad_e3;                 /* +0xE3 */
+    uint32_t last_tick_frame_cnt;    /* +0xE4: detects whether VOU0 is actively flipping */
+    uint32_t last_flip_tick;         /* +0xE8: tick_cnt snapshot at latest VOU0 page flip */
+    uint8_t  lock_flip;              /* +0xEC: 1 while AVIO/GUI flip hook is rendering */
+    uint8_t  lock_task;              /* +0xED: 1 while Task 240 idle fallback is rendering */
+    uint8_t  ui_settle;              /* +0xEE: countdown frames/ticks after UI screen transition */
+    uint8_t  trig_mode;              /* +0xEF: TRIG_QMENU(0), TRIG_FN4(1), TRIG_BOTH(2) */
+    uint8_t  hud_lcd_prof;           /* +0xF0: LCD HUD preset (0..4, default 1=TOP) */
+    uint8_t  hud_evf_prof;           /* +0xF1: EVF HUD preset (0..4, default 4=MINIMAL) */
+    uint8_t  last_hud_prof;          /* +0xF2: previous active HUD preset */
+    uint8_t  fast_cache;             /* +0xF3: 0=uncached 0x80000000 (safe), 1=cached+DCacheClean */
+} OsdCtrl;
+
+_Static_assert(sizeof(OsdCtrl) <= 0xF8u, "OsdCtrl must not overlap OSD_INIT_LANG_VA (0x06AA5FF8)");
+
+typedef struct {
+    uint32_t magic;                  /* OSD_MAGIC */
+    uint16_t head;                   /* 0..194 circular write cursor */
+    uint16_t rec_min;                /* elapsed REC minutes */
+    uint8_t  rec_sec;                /* elapsed REC seconds (0..59) */
+    uint8_t  rec_sub100;             /* 100Hz sub-second tick (0..99) */
+    uint8_t  was_rec;                /* previous ADDR_IS_MOVIE_REC */
+    uint8_t  fn4_hold;               /* hold ticks for Menu button */
+    uint32_t last_set_tick;          /* tick_cnt of previous MENU/SET press (double-click reset!) */
+    uint32_t last_set_item;          /* item_id of previous MENU/SET press */
+    uint8_t  mode_init;              /* 1 once Video/Photo Open Gate auto-bridge initialized */
+    uint8_t  last_is_vid;            /* previous is_creative_video_mode() state */
+    uint8_t  og_pair_active;         /* 1 when Open Gate should seamlessly follow Video <-> Photo */
+    uint8_t  gfx1_hidden;            /* 1 while VOU0 GFX1 (AF/MF reticle) & Zebra/Peaking hidden */
+    uint8_t  hist_l[VU_HIST_COLS];   /* 0..16 quantized L history */
+    uint8_t  hist_r[VU_HIST_COLS];   /* 0..16 quantized R history */
+} OsdHist;
+
+_Static_assert(sizeof(OsdHist) <= 0x200u, "OsdHist fits inside 512B 0x06AC7C00 block");
+
+/* 64-byte modular SD preset file (`A:\YIPENG.CFG`) */
+typedef struct {
+    uint32_t magic;            /* 0x00: CFG_FILE_MAGIC ("YCFG") */
+    uint32_t version;          /* 0x04: 0x00030002 */
+    uint32_t flags_saved;      /* 0x08: HUD/VU/Tally/Large/Stealth/Lang */
+    uint32_t cropmask;         /* 0x0C: MASK_* */
+    uint8_t  film_ring_idx;    /* 0x10: 0..16 */
+    uint8_t  false_color_mode; /* 0x11: 0..3 */
+    uint8_t  sd_lut_slot;      /* 0x12: 0..3 */
+    uint8_t  dual_iso;         /* 0x13: 0..2 */
+    uint8_t  ss_gain;          /* 0x14: 0..3 */
+    uint8_t  contrast;         /* 0x15: 0..10 */
+    uint8_t  sharpness;        /* 0x16: 0..10 */
+    uint8_t  nr;               /* 0x17: 0..10 */
+    uint8_t  saturation;       /* 0x18: 0..10 */
+    uint8_t  mic_gain;         /* 0x19: 0..18 */
+    uint8_t  hp_vol;           /* 0x1A: 0..15 */
+    uint8_t  lpcm_mode;        /* 0x1B: 0..3 */
+    uint16_t aspect_ratio;     /* 0x1C: 0x0100..0x0400 */
+    uint16_t reserved_h;       /* 0x1E */
+    uint32_t reserved[7];      /* 0x20..0x3B */
+    uint32_t crc32;            /* 0x3C: IEEE CRC-32 of bytes 0x00..0x3B */
+} YiPengCfgFile;
+
+typedef struct {
+    uint8_t *base;
+    int32_t  w;
+    int32_t  h;
+    int32_t  stride;
+} Canvas;
+
+void osd_gfx_entry(void);
+void osd_gfx_hook_impl(uint32_t *fb_addr_ptr);
+int  osd_key_hook_impl(UiMsg *msg);
+void osd_flip_entry(void);
+void osd_flip_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPlane);
+void osd_param_entry(void);
+void osd_param_hook_impl(uint32_t *fb_addr_ptr);
+void osd_flip2_entry(void);
+void osd_flip2_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPlane);
+
+/* -------------------------------------------------------------------------
+ * Fixed 20-byte Entry Vector Table at 0x06AA6000
+ *   +0x00: 0x062DE8C8 (AVIO_PLANE_SetGfxDisplaySource — cold plane setup)
+ *   +0x04: 0x0608B904 (Task 240 UI message & 100Hz tick dispatcher)
+ *   +0x08: 0x062DE844 (AVIO_PLANE_ChangeGfxDisplayAddress — legacy flip)
+ *   +0x0C: 0x062DE63C (AVIO_PLANE_SetGfxDisplayParam — fast plane update)
+ *   +0x10: 0x062DEBFE (AVIO_PLANE_ChangeGfxDisplayAddress2 — real 30/60Hz postboot1 GUI flip!)
+ * ------------------------------------------------------------------------- */
+__attribute__((section(".text.entry"), naked, used))
+void osd_entry_table(void) {
+    __asm__ volatile (
+        "b.w osd_gfx_entry\n"
+        "b.w osd_key_hook_impl\n"
+        "b.w osd_flip_entry\n"
+        "b.w osd_param_entry\n"
+        "b.w osd_flip2_entry\n"
+    );
+}
+
+/* Preserve {r0, r2, r3, r4, r12, lr} (6 regs = 24B, strict 8B AAPCS alignment)
+ * so every AVIO caller sees the exact same scratch register footprint as stock 0x0617E256! */
+__attribute__((naked, used))
+void osd_gfx_entry(void) {
+    __asm__ volatile (
+        "push.w {r0, r2, r3, r4, r12, lr}\n"
+        "bl osd_gfx_hook_impl\n"
+        "pop.w {r0, r2, r3, r4, r12, pc}\n"
+    );
+}
+
+__attribute__((naked, used))
+void osd_param_entry(void) {
+    __asm__ volatile (
+        "push.w {r0, r2, r3, r4, r12, lr}\n"
+        "bl osd_param_hook_impl\n"
+        "pop.w {r0, r2, r3, r4, r12, pc}\n"
+    );
+}
+
+__attribute__((naked, used))
+void osd_flip_entry(void) {
+    __asm__ volatile (
+        "push.w {r0, r2, r3, r4, r12, lr}\n"
+        "mov r1, r5\n"
+        "mov r2, r6\n"
+        "bl osd_flip_hook_impl\n"
+        "pop.w {r0, r2, r3, r4, r12, pc}\n"
+    );
+}
+
+__attribute__((naked, used))
+void osd_flip2_entry(void) {
+    __asm__ volatile (
+        "push.w {r0, r2, r3, r4, r12, lr}\n"
+        "mov r1, r5\n"
+        "mov r2, r9\n"
+        "bl osd_flip2_hook_impl\n"
+        "pop.w {r0, r2, r3, r4, r12, pc}\n"
+    );
+}
+
+/* 100% non-blocking lock-free trylock on uncached OsdCtrl (zero spin loops = zero deadlock risk!) */
+static inline int try_lock_flip_ctx(volatile OsdCtrl *c) {
+    if (c->lock_task != 0u || c->lock_flip != 0u) return 0;
+    c->lock_flip = 1u;
+    __asm__ volatile("dmb sy" ::: "memory");
+    if (c->lock_task != 0u) {
+        c->lock_flip = 0u;
+        return 0;
+    }
+    return 1;
+}
+
+static inline void unlock_flip_ctx(volatile OsdCtrl *c) {
+    __asm__ volatile("dmb sy" ::: "memory");
+    c->lock_flip = 0u;
+}
+
+static inline int try_lock_task_ctx(volatile OsdCtrl *c) {
+    if (c->lock_flip != 0u || c->lock_task != 0u) return 0;
+    c->lock_task = 1u;
+    __asm__ volatile("dmb sy" ::: "memory");
+    if (c->lock_flip != 0u) {
+        c->lock_task = 0u;
+        return 0;
+    }
+    return 1;
+}
+
+static inline void unlock_task_ctx(volatile OsdCtrl *c) {
+    __asm__ volatile("dmb sy" ::: "memory");
+    c->lock_task = 0u;
+}
+
+/* -------------------------------------------------------------------------
+ * IEEE CRC-32 (Zero Lookup Table, Zero Division)
+ * ------------------------------------------------------------------------- */
+static uint32_t calc_crc32(const uint8_t *data, uint32_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < len; i++) {
+        crc ^= (uint32_t)data[i];
+        for (int b = 0; b < 8; b++) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
+/* -------------------------------------------------------------------------
+ * ROM-Verified Screen Guard (0x062D2DBA + 0x062C629C) & Lazy Initializer
+ *   - 0x1001 is the ONLY clean LiveView shooting screen (both Still & Movie).
+ *   - 0x1014..0x10EC (ISO/WB/AF/Q.Menu pickers), 0x0001 (USB/Service menu),
+ *     0x2001/0x2003, 0x3xxx (Play), 0x5xxx (Menu), 0x7xxx (Wi-Fi/USB) are NEVER
+ *     drawn over by our HUD — 0% mixed menus!
+ *   - Creative Video / VFR dial modes at 0x0836FFD8: 11, 16, 17, 18, 68, 75.
+ * ------------------------------------------------------------------------- */
+static inline int is_creative_video_mode(void) {
+    uint8_t m = *(volatile uint8_t *)ADDR_EXP_MODE;
+    return (m == 11u || m == 16u || m == 17u || m == 18u || m == 68u || m == 75u);
+}
+
+static inline int is_any_shooting_screen(uint16_t scr) {
+    if (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u) return 0;
+    return (scr == 0x1001u);
+}
+
+static inline int is_video_liveview_screen(uint16_t scr) {
+    if (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u) return 0;
+    return (scr == 0x1001u) && is_creative_video_mode();
+}
+
+static inline volatile OsdCtrl *get_ctrl(void) {
+    volatile OsdCtrl *c = (volatile OsdCtrl *)ADDR_G_OSD_CTRL;
+    if (c->magic != OSD_MAGIC) {
+        if (c->magic == 0x5950494Eu) return c; /* Another core is mid-init; flags == 0u (safe no-op) */
+        c->flags = 0u;
+        __asm__ volatile("dmb sy" ::: "memory");
+        c->magic = 0x5950494Eu; /* "YPIN" claim */
+        __asm__ volatile("dmb sy" ::: "memory");
+        uint32_t init_lang = *(volatile uint32_t *)ADDR_OSD_INIT_LANG;
+        if (init_lang >= NUM_LANGS) init_lang = LANG_EN;
+        uint32_t fl = FLAG_HUD_ENABLED | FLAG_REC_FRAME | FLAG_VU_ENABLED
+                    | FLAG_HUD_LARGE | FLAG_KEY_INTERCEPT | (init_lang << FLAG_LANG_SHIFT);
+        c->cropmask = MASK_OFF;
+        c->menu_cursor = 0u; /* Open onto Tab 1 (1 CAPTEUR) full-width 900px */
+        c->frame_cnt = 0u;
+        c->last_output = 0u;
+        c->last_selPlane = 0u;
+        c->last_fb_addr = 0u;
+        c->last_stride = 5120u;
+        c->last_x = 0u;
+        c->last_y = 0u;
+        c->last_w = 900u;
+        c->last_h = 600u;
+        c->last_lcdevf = 0u;
+        c->key_event_cnt = 0u;
+        c->wav_rec_state = 0u;
+        c->vu_peak_l = 0u;
+        c->vu_peak_r = 0u;
+        c->vu_hold_l = 0u;
+        c->vu_hold_r = 0u;
+        c->vu_clip_timer = 0u;
+        c->menu_toggle_key = KEY_DELETE;
+        c->tick_cnt = 0u;
+        c->last_menu_fb = 0u;
+        c->last_menu_tab = 0xFFu;
+        c->last_menu_state = 0u;
+        c->clear_pending_fb = 0u;
+        c->rec_border_fb = 0u;
+        c->rec_clear_fb = 0u;
+        c->last_ui_screen = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+        c->active_film_bank = 0u;
+        c->false_color_mode = (*(volatile uint8_t *)ADDR_EEP_MONO_LV != 0u) ? FC_MONO_BW : FC_OFF;
+        c->sd_lut_slot = 0u;
+        c->sd_status = SD_STAT_IDLE;
+        c->spot_ire = 0u;
+        c->fc_dirty = 0u;
+        c->status_timer = 0u;
+        static const char DEF_SD_NAME[10] = "SD Custom";
+        for (int i = 0; i < 10; i++) c->sd_lut_name[i] = DEF_SD_NAME[i];
+        c->sd_lut_name[10] = '\0';
+        c->sd_lut_name[11] = '\0';
+        c->wifi_cmd = 0u;
+        c->last_hud_fb = 0u;
+        c->last_hud_hash = 0u;
+        c->last_menu_row = 0xFFFEu;
+        c->last_hud_ire_x = 0u;
+        c->last_hud_ire_y = 0u;
+        c->last_spot_ire_drawn = 0xFFu;
+        c->last_info_open = 0u;
+        c->last_fc_tick = 0u;
+        c->pad_e3 = 0u;
+        c->last_tick_frame_cnt = 0u;
+        c->last_flip_tick = 0xFFFFFF00u;
+        c->lock_flip = 0u;
+        c->lock_task = 0u;
+        c->ui_settle = 0u;
+        c->trig_mode = TRIG_FN4;
+        c->hud_lcd_prof = HUD_PROF_OFF; /* 100% clean native Panasonic LiveView/DISP by default! */
+        c->hud_evf_prof = HUD_PROF_OFF;
+        c->last_hud_prof = HUD_PROF_OFF;
+        c->fast_cache = 1u; /* Hardware-verified L1[0x0CB]=0x0cb15c06 (WB/WA) + CPSR-safe DCCMVAC */
+        for (int i = 0; i < 4; i++) {
+            c->key_log[i][0] = 0u;
+            c->key_log[i][1] = 0u;
+            c->key_log[i][2] = 0u;
+            c->key_log[i][3] = 0u;
+        }
+        __asm__ volatile("dmb sy" ::: "memory");
+        c->flags = fl;
+        __asm__ volatile("dmb sy" ::: "memory");
+        c->magic = OSD_MAGIC;
+    }
+    return c;
+}
+
+static inline volatile OsdHist *get_hist(void) {
+    volatile OsdHist *h = (volatile OsdHist *)ADDR_OSD_HIST;
+    if (h->magic != OSD_MAGIC) {
+        h->head = 0u;
+        h->rec_min = 0u;
+        h->rec_sec = 0u;
+        h->rec_sub100 = 0u;
+        h->was_rec = 0u;
+        h->fn4_hold = 0u;
+        h->last_set_tick = 0u;
+        h->last_set_item = 0xFFFFFFFFu;
+        h->mode_init = 0u;
+        h->last_is_vid = 0u;
+        h->og_pair_active = 0u;
+        h->gfx1_hidden = 0u;
+        for (uint32_t i = 0u; i < VU_HIST_COLS; i++) {
+            h->hist_l[i] = 0u;
+            h->hist_r[i] = 0u;
+        }
+        h->magic = OSD_MAGIC;
+    }
+    return h;
+}
+
+/* -------------------------------------------------------------------------
+ * Fast 32bpp RGBA8888 Primitives (8x unrolled pure 32-bit volatile STR, zero STMIA!)
+ * ------------------------------------------------------------------------- */
+static void fill_rect(const Canvas *cv, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col) {
+    int32_t x0 = x < 0 ? 0 : x;
+    int32_t y0 = y < 0 ? 0 : y;
+    int32_t x1 = (x + w > cv->w) ? cv->w : (x + w);
+    int32_t y1 = (y + h > cv->h) ? cv->h : (y + h);
+    if (x0 >= x1 || y0 >= y1) return;
+
+    for (int32_t yy = y0; yy < y1; yy++) {
+        volatile uint32_t *p = (volatile uint32_t *)(cv->base + yy * cv->stride) + x0;
+        int32_t n = x1 - x0;
+        while (n >= 8) {
+            p[0] = col; p[1] = col; p[2] = col; p[3] = col;
+            p[4] = col; p[5] = col; p[6] = col; p[7] = col;
+            p += 8;
+            n -= 8;
+        }
+        while (n-- > 0) {
+            *p++ = col;
+        }
+    }
+}
+
+static void draw_box(const Canvas *cv, int32_t x, int32_t y, int32_t w, int32_t h, int32_t t, uint32_t col) {
+    fill_rect(cv, x, y, w, t, col);
+    fill_rect(cv, x, y + h - t, w, t, col);
+    fill_rect(cv, x, y + t, t, h - 2 * t, col);
+    fill_rect(cv, x + w - t, y + t, t, h - 2 * t, col);
+}
+
+/* Blend fg over bg by w_fg/256 (0..256, zero division!). Alpha is in low byte 7:0. */
+static uint32_t blend_u8(uint32_t fg, uint32_t bg, uint32_t w_fg) {
+    uint32_t w_bg = 256u - w_fg;
+    uint32_t r = ((((fg >> 24) & 0xFFu) * w_fg) + (((bg >> 24) & 0xFFu) * w_bg)) >> 8;
+    uint32_t g = ((((fg >> 16) & 0xFFu) * w_fg) + (((bg >> 16) & 0xFFu) * w_bg)) >> 8;
+    uint32_t b = ((((fg >>  8) & 0xFFu) * w_fg) + (((bg >>  8) & 0xFFu) * w_bg)) >> 8;
+    uint32_t a = (((fg & 0xFFu) * w_fg) + ((bg & 0xFFu) * w_bg)) >> 8;
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+static inline void make_aa_pal(uint32_t fg, uint32_t bg, uint32_t pal[4]) {
+    pal[0] = bg;
+    pal[3] = fg;
+    if ((bg & 0xFFu) == 0u) {
+        uint32_t rgb = fg & 0xFFFFFF00u;
+        uint32_t fa  = fg & 0xFFu;
+        pal[1] = rgb | ((fa * 85u) >> 8);
+        pal[2] = rgb | ((fa * 171u) >> 8);
+    } else {
+        pal[1] = blend_u8(fg, bg, 85u);
+        pal[2] = blend_u8(fg, bg, 171u);
+    }
+}
+
+/* Crisp pixel-aligned geometric triangles for active Option 1 Value Box */
+static void draw_tri_left(const Canvas *cv, int32_t tip_x, int32_t cy, int32_t sz, uint32_t col) {
+    for (int32_t k = 0; k <= sz; k++) {
+        fill_rect(cv, tip_x + k, cy - k, 1, (k << 1) + 1, col);
+    }
+}
+
+static void draw_tri_right(const Canvas *cv, int32_t tip_x, int32_t cy, int32_t sz, uint32_t col) {
+    for (int32_t k = 0; k <= sz; k++) {
+        fill_rect(cv, tip_x - k, cy - k, 1, (k << 1) + 1, col);
+    }
+}
+
+static void fmt_u2(uint32_t v, char *out) {
+    uint32_t d10 = 0u;
+    while (v >= 100u) v -= 100u;
+    while (v >= 10u) { v -= 10u; d10++; }
+    out[0] = (char)('0' + d10);
+    out[1] = (char)('0' + v);
+}
+
+/* -------------------------------------------------------------------------
+ * Smooth 2-Bit Anti-Aliased Proportional Noto Sans Text Engine (Zero Division!)
+ * ------------------------------------------------------------------------- */
+static inline uint32_t map_osd_char(uint8_t ch) {
+    if (ch >= 0x20u && ch <= 0x7Eu) return (uint32_t)(ch - 0x20u);
+    if (ch >= 0x80u && ch <= 0x9Bu) return (uint32_t)(95u + (ch - 0x80u));
+    return 0u;
+}
+
+static inline int32_t font_y_for_cy(const AaFont *font, int32_t cy) {
+    const AaGlyph *cap = &font->glyphs[0x41u - 0x20u]; /* 'A' cap metrics */
+    return cy - ((int32_t)cap->yoff + ((int32_t)cap->h >> 1));
+}
+
+static int32_t text_w_n(const AaFont *font, const char *s, int32_t max_chars) {
+    int32_t w = 0, cnt = 0;
+    while (*s && *s != '\n' && cnt < max_chars) {
+        w += (int32_t)font->glyphs[map_osd_char((uint8_t)*s++)].adv;
+        cnt++;
+    }
+    return w;
+}
+
+static inline int32_t text_w(const AaFont *font, const char *s) {
+    return text_w_n(font, s, 256);
+}
+
+static int32_t draw_text_n(const Canvas *cv, const AaFont *font, int32_t x, int32_t y,
+                           const char *s, int32_t max_chars, int32_t max_x,
+                           uint32_t fg, uint32_t bg) {
+    uint32_t pal[4];
+    make_aa_pal(fg, bg, pal);
+    int32_t cx = x, cnt = 0;
+
+    while (*s && *s != '\n' && cnt < max_chars) {
+        const AaGlyph *g = &font->glyphs[map_osd_char((uint8_t)*s++)];
+        cnt++;
+        if (max_x > 0 && cx + (int32_t)g->adv > max_x) break;
+        int32_t gw = (int32_t)g->w;
+        int32_t gh = (int32_t)g->h;
+        if (gw > 0 && gh > 0) {
+            const uint8_t *dp = font->data + g->off;
+            uint32_t p = 0u;
+            int32_t px0 = cx + (int32_t)g->xoff;
+            for (int32_t row = 0; row < gh; row++) {
+                int32_t py = y + (int32_t)g->yoff + row;
+                if (py < 0 || py >= cv->h) {
+                    p += (uint32_t)gw;
+                    continue;
+                }
+                volatile uint32_t *dst = (volatile uint32_t *)(cv->base + py * cv->stride);
+                for (int32_t col = 0; col < gw; col++) {
+                    uint32_t lv = (dp[p >> 2] >> (6u - ((p & 3u) << 1))) & 3u;
+                    p++;
+                    if (lv) {
+                        int32_t px = px0 + col;
+                        if (px >= 0 && px < cv->w) dst[px] = pal[lv];
+                    }
+                }
+            }
+        }
+        cx += (int32_t)g->adv;
+    }
+    return cx - x;
+}
+
+static inline int32_t draw_text(const Canvas *cv, const AaFont *font, int32_t x, int32_t cy,
+                                const char *s, uint32_t fg, uint32_t bg) {
+    return draw_text_n(cv, font, x, font_y_for_cy(font, cy), s, 256, 0, fg, bg);
+}
+
+static inline int32_t draw_text_clip(const Canvas *cv, const AaFont *font, int32_t x, int32_t cy,
+                                     int32_t max_x, const char *s, uint32_t fg, uint32_t bg) {
+    return draw_text_n(cv, font, x, font_y_for_cy(font, cy), s, 256, max_x, fg, bg);
+}
+
+static inline void draw_text_mid(const Canvas *cv, const AaFont *font, int32_t cx, int32_t cy,
+                                 const char *s, uint32_t fg, uint32_t bg) {
+    int32_t w = text_w(font, s);
+    draw_text_n(cv, font, cx - (w >> 1), font_y_for_cy(font, cy), s, 256, 0, fg, bg);
+}
+
+static inline void draw_text_right(const Canvas *cv, const AaFont *font, int32_t rx, int32_t cy,
+                                   const char *s, uint32_t fg, uint32_t bg) {
+    int32_t w = text_w(font, s);
+    draw_text_n(cv, font, rx - w, font_y_for_cy(font, cy), s, 256, 0, fg, bg);
+}
+
+/* Word-wrap up to 2 lines vertically centered inside a [DISP] info block! */
+static void draw_text_wrap2(const Canvas *cv, const AaFont *font, int32_t x, int32_t box_cy,
+                            int32_t max_w, int32_t line_step, const char *s, int32_t len,
+                            uint32_t fg, uint32_t bg) {
+    int32_t s0 = 0;
+    while (s0 < len && s[s0] == ' ') s0++;
+    if (s0 >= len) return;
+
+    int32_t w = 0, last_sp = -1, j = s0;
+    while (j < len) {
+        w += (int32_t)font->glyphs[map_osd_char((uint8_t)s[j])].adv;
+        if (w > max_w) break;
+        if (s[j] == ' ') last_sp = j;
+        j++;
+    }
+
+    if (j >= len) {
+        /* Fits on a single crisp line: vertically centered in the block */
+        draw_text_n(cv, font, x, font_y_for_cy(font, box_cy), s + s0, len - s0, 0, fg, bg);
+        return;
+    }
+
+    int32_t split = (last_sp > s0) ? last_sp : j;
+    int32_t s1 = (last_sp > s0) ? (last_sp + 1) : j;
+    while (s1 < len && s[s1] == ' ') s1++;
+
+    int32_t cy1 = box_cy - (line_step >> 1);
+    int32_t cy2 = box_cy + (line_step >> 1);
+    draw_text_n(cv, font, x, font_y_for_cy(font, cy1), s + s0, split - s0, 0, fg, bg);
+    if (s1 < len) {
+        draw_text_n(cv, font, x, font_y_for_cy(font, cy2), s + s1, len - s1, x + max_w, fg, bg);
+    }
+}
+
+/* Crisp square hardware keycap + action label for Footers & [DISP] Card (XL 20px) */
+static int32_t measure_keycap_pair(const char *key, const char *lab, int32_t kpad) {
+    return (text_w(&FONT_SM, key) + kpad) + 6 + text_w(&FONT_SM, lab);
+}
+
+static int32_t draw_keycap_pair(const Canvas *cv, int32_t x, int32_t cy,
+                                const char *key, const char *lab, int32_t kpad, int32_t gap_after) {
+    int32_t kw = text_w(&FONT_SM, key) + kpad;
+    int32_t kh = 28;
+    int32_t ky = cy - (kh >> 1);
+    fill_rect(cv, x, ky, kw, kh, COL_KEYCAP_BG);
+    draw_box(cv, x, ky, kw, kh, 1, COL_STEEL);
+    draw_text_mid(cv, &FONT_SM, x + (kw >> 1), cy, key, COL_WHITE, COL_KEYCAP_BG);
+    int32_t lx = x + kw + 6;
+    int32_t lw = draw_text(cv, &FONT_SM, lx, cy, lab, COL_MUTED, COL_HDR_BG);
+    return lx + lw + gap_after;
+}
+
+static int32_t str_len(const char *s) {
+    int32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static void str_copy(char *dst, const char *src, int32_t max_len) {
+    int32_t i = 0;
+    while (i + 1 < max_len && src[i]) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void fmt_uint(uint32_t v, char *buf) {
+    int n = 0;
+    uint32_t d1000 = 0, d100 = 0, d10 = 0;
+    while (v >= 1000u) { v -= 1000u; d1000++; }
+    while (v >= 100u)  { v -= 100u;  d100++; }
+    while (v >= 10u)   { v -= 10u;   d10++; }
+    if (d1000) buf[n++] = (char)('0' + d1000);
+    if (d1000 || d100) buf[n++] = (char)('0' + d100);
+    if (d1000 || d100 || d10) buf[n++] = (char)('0' + d10);
+    buf[n++] = (char)('0' + v);
+    buf[n] = '\0';
+}
+
+static void fmt_signed(int32_t v, const char *suffix, char *buf) {
+    int n = 0;
+    if (v > 0) {
+        buf[n++] = '+';
+    } else if (v < 0) {
+        buf[n++] = '-';
+        v = -v;
+    }
+    char num[8];
+    fmt_uint((uint32_t)v, num);
+    for (int i = 0; num[i]; i++) buf[n++] = num[i];
+    if (suffix) {
+        for (int i = 0; suffix[i]; i++) buf[n++] = suffix[i];
+    }
+    buf[n] = '\0';
+}
+
+/* -------------------------------------------------------------------------
+ * Tab & Item Topology (5 Uniform 6-Row Full-Width 900px Tabs = 30 Controls)
+ * ------------------------------------------------------------------------- */
+static const uint32_t TAB_ACCENTS[NUM_TABS] = {
+    COL_AMBER,   /* 1. SENSOR */
+    COL_ROSE,    /* 2. COLOR  */
+    COL_CYAN,    /* 3. ASSIST */
+    COL_GREEN,   /* 4. AUDIO  */
+    COL_VIOLET   /* 5. SYSTEM */
+};
+
+/*
+ * 17-item Color / Film Ring:
+ *   { photo_style_id, slot27_bank_id (0xFF = fixed slot / stock style) }
+ */
+#define FILM_RING_LEN 17
+typedef struct {
+    uint8_t style_id;
+    uint8_t bank_id;
+} FilmRingEntry;
+
+static const FilmRingEntry FILM_RING[FILM_RING_LEN] = {
+    { 6u,  0u    }, /* 0:  Kodak Portra 400    (slot 27 -> bank[0]) */
+    { 5u,  0xFFu }, /* 1:  Fuji Classic Chrome (slot 28)            */
+    { 6u,  4u    }, /* 2:  Fuji Eterna Cinema  (slot 27 -> bank[4]) */
+    { 6u,  5u    }, /* 3:  Fuji Classic Neg.   (slot 27 -> bank[5]) */
+    { 6u,  6u    }, /* 4:  Fuji Nostalgic Neg  (slot 27 -> bank[6]) */
+    { 1u,  0xFFu }, /* 5:  Kodak Kodachrome 64 (slot 29)            */
+    { 12u, 0xFFu }, /* 6:  CineStill 800T      (slot 30, CinelikeV) */
+    { 6u,  7u    }, /* 7:  Kodak 2383 Print    (slot 27 -> bank[7]) */
+    { 6u,  8u    }, /* 8:  SD Custom LUT       (slot 27 -> bank[8]) */
+    { 0u,  0xFFu }, /* 9:  Standard                                 */
+    { 2u,  0xFFu }, /* 10: Natural                                  */
+    { 11u, 0xFFu }, /* 11: Cinelike D          (GH5S id=11)         */
+    { 13u, 0xFFu }, /* 12: Like709                                  */
+    { 14u, 0xFFu }, /* 13: V-Log L                                  */
+    { 15u, 0xFFu }, /* 14: HLG                                      */
+    { 16u, 0xFFu }, /* 15: L.Monochrome D                           */
+    { 3u,  0xFFu }  /* 16: Monochrome                               */
+};
+
+static inline uint32_t tab_row_count(uint32_t tab) {
+    (void)tab;
+    return 6u;
+}
+
+static inline uint32_t flat_item_id(uint32_t tab, uint32_t row) {
+    if (tab >= NUM_TABS) tab = 0u;
+    if (row >= 6u) row = 0u;
+    return tab * 6u + row;
+}
+
+static inline uint32_t get_lang_idx(volatile OsdCtrl *c) {
+    uint32_t l = (c->flags & FLAG_LANG_MASK) >> FLAG_LANG_SHIFT;
+    return (l < NUM_LANGS) ? l : LANG_EN;
+}
+
+/* -------------------------------------------------------------------------
+ * Hardware 3D LUT Bank Router (Slot 27 Dynamic Descriptor Switcher)
+ * ------------------------------------------------------------------------- */
+static inline void clean_dcache_range(uintptr_t start_va, uint32_t byte_len) {
+    uint32_t va  = (uint32_t)start_va & ~31u;
+    uint32_t end = ((uint32_t)start_va + byte_len + 31u) & ~31u;
+    __asm__ volatile ("dmb sy" ::: "memory");
+    for (; va < end; va += 32u) {
+        __asm__ volatile ("mcr p15, 0, %0, c7, c10, 1" :: "r"(va) : "memory");
+    }
+    __asm__ volatile ("dsb sy" ::: "memory");
+}
+
+static void route_slot27_bank(volatile OsdCtrl *c, uint8_t bank_id) {
+    c->active_film_bank = bank_id;
+    if (*(volatile uint32_t *)ADDR_LUT_SLOT27_DESC == 0u) return;
+    if (bank_id >= 9u) return;
+    uint32_t desc_va = *(volatile uint32_t *)(ADDR_FILM_BANK_TBL + (uint32_t)bank_id * 4u);
+    if (desc_va >= 0x06AA3000u && desc_va < 0x06AD8000u) {
+        *(volatile uint32_t *)ADDR_LUT_SLOT27_DESC = desc_va;
+        *(volatile uint32_t *)(ADDR_LUT_SLOT27_DESC | 0x80000000u) = desc_va;
+        clean_dcache_range(ADDR_LUT_SLOT27_DESC, 4u);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Hardware State Readers & Lock Guards
+ * ------------------------------------------------------------------------- */
+static int is_isp_tone_locked(void) {
+    uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    return (st == 13u || st == 14u || st == 15u);
+}
+
+static int is_isp_sat_locked(void) {
+    uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    return (st == 3u || st == 4u || st == 16u || st == 13u || st == 14u || st == 15u);
+}
+
+static int is_luminance_locked(void) {
+    uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    return (st == 14u || st == 15u);
+}
+
+static int is_wifi_active(void) {
+    uint32_t ws = *(volatile uint32_t *)ADDR_WIFI_STATE;
+    return (ws != 0u && ws < 16u) ? 1 : 0;
+}
+
+static const char *get_aspect_label(int compact) {
+    uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    if (!is_creative_video_mode()) {
+        uint32_t pwh = *(volatile uint32_t *)ADDR_G_PHOTO_RAW_WH;
+        int has_p_og = (pwh != 0u && pwh != 0xFFFFFFFFu && (pwh & 0xFFFFu) >= 4000u);
+        if (ar == 0x0100u) {
+            if (has_p_og) return compact ? "Open Gate" : "Open Gate 4080\x87" "2768";
+            return compact ? "4:3 RAW" : "4:3 RAW 3680\x87" "2760";
+        }
+        if (ar == 0x0200u) return compact ? "3:2 RAW"  : "3:2 RAW 3840\x87" "2560";
+        if (ar == 0x0300u) return compact ? "16:9 RAW" : "16:9 RAW 4016\x87" "2256";
+        if (ar == 0x0400u) return compact ? "1:1 RAW"  : "1:1 RAW 2752\x87" "2752";
+        return "RAW Auto";
+    }
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    int has_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u);
+    if (ar == 0x0300u) {
+        if (has_og) return compact ? "Open Gate" : "Open Gate 3680\x87" "2496";
+        return compact ? "16:9 UHD" : "16:9 UHD 4K";
+    }
+    if (ar == 0x0200u) return compact ? "3:2 MFT" : "3:2 MFT 3744\x87" "2496";
+    if (ar == 0x0100u) return compact ? "4:3 Ana" : "4:3 Ana 3328\x87" "2496";
+    if (ar == 0x0400u) return compact ? "1:1"     : "1:1 2496\x87" "2496";
+    return "4K/A Auto";
+}
+
+static const char *get_lpcm_label(int compact, const UiStrings *s) {
+    uint8_t x = *(volatile uint8_t *)ADDR_EEP_XLR_SETTING;
+    if (x == 3u) return compact ? "96k/24b" : "96kHz 24-bit";
+    if (x == 2u) return compact ? "48k/24b" : "48kHz 24-bit";
+    if (x == 1u) return compact ? "48k/16b" : "48kHz 16-bit";
+    return compact ? "INT 16b" : s->lpcm_int16;
+}
+
+static const char *get_film_label(volatile OsdCtrl *c, int compact, const UiStrings *s) {
+    uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    if (st == 6u) {
+        switch (c->active_film_bank) {
+            case 4u: return compact ? "Fuji Eterna" : "Fuji Eterna Cinema";
+            case 5u: return compact ? "Classic Neg" : "Fuji Classic Neg.";
+            case 6u: return compact ? "Nostalgic"   : "Fuji Nostalgic Neg";
+            case 7u: return compact ? "Kodak 2383"  : "Kodak 2383 Print";
+            case 8u: return (const char *)c->sd_lut_name;
+            default: return compact ? "Portra 400"  : "Kodak Portra 400";
+        }
+    }
+    switch (st) {
+        case 5u:  return compact ? "Classic Chr"  : "Fuji Classic Chrome";
+        case 1u:  return compact ? "Kodachrome"   : "Kodak Kodachrome 64";
+        case 12u: return compact ? "CineStill800" : "CineStill 800T";
+        case 2u:  return s->film_natural;
+        case 0u:  return "Standard";
+        case 11u: return "Cinelike D";
+        case 14u: return "V-Log L";
+        case 15u: return "HLG";
+        case 16u: return "L.Monochrome D";
+        case 4u:  return "L.Monochrome";
+        case 3u:  return "Monochrome";
+        case 13u: return "Like709";
+        default:  return "Custom";
+    }
+}
+
+static const char *get_mask_label(uint32_t m, const UiStrings *s) {
+    switch (m) {
+        case MASK_XPAN_65_24:    return s->mask_xpan;
+        case MASK_239_BLACK:     return s->mask_239_blk;
+        case MASK_239_LINES:     return s->mask_239_lin;
+        case MASK_239_PLUS_9_16: return "2.39 + 9:16";
+        case MASK_185_FLAT:      return s->mask_185;
+        case MASK_9_16_VERT:     return s->mask_916;
+        case MASK_GOLDEN_PHI:    return s->mask_phi;
+        case MASK_GRID_3X3:      return s->mask_grid3;
+        case MASK_CENTER_CROSS:  return s->mask_cross;
+        default:                 return "OFF";
+    }
+}
+
+static int get_film_ring_idx(volatile OsdCtrl *c) {
+    uint8_t cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    if (cur == 6u) {
+        uint8_t b = c->active_film_bank;
+        for (int i = 0; i < FILM_RING_LEN; i++) {
+            if (FILM_RING[i].style_id == 6u && FILM_RING[i].bank_id == b) return i;
+        }
+        return 0;
+    }
+    for (int i = 0; i < FILM_RING_LEN; i++) {
+        if (FILM_RING[i].style_id == cur) return i;
+    }
+    return 0;
+}
+
+static int get_aspect_ring_idx(void) {
+    static const uint16_t AR_VID[4] = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
+    static const uint16_t AR_PHO[4] = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
+    const uint16_t *ring = is_creative_video_mode() ? AR_VID : AR_PHO;
+    uint16_t cur = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    for (int i = 0; i < 4; i++) if (ring[i] == cur) return i;
+    return 0;
+}
+
+static uint32_t get_alli_mbps(void) {
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    if (cfg == 0xFFFFFFFFu) return 400u;
+    uint32_t m = (cfg >> 20) & 0xFFFu;
+    return m ? m : 400u;
+}
+
+static uint32_t get_longg_mbps(void) {
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    if (cfg == 0xFFFFFFFFu) return 150u;
+    uint32_t m = (cfg >> 8) & 0xFFFu;
+    return m ? m : 150u;
+}
+
+/* -------------------------------------------------------------------------
+ * Verified Panasonic RTOS SD Card File I/O (Slot 1 A:\ & Slot 2 B:\)
+ * ------------------------------------------------------------------------- */
+typedef int (*fn_fs_parse_t)(const char *, void **, const char **, uint16_t *);
+typedef void (*fn_fs_prep_t)(uint32_t, void **, const char *);
+typedef void (*fn_fs_mrel_t)(void *);
+typedef int (*fn_fs_open_t)(void *, void **, const char *, uint32_t);
+typedef int (*fn_fs_io_t)(void *, void *, uint32_t, uint32_t, uint32_t, uint32_t *);
+typedef int (*fn_fs_close_t)(void *, uint32_t);
+
+static int sd_read_exact(const char *path, void *dst_buf, uint32_t req_len) {
+    if (*(volatile uint8_t *)ADDR_IS_MOVIE_REC != 0u) return -1;
+    void *vol = 0;
+    const char *subpath = 0;
+    uint16_t drive = 0;
+    if (((fn_fs_parse_t)FN_FS_PARSE_PATH)(path, &vol, &subpath, &drive) != 0) return -1;
+
+    void *tok = 0;
+    ((fn_fs_prep_t)FN_FS_PREP_MOUNT)((uint32_t)drive, &tok, subpath);
+    if (tok) ((fn_fs_mrel_t)FN_FS_MOUNT_REL)(tok);
+
+    void *fh = 0;
+    if (((fn_fs_open_t)FN_FS_OPEN)(vol, &fh, subpath, 0x0001u) != 0 || !fh) return -1;
+
+    uint32_t io_stat[2] = { 0u, 0u };
+    int rc = ((fn_fs_io_t)FN_FS_READ)(fh, dst_buf, 0u, req_len, 0u, io_stat);
+    ((fn_fs_close_t)FN_FS_CLOSE)(fh, 0u);
+    return (rc == 0 && io_stat[1] == req_len) ? 0 : -1;
+}
+
+static int sd_write_exact(const char *path, const void *src_buf, uint32_t req_len) {
+    if (*(volatile uint8_t *)ADDR_IS_MOVIE_REC != 0u) return -1;
+    void *vol = 0;
+    const char *subpath = 0;
+    uint16_t drive = 0;
+    if (((fn_fs_parse_t)FN_FS_PARSE_PATH)(path, &vol, &subpath, &drive) != 0) return -1;
+
+    void *tok = 0;
+    ((fn_fs_prep_t)FN_FS_PREP_MOUNT)((uint32_t)drive, &tok, subpath);
+    if (tok) ((fn_fs_mrel_t)FN_FS_MOUNT_REL)(tok);
+
+    void *fh = 0;
+    int rc = ((fn_fs_open_t)FN_FS_OPEN)(vol, &fh, subpath, 0x0800u);
+    if ((uint32_t)rc == 0xA405u) {
+        fh = 0;
+        rc = ((fn_fs_open_t)FN_FS_OPEN)(vol, &fh, subpath, 0x0200u);
+    }
+    if (rc != 0 || !fh) return -1;
+
+    uint32_t io_stat[2] = { 0u, 0u };
+    rc = ((fn_fs_io_t)FN_FS_WRITE)(fh, (void *)src_buf, 0u, req_len, 0u, io_stat);
+    ((fn_fs_close_t)FN_FS_CLOSE)(fh, 0u);
+    return (rc == 0 && io_stat[1] == req_len) ? 0 : -1;
+}
+
+static int sd_load_yp3_slot(volatile OsdCtrl *c, uint32_t slot_0_3) {
+    uint8_t pkt[0x900];
+    char p1[16] = "A:\\LUT1.YP3";
+    char p2[24] = "A:\\YIPENG\\LUT1.YP3";
+    char p3[16] = "B:\\LUT1.YP3";
+    char p4[24] = "B:\\YIPENG\\LUT1.YP3";
+    char dch = (char)('1' + (slot_0_3 & 3u));
+    p1[6] = dch; p2[13] = dch; p3[6] = dch; p4[13] = dch;
+
+    int ok = (sd_read_exact(p1, pkt, 0x900u) == 0)
+          || (sd_read_exact(p2, pkt, 0x900u) == 0)
+          || (sd_read_exact(p3, pkt, 0x900u) == 0)
+          || (sd_read_exact(p4, pkt, 0x900u) == 0);
+    if (!ok) {
+        c->sd_status = SD_STAT_NO_FILE;
+        c->status_timer = 60u;
+        return -1;
+    }
+
+    uint32_t magic = *(const uint32_t *)(const void *)&pkt[0];
+    uint32_t exp_crc = *(const uint32_t *)(const void *)&pkt[0x10];
+    if (magic != YP3_FILE_MAGIC || calc_crc32(&pkt[0x14], 0x8ECu) != exp_crc) {
+        c->sd_status = SD_STAT_BAD_CRC;
+        c->status_timer = 60u;
+        return -1;
+    }
+
+    /* Relocate 8-bank descriptor pointers at blob+0x88C if built relative to another base */
+    uint8_t *blob = &pkt[0x14];
+    uint32_t *desc = (uint32_t *)(void *)&blob[0x88C];
+    uint32_t first_ptr = desc[1];
+    if (first_ptr != ADDR_CUSTOM_LUT_BASE) {
+        uint32_t delta = ADDR_CUSTOM_LUT_BASE - first_ptr;
+        for (int b = 0; b < 8; b++) {
+            desc[b * 3 + 1] += delta;
+            desc[b * 3 + 2] += delta;
+        }
+    }
+
+    /* Write 2,284-byte LUT blob to both cached & uncached G_CUSTOM_LUT_BASE */
+    volatile uint32_t *dst_c = (volatile uint32_t *)ADDR_CUSTOM_LUT_BASE;
+    volatile uint32_t *dst_u = (volatile uint32_t *)(ADDR_CUSTOM_LUT_BASE | 0x80000000u);
+    const uint32_t *src_w = (const uint32_t *)(const void *)blob;
+    for (uint32_t i = 0; i < (0x8ECu >> 2); i++) {
+        uint32_t v = src_w[i];
+        dst_c[i] = v;
+        dst_u[i] = v;
+    }
+    clean_dcache_range(ADDR_CUSTOM_LUT_BASE, 0x8ECu);
+
+    /* Copy embedded ASCII title */
+    int has_ch = 0;
+    for (int i = 0; i < 11; i++) {
+        char ch = (char)pkt[4 + i];
+        c->sd_lut_name[i] = ch;
+        if (ch != '\0' && ch != ' ') has_ch = 1;
+    }
+    c->sd_lut_name[11] = '\0';
+    if (!has_ch) {
+        char defn[12] = "SD LUT #1";
+        defn[8] = dch;
+        str_copy((char *)c->sd_lut_name, defn, 12);
+    }
+
+    c->sd_status = SD_STAT_LUT_LOADED;
+    c->status_timer = 75u;
+    return 0;
+}
+
+/* -------------------------------------------------------------------------
+ * Format value string + semantic center-widget metadata for all 30 items
+ * ------------------------------------------------------------------------- */
+#define WIDGET_NONE     0
+#define WIDGET_CRANS    1  /* 2..6 discrete blocks (14x6px) */
+#define WIDGET_RING     2  /* 10 or 17 cyclic rail + XX/NN counter */
+#define WIDGET_SWITCH   3  /* 36x14px true slide switch */
+#define WIDGET_LIN      4  /* 15-bar linear gauge (0..15) */
+#define WIDGET_BIP      5  /* Zero-anchored bipolar bar (-5..+5 or -12..+6 dB) */
+#define WIDGET_ACTION   6  /* Direct SD / Wi-Fi action cue */
+#define WIDGET_LOCKED   7  /* Locked ISP / Luminance item */
+
+typedef struct {
+    const char *val_str;
+    const char *act_lbl;
+    int         step_idx;
+    int         step_cnt;
+    int         zero_idx;
+    int         widget;
+} ItemView;
+
+static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrings *s, char *tmp, ItemView *out) {
+    out->val_str  = "OFF";
+    out->act_lbl  = "";
+    out->step_idx = 0;
+    out->step_cnt = 0;
+    out->zero_idx = 0;
+    out->widget   = WIDGET_NONE;
+
+    switch (item_id) {
+        case ITEM_SENSOR_FMT:
+            out->val_str  = get_aspect_label(0);
+            out->step_idx = get_aspect_ring_idx();
+            out->step_cnt = 4;
+            out->widget   = WIDGET_CRANS;
+            break;
+        case ITEM_DUAL_ISO: {
+            uint8_t v = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
+            if (v > 2u) v = 0u;
+            out->val_str  = (v == 1u) ? "LOW (400/160)" : ((v == 2u) ? "HIGH (2500/800)" : "AUTO");
+            out->step_idx = (int)v;
+            out->step_cnt = 3;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_SS_GAIN: {
+            uint8_t v = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+            if (v > 3u) v = 0u;
+            static const char *const SS_NAMES[4] = {
+                "SEC / ISO", "ANGLE 180\x86 / ISO", "SEC / dB", "ANGLE 180\x86 / dB"
+            };
+            out->val_str  = SS_NAMES[v];
+            out->step_idx = (int)v;
+            out->step_cnt = 4;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_LUMINANCE: {
+            if (is_luminance_locked()) {
+                out->val_str = s->locked_lbl;
+                out->widget  = WIDGET_LOCKED;
+            } else {
+                uint8_t v = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
+                int idx = (v == 2u) ? 1 : ((v == 1u) ? 2 : 0);
+                out->val_str  = (idx == 1) ? "16-255 (64-1023)" : ((idx == 2) ? "0-255 (Full 8b)" : "16-235 (64-940)");
+                out->step_idx = idx;
+                out->step_cnt = 3;
+                out->widget   = WIDGET_CRANS;
+            }
+            break;
+        }
+        case ITEM_SILENT: {
+            int on = (*(volatile uint8_t *)ADDR_EEP_SILENT_MODE != 0u) ? 1 : 0;
+            out->val_str  = on ? "ON" : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+        case ITEM_STEALTH_REC: {
+            int on = ((c->flags & FLAG_STEALTH_REC) != 0u) ? 1 : 0;
+            out->val_str  = on ? s->stealth_on : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+
+        case ITEM_FILM_STYLE:
+            out->val_str  = get_film_label(c, 0, s);
+            out->step_idx = get_film_ring_idx(c);
+            out->step_cnt = FILM_RING_LEN;
+            out->widget   = WIDGET_RING;
+            break;
+        case ITEM_CONTRAST:
+        case ITEM_SHARPNESS:
+        case ITEM_NR:
+        case ITEM_SATURATION: {
+            int locked = (item_id == ITEM_SATURATION) ? is_isp_sat_locked() : is_isp_tone_locked();
+            if (locked) {
+                out->val_str = s->locked_lbl;
+                out->widget  = WIDGET_LOCKED;
+            } else {
+                uintptr_t addr = (item_id == ITEM_CONTRAST)  ? ADDR_ISP_CONTRAST
+                               : (item_id == ITEM_SHARPNESS) ? ADDR_ISP_SHARPNESS
+                               : (item_id == ITEM_NR)        ? ADDR_ISP_NR
+                                                             : ADDR_ISP_SATURATION;
+                uint8_t raw = *(volatile uint8_t *)addr;
+                if (raw > 10u) raw = 5u;
+                fmt_signed((int32_t)raw - 5, 0, tmp);
+                out->val_str  = tmp;
+                out->step_idx = (int)raw;
+                out->step_cnt = 11;
+                out->zero_idx = 5;
+                out->widget   = WIDGET_BIP;
+            }
+            break;
+        }
+        case ITEM_VLOG_ASSIST: {
+            int on = (*(volatile uint8_t *)ADDR_EEP_VLOG_ASSIST != 0u) ? 1 : 0;
+            out->val_str  = on ? "ON" : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+
+        case ITEM_CROPMASK:
+            out->val_str  = get_mask_label(c->cropmask, s);
+            out->step_idx = (int)c->cropmask;
+            out->step_cnt = (int)MASK_COUNT;
+            out->widget   = WIDGET_RING;
+            break;
+        case ITEM_FALSE_COLOR: {
+            int on = (*(volatile uint8_t *)ADDR_EEP_MONO_LV != 0u) ? 1 : 0;
+            out->val_str  = on ? ((get_lang_idx(c) == LANG_FR) ? "ON (N&B)" : "ON (B&W)") : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+        case ITEM_PEAKING: {
+            int on = (((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 27) & 1u) ? 1 : 0;
+            out->val_str  = on ? "ON" : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+        case ITEM_ZEBRA: {
+            uint8_t z = *(volatile uint8_t *)ADDR_EEP_ZEBRA;
+            if (z > 2u) z = 0u;
+            out->val_str  = (z == 1u) ? "ZEBRA 1" : ((z == 2u) ? "ZEBRA 2" : "OFF");
+            out->step_idx = (int)z;
+            out->step_cnt = 3;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_CONST_PREV: {
+            int on = (((*(volatile uint32_t *)ADDR_EEP_CONST_PREVIEW) >> 31) & 1u) ? 1 : 0;
+            out->val_str  = on ? "ON" : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+        case ITEM_LV_BOOST: {
+            uint8_t b = *(volatile uint8_t *)ADDR_EEP_LV_BOOST;
+            if (b > 2u) b = 0u;
+            out->val_str  = (b == 1u) ? "MODE 1" : ((b == 2u) ? "MODE 2" : "OFF");
+            out->step_idx = (int)b;
+            out->step_cnt = 3;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+
+        case ITEM_LPCM: {
+            int cnt = (*(volatile uint8_t *)ADDR_RAM_XLR_EFF_FMT != 0u) ? 4 : 3;
+            uint8_t x = *(volatile uint8_t *)ADDR_EEP_XLR_SETTING;
+            if ((int)x >= cnt) x = 0u;
+            out->val_str  = get_lpcm_label(0, s);
+            out->step_idx = (int)x;
+            out->step_cnt = cnt;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_MIC_GAIN: {
+            uint8_t g = *(volatile uint8_t *)ADDR_EEP_MIC_GAIN;
+            if (g > 18u) g = 12u;
+            fmt_signed((int32_t)g - 12, " dB", tmp);
+            out->val_str  = tmp;
+            out->step_idx = (int)g;
+            out->step_cnt = 19;
+            out->zero_idx = 12;
+            out->widget   = WIDGET_BIP;
+            break;
+        }
+        case ITEM_MIC_LIMITER: {
+            int on = (((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 28) & 1u) ? 1 : 0;
+            out->val_str  = on ? "ON" : "OFF";
+            out->step_idx = on;
+            out->widget   = WIDGET_SWITCH;
+            break;
+        }
+        case ITEM_WIND_CUT: {
+            uint8_t w = *(volatile uint8_t *)ADDR_EEP_WIND_CUT;
+            if (w > 3u) w = 0u;
+            out->val_str  = (w == 1u) ? "LOW" : ((w == 2u) ? s->wind_std : ((w == 3u) ? s->wind_high : "OFF"));
+            out->step_idx = (int)w;
+            out->step_cnt = 4;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_HP_VOL: {
+            uint8_t v = *(volatile uint8_t *)ADDR_EEP_HP_VOL;
+            if (v > 15u) v = 15u;
+            fmt_uint(v, tmp);
+            int l = str_len(tmp);
+            tmp[l++] = ' '; tmp[l++] = '/'; tmp[l++] = ' '; tmp[l++] = '1'; tmp[l++] = '5'; tmp[l] = '\0';
+            out->val_str  = tmp;
+            out->step_idx = (int)v;
+            out->step_cnt = 15;
+            out->widget   = WIDGET_LIN;
+            break;
+        }
+        case ITEM_AUDIO_MON: {
+            uint8_t m = *(volatile uint8_t *)ADDR_EEP_AUDIO_MON;
+            out->val_str  = (m == 2u) ? s->mon_rec : s->mon_live;
+            out->step_idx = (m == 2u) ? 1 : 0;
+            out->step_cnt = 2;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+
+        case ITEM_HUD_MODE: {
+            uint8_t p = (c->last_lcdevf != 0u) ? c->hud_evf_prof : c->hud_lcd_prof;
+            if (p >= HUD_PROF_COUNT) p = (c->last_lcdevf != 0u) ? HUD_PROF_MINIMAL : HUD_PROF_TOP;
+            out->val_str  = s->hud_profs[p];
+            out->step_idx = (int)p;
+            out->step_cnt = (int)HUD_PROF_COUNT;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_LV_OVERLAYS: {
+            static const char *const FN4_LBLS[NUM_LANGS] = {
+                "Fn4 (Del)", "Fn4 (Corb.)", "Fn4 (Borr.)", "Fn4 (Entf)", "Fn4 (Canc)"
+            };
+            uint8_t tm = c->trig_mode;
+            if (tm >= TRIG_COUNT) tm = TRIG_QMENU;
+            out->val_str  = (tm == TRIG_QMENU) ? "Q.MENU"
+                          : ((tm == TRIG_FN4)  ? FN4_LBLS[get_lang_idx(c)] : "Q.MENU + Fn4");
+            out->step_idx = (int)tm;
+            out->step_cnt = (int)TRIG_COUNT;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_SD_LUT: {
+            if (c->status_timer > 0u && c->sd_status == SD_STAT_NO_FILE) {
+                out->val_str = s->sd_no_file;
+            } else if (c->status_timer > 0u && c->sd_status == SD_STAT_BAD_CRC) {
+                out->val_str = s->sd_crc_err;
+            } else {
+                int p = 0;
+                tmp[p++] = 'L'; tmp[p++] = 'U'; tmp[p++] = 'T';
+                tmp[p++] = (char)('1' + (c->sd_lut_slot & 3u));
+                tmp[p++] = ':'; tmp[p++] = ' ';
+                for (int i = 0; i < 11 && c->sd_lut_name[i]; i++) tmp[p++] = c->sd_lut_name[i];
+                tmp[p] = '\0';
+                out->val_str = tmp;
+            }
+            out->step_idx = (int)(c->sd_lut_slot & 3u);
+            out->step_cnt = 4;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_SD_CFG:
+            if (c->status_timer > 0u && c->sd_status == SD_STAT_CFG_SAVED) {
+                out->val_str = s->cfg_saved;
+            } else if (c->status_timer > 0u && c->sd_status == SD_STAT_CFG_LOADED) {
+                out->val_str = s->cfg_loaded;
+            } else if (c->status_timer > 0u && (c->sd_status == SD_STAT_NO_FILE || c->sd_status == SD_STAT_BAD_CRC)) {
+                out->val_str = s->sd_no_file;
+            } else {
+                out->val_str = s->cfg_idle;
+            }
+            out->act_lbl = "A:\\YIPENG.CFG";
+            out->widget  = WIDGET_ACTION;
+            break;
+        case ITEM_WIFI_AP: {
+            int wa = is_wifi_active();
+            out->val_str = wa ? s->wifi_on : "OFF";
+            out->act_lbl = s->act_launch_ap;
+            out->widget  = WIDGET_ACTION;
+            break;
+        }
+        case ITEM_LANG:
+            out->val_str  = s->lang_name;
+            out->step_idx = (int)get_lang_idx(c);
+            out->step_cnt = (int)NUM_LANGS;
+            out->widget   = WIDGET_CRANS;
+            break;
+        default:
+            break;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Stereo dBFS VU-Meter & 10 Cinema Frame Guides
+ * ------------------------------------------------------------------------- */
+static void update_vu_peaks(volatile OsdCtrl *c, uint32_t *out_l, uint32_t *out_r) {
+    uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
+    uint32_t vr = *(volatile uint32_t *)ADDR_VU_LEVEL_R;
+    if (vl > 16u) vl = 0u;
+    if (vr > 16u) vr = 0u;
+
+    if (vl >= c->vu_peak_l) {
+        c->vu_peak_l = vl;
+        c->vu_hold_l = 18u;
+    } else if (c->vu_hold_l > 0u) {
+        c->vu_hold_l--;
+    } else if (c->vu_peak_l > 0u) {
+        c->vu_peak_l--;
+    }
+
+    if (vr >= c->vu_peak_r) {
+        c->vu_peak_r = vr;
+        c->vu_hold_r = 18u;
+    } else if (c->vu_hold_r > 0u) {
+        c->vu_hold_r--;
+    } else if (c->vu_peak_r > 0u) {
+        c->vu_peak_r--;
+    }
+
+    if (vl >= 15u || vr >= 15u) {
+        c->vu_clip_timer = 25u;
+    } else if (c->vu_clip_timer > 0u) {
+        c->vu_clip_timer--;
+    }
+
+    *out_l = vl;
+    *out_r = vr;
+}
+
+static void draw_vu_bar16(const Canvas *cv, int32_t x, int32_t y, uint32_t level, uint32_t peak,
+                          int32_t seg_w, int32_t seg_h, int32_t gap) {
+    int32_t step = seg_w + gap;
+    for (uint32_t i = 0u; i < 16u; i++) {
+        uint32_t col = (i < level) ? ((i >= 14u) ? COL_RED : ((i >= 10u) ? COL_YELLOW : COL_GREEN)) : COL_VU_OFF;
+        if (peak > 0u && i == (peak - 1u) && i >= level) {
+            col = COL_WHITE;
+        }
+        fill_rect(cv, x + (int32_t)(i * (uint32_t)step), y, seg_w, seg_h, col);
+    }
+}
+
+static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
+    if (cropmask == MASK_239_LINES || cropmask == MASK_239_PLUS_9_16) {
+        int32_t my = 112;
+        fill_rect(cv, 16, my, cv->w - 32, 2, COL_CROP);
+        fill_rect(cv, 16, cv->h - my - 2, cv->w - 32, 2, COL_CROP);
+        if (cropmask == MASK_239_PLUS_9_16) {
+            int32_t gx = 281;
+            fill_rect(cv, gx, 42, 2, cv->h - 92, COL_CYAN);
+            fill_rect(cv, cv->w - gx - 2, 42, 2, cv->h - 92, COL_CYAN);
+        }
+    } else if (cropmask == MASK_239_BLACK) {
+        int32_t my = 112;
+        fill_rect(cv, 0, 0, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, cv->h - my, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, my, cv->w, 1, COL_BORDER);
+        fill_rect(cv, 0, cv->h - my - 1, cv->w, 1, COL_BORDER);
+    } else if (cropmask == MASK_XPAN_65_24) {
+        int32_t my = 134;
+        fill_rect(cv, 0, 0, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, cv->h - my, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, my, cv->w, 2, COL_AMBER);
+        fill_rect(cv, 0, cv->h - my - 2, cv->w, 2, COL_AMBER);
+        draw_text_right(cv, &FONT_SM, cv->w - 16, my - 12, "XPAN 65:24", COL_AMBER, COL_MASK_BLACK);
+    } else if (cropmask == MASK_185_FLAT) {
+        int32_t my = 57;
+        fill_rect(cv, 0, 0, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, cv->h - my, cv->w, my, COL_MASK_BLACK);
+        fill_rect(cv, 0, my, cv->w, 1, COL_BORDER);
+        fill_rect(cv, 0, cv->h - my - 1, cv->w, 1, COL_BORDER);
+    } else if (cropmask == MASK_9_16_VERT) {
+        int32_t gx = 281;
+        fill_rect(cv, gx, 0, 2, cv->h, COL_CYAN);
+        fill_rect(cv, cv->w - gx - 2, 0, 2, cv->h, COL_CYAN);
+        draw_text(cv, &FONT_SM, gx + 10, 86, "9:16", COL_CYAN, 0u);
+    } else if (cropmask == MASK_GOLDEN_PHI) {
+        fill_rect(cv, 344, 0, 1, cv->h, COL_PHI);
+        fill_rect(cv, 556, 0, 1, cv->h, COL_PHI);
+        fill_rect(cv, 0, 229, cv->w, 1, COL_PHI);
+        fill_rect(cv, 0, 371, cv->w, 1, COL_PHI);
+    } else if (cropmask == MASK_GRID_3X3) {
+        fill_rect(cv, 300, 0, 1, cv->h, COL_CROP);
+        fill_rect(cv, 600, 0, 1, cv->h, COL_CROP);
+        fill_rect(cv, 0, 200, cv->w, 1, COL_CROP);
+        fill_rect(cv, 0, 400, cv->w, 1, COL_CROP);
+    } else if (cropmask == MASK_CENTER_CROSS) {
+        int32_t cx = cv->w >> 1;
+        int32_t cy = cv->h >> 1;
+        fill_rect(cv, cx - 22, cy - 1, 17, 2, COL_AMBER);
+        fill_rect(cv, cx + 5,  cy - 1, 17, 2, COL_AMBER);
+        fill_rect(cv, cx - 1,  cy - 22, 2, 17, COL_AMBER);
+        fill_rect(cv, cx - 1,  cy + 5,  2, 17, COL_AMBER);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Yi Peng OS v4.4 — Unified Noto Sans LiveView HUD (LCD 42px & EVF 28px)
+ * ------------------------------------------------------------------------- */
+static uint32_t compute_hud_hash(volatile OsdCtrl *c, int is_rec, uint8_t prof) {
+    volatile OsdHist *hh = get_hist();
+    uint32_t h = (c->flags & 0x0FFFu) ^ (c->cropmask << 12) ^ ((uint32_t)is_rec << 17);
+    h ^= ((uint32_t)prof << 28) ^ ((uint32_t)c->last_lcdevf << 31);
+    h ^= ((uint32_t)c->active_film_bank << 18) ^ ((uint32_t)c->false_color_mode << 22);
+    h ^= ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO)) << 2;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_PHOTO_STYLE_CUR))  << 6;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_DUAL_ISO))     << 14;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_SS_GAIN))      << 10;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_MIC_GAIN))     << 20;
+    h ^= (((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 28) & 1u) << 24;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_XLR_SETTING))  << 25;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_WB_MODE))          * 2654435761u;
+    h ^= ((uint32_t)(*(volatile uint16_t *)ADDR_WB_K_TABLE))       * 40503u;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_WB_K_SLOT))        * 65537u;
+    if (is_rec) {
+        h ^= ((uint32_t)hh->rec_sec * 131u) ^ ((uint32_t)hh->rec_min * 8191u);
+    }
+    return h;
+}
+
+static const char *get_hud_iso_badge(int is_vlog, uint32_t *out_col) {
+    uint8_t d = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
+    if (d == 2u) {
+        *out_col = COL_GREEN;
+        return is_vlog ? "HI 2500" : "HI 800";
+    }
+    if (d == 1u) {
+        *out_col = COL_CYAN;
+        return is_vlog ? "LO 400" : "LO 160";
+    }
+    *out_col = COL_MUTED;
+    return "ISO AUTO";
+}
+
+static const char *get_hud_ar_short(void) {
+    uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    int has_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u);
+    if (ar == 0x0300u) return has_og ? "OG 3:2" : "UHD 16:9";
+    if (ar == 0x0200u) return "3:2 MFT";
+    if (ar == 0x0100u) return "4:3 ANA";
+    if (ar == 0x0400u) return "1:1 SQ";
+    return "4K/A";
+}
+
+/* Verified live White Balance reader (ROM 0x0630340E: 0x08370BFD mode + 0x08370C26 K1..K4) */
+static const char *fmt_wb_badge(char *buf, uint32_t *out_col) {
+    uint8_t m = *(volatile uint8_t *)ADDR_WB_MODE;
+    if (m >= 10u && m <= 13u) {
+        uint8_t slot = (m == 10u) ? (*(volatile uint8_t *)ADDR_WB_K_SLOT & 3u) : (uint8_t)(m - 10u);
+        uint32_t k = *(volatile uint16_t *)(ADDR_WB_K_TABLE + ((uint32_t)slot << 1));
+        if (k >= 25u && k <= 100u) k *= 100u;
+        if (k < 2500u || k > 10000u) k = 5600u;
+        *out_col = COL_AMBER;
+        if (k == 10000u) return "10000K";
+        fmt_uint(k, buf);
+        int l = str_len(buf);
+        buf[l++] = 'K';
+        buf[l] = '\0';
+        return buf;
+    }
+    *out_col = COL_TEXT;
+    switch (m) {
+        case 0u:  *out_col = COL_MUTED; return "AWB";
+        case 19u: *out_col = COL_MUTED; return "AWBc";
+        case 20u: *out_col = COL_MUTED; return "AWBw";
+        case 1u:  return "DAY";
+        case 2u:  return "CLD";
+        case 3u:  return "SHD";
+        case 4u:  return "TUNG";
+        case 5u:  return "FLSH";
+        case 6u:
+        case 7u:
+        case 8u:
+        case 9u:  return "WB SET";
+        default:  *out_col = COL_MUTED; return "AWB";
+    }
+}
+
+static void fmt_rec_badge(char *buf, int with_rec_word) {
+    volatile OsdHist *hh = get_hist();
+    int p = 0;
+    buf[p++] = '\x8A';
+    buf[p++] = ' ';
+    if (with_rec_word) {
+        buf[p++] = 'R'; buf[p++] = 'E'; buf[p++] = 'C'; buf[p++] = ' ';
+    }
+    fmt_u2(hh->rec_min, &buf[p]); p += 2;
+    buf[p++] = ':';
+    fmt_u2(hh->rec_sec, &buf[p]); p += 2;
+    buf[p] = '\0';
+}
+
+static void draw_hud_top_42px(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
+                              uint32_t vl, uint32_t vr, int is_rec, int show_mini_vu) {
+    int32_t h = 46, cy = 23;
+    fill_rect(cv, 0, 0, cv->w, h - 1, COL_HUD_BG);
+    fill_rect(cv, 0, h - 1, cv->w, 1, COL_BORDER);
+
+    int32_t x;
+    if (is_rec) {
+        char rbuf[16];
+        fmt_rec_badge(rbuf, 1);
+        int32_t bw = text_w(&FONT_SM, rbuf) + 18;
+        fill_rect(cv, 8, 7, bw, 32, COL_RED);
+        draw_text_mid(cv, &FONT_SM, 8 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
+        x = 8 + bw + 12;
+    } else {
+        int32_t bw = 82;
+        fill_rect(cv, 8, 7, bw, 32, COL_CARD_SEL);
+        draw_box(cv, 8, 7, bw, 32, 1, COL_STEEL);
+        draw_text_mid(cv, &FONT_SM, 8 + (bw >> 1), cy, "\x8A YP4.5", COL_CYAN, COL_CARD_SEL);
+        x = 8 + bw + 12;
+    }
+
+    uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    int is_vlog = (st_cur == 14u);
+
+    const char *ar_s = get_hud_ar_short();
+    x += draw_text(cv, &FONT_MD, x, cy, ar_s, COL_WHITE, COL_HUD_BG) + 14;
+
+    char mbuf[10];
+    fmt_uint(get_alli_mbps(), mbuf);
+    int ml = str_len(mbuf);
+    mbuf[ml++] = 'M'; mbuf[ml] = '\0';
+    x += draw_text(cv, &FONT_MD, x, cy, mbuf, COL_TEXT, COL_HUD_BG) + 14;
+
+    uint8_t ssg = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+    const char *sh_s = (ssg & 1u) ? "180\x86" : "SEC";
+    x += draw_text(cv, &FONT_MD, x, cy, sh_s, COL_TEXT, COL_HUD_BG) + 14;
+
+    uint32_t iso_col = COL_GREEN;
+    const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
+    x += draw_text(cv, &FONT_MD, x, cy, iso_s, iso_col, COL_HUD_BG) + 14;
+
+    char wbuf[12];
+    uint32_t wb_col = COL_AMBER;
+    const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
+    x += draw_text(cv, &FONT_MD, x, cy, wb_s, wb_col, COL_HUD_BG) + 14;
+
+    const char *film_s = get_film_label(c, 1, s);
+    uint32_t fcol = (st_cur == 14u) ? COL_TEXT : COL_ROSE;
+    int32_t right_lim = show_mini_vu ? (cv->w - 196) : (cv->w - 12);
+    if (x + 40 < right_lim) {
+        draw_text_clip(cv, &FONT_MD, x, cy, right_lim, film_s, fcol, COL_HUD_BG);
+    }
+
+    if (show_mini_vu) {
+        uint32_t vl8 = (vl + 1u) >> 1;
+        uint32_t vr8 = (vr + 1u) >> 1;
+        uint32_t pl8 = (c->vu_peak_l + 1u) >> 1;
+        uint32_t pr8 = (c->vu_peak_r + 1u) >> 1;
+        int32_t vx = cv->w - 190;
+        for (uint32_t i = 0u; i < 8u; i++) {
+            uint32_t cl = (i < vl8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
+                        : ((pl8 > 0u && i == (pl8 - 1u)) ? COL_WHITE : COL_VU_OFF);
+            uint32_t cr = (i < vr8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
+                        : ((pr8 > 0u && i == (pr8 - 1u)) ? COL_WHITE : COL_VU_OFF);
+            fill_rect(cv, vx + (int32_t)(i * 15u), 10, 12, 11, cl);
+            fill_rect(cv, vx + (int32_t)(i * 15u), 25, 12, 11, cr);
+        }
+        int32_t cx_clip = cv->w - 62;
+        if (c->vu_clip_timer > 0u) {
+            fill_rect(cv, cx_clip, 9, 54, 28, COL_RED);
+            draw_text_mid(cv, &FONT_SM, cx_clip + 27, cy, "CLIP", COL_WHITE, COL_RED);
+        } else {
+            fill_rect(cv, cx_clip, 9, 54, 28, COL_VU_OFF);
+            draw_box(cv, cx_clip, 9, 54, 28, 1, COL_BORDER);
+            draw_text_mid(cv, &FONT_SM, cx_clip + 27, cy, "CLIP", COL_DIM, COL_VU_OFF);
+        }
+    }
+}
+
+static void draw_hud_bottom_42px(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
+                                 uint32_t vl, uint32_t vr, int redraw_chrome) {
+    int32_t y0 = cv->h - 46;
+    int32_t cy = y0 + 23;
+    if (redraw_chrome) {
+        fill_rect(cv, 0, y0 + 1, cv->w, 45, COL_HUD_BG);
+        fill_rect(cv, 0, y0, cv->w, 1, COL_BORDER);
+        draw_text(cv, &FONT_SM, 10, y0 + 13, "L", COL_TEXT, COL_HUD_BG);
+        draw_text(cv, &FONT_SM, 10, y0 + 32, "R", COL_TEXT, COL_HUD_BG);
+
+        uint8_t g = *(volatile uint8_t *)ADDR_EEP_MIC_GAIN;
+        if (g > 18u) g = 12u;
+        char gstr[16];
+        fmt_signed((int32_t)g - 12, " dB", gstr);
+        draw_text(cv, &FONT_MD, 326, cy, gstr, COL_TEXT, COL_HUD_BG);
+
+        int lim = (((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 28) & 1u) ? 1 : 0;
+        draw_text(cv, &FONT_SM, 412, cy, lim ? "LIM ON" : "LIM OFF", lim ? COL_GREEN : COL_DIM, COL_HUD_BG);
+
+        char rinfo[48];
+        int p = 0;
+        const char *lp = get_lpcm_label(1, s);
+        for (int i = 0; lp[i]; i++) rinfo[p++] = lp[i];
+        rinfo[p++] = ' '; rinfo[p++] = '\x8B'; rinfo[p++] = ' ';
+        for (int i = 0; s->hdr_hdmi[i]; i++) rinfo[p++] = s->hdr_hdmi[i];
+        rinfo[p] = '\0';
+        draw_text_right(cv, &FONT_SM, cv->w - 12, cy, rinfo, COL_MUTED, COL_HUD_BG);
+    }
+
+    draw_vu_bar16(cv, 30, y0 + 7,  vl, c->vu_peak_l, 16, 13, 2);
+    draw_vu_bar16(cv, 30, y0 + 25, vr, c->vu_peak_r, 16, 13, 2);
+    fill_rect(cv, 30 + 10 * 18 - 1, y0 + 5, 2, 36, COL_YELLOW);
+
+    if (c->vu_clip_timer > 0u) {
+        fill_rect(cv, 502, y0 + 9, 60, 28, COL_RED);
+        draw_text_mid(cv, &FONT_SM, 532, cy, "CLIP", COL_WHITE, COL_RED);
+    } else {
+        fill_rect(cv, 502, y0 + 9, 60, 28, COL_VU_OFF);
+        draw_box(cv, 502, y0 + 9, 60, 28, 1, COL_BORDER);
+        draw_text_mid(cv, &FONT_SM, 532, cy, "CLIP", COL_DIM, COL_VU_OFF);
+    }
+}
+
+static void draw_hud_evf_minimal_28px(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
+                                      uint32_t vl, uint32_t vr, int is_rec) {
+    int32_t cy = 17;
+    fill_rect(cv, 0, 0, cv->w, 33, COL_HUD_BG);
+    fill_rect(cv, 0, 33, cv->w, 1, COL_BORDER);
+
+    int32_t x;
+    if (is_rec) {
+        char rbuf[12];
+        fmt_rec_badge(rbuf, 0);
+        int32_t bw = text_w(&FONT_SM, rbuf) + 14;
+        fill_rect(cv, 10, 4, bw, 26, COL_RED);
+        draw_text_mid(cv, &FONT_SM, 10 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
+        x = 10 + bw + 12;
+    } else {
+        x = 12 + draw_text(cv, &FONT_SM, 12, cy, "\x8A YP4.5", COL_CYAN, COL_HUD_BG) + 12;
+    }
+
+    uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+    int is_vlog = (st_cur == 14u);
+
+    x += draw_text(cv, &FONT_SM, x, cy, get_hud_ar_short(), COL_WHITE, COL_HUD_BG) + 12;
+
+    uint8_t ssg = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+    x += draw_text(cv, &FONT_SM, x, cy, (ssg & 1u) ? "180\x86" : "SEC", COL_MUTED, COL_HUD_BG) + 12;
+
+    uint32_t iso_col = COL_GREEN;
+    const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
+    x += draw_text(cv, &FONT_SM, x, cy, iso_s, iso_col, COL_HUD_BG) + 12;
+
+    char wbuf[12];
+    uint32_t wb_col = COL_AMBER;
+    const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
+    x += draw_text(cv, &FONT_SM, x, cy, wb_s, wb_col, COL_HUD_BG) + 12;
+
+    const char *film_s = get_film_label(c, 1, s);
+    if (x + 36 < 600) {
+        draw_text_clip(cv, &FONT_SM, x, cy, 600, film_s, (st_cur == 14u) ? COL_TEXT : COL_ROSE, COL_HUD_BG);
+    }
+
+    uint32_t vmax = (vl > vr) ? vl : vr;
+    uint32_t pmax = (c->vu_peak_l > c->vu_peak_r) ? c->vu_peak_l : c->vu_peak_r;
+    uint32_t v8   = (vmax + 1u) >> 1;
+    uint32_t p8   = (pmax + 1u) >> 1;
+    for (uint32_t i = 0u; i < 8u; i++) {
+        uint32_t bcol = (i < v8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
+                      : ((p8 > 0u && i == (p8 - 1u)) ? COL_WHITE : COL_VU_OFF);
+        fill_rect(cv, 616 + (int32_t)(i * 15u), 9, 12, 16, bcol);
+    }
+
+    if (c->vu_clip_timer > 0u) {
+        fill_rect(cv, 746, 4, 54, 26, COL_RED);
+        draw_text_mid(cv, &FONT_SM, 773, cy, "CLIP", COL_WHITE, COL_RED);
+    } else {
+        fill_rect(cv, 746, 4, 54, 26, COL_VU_OFF);
+        draw_text_mid(cv, &FONT_SM, 773, cy, "CLIP", COL_DIM, COL_VU_OFF);
+    }
+    draw_text_right(cv, &FONT_SM, cv->w - 10, cy, (c->last_lcdevf != 0u) ? "EVF" : "LCD", COL_DIM, COL_HUD_BG);
+}
+
+static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
+                                   uint32_t fb, int is_rec, int force_full, int from_flip) {
+    uint8_t prof = (c->last_lcdevf != 0u) ? c->hud_evf_prof : c->hud_lcd_prof;
+    if (prof >= HUD_PROF_COUNT) prof = HUD_PROF_TOP;
+
+    uint32_t hhash = compute_hud_hash(c, is_rec, prof);
+    int prof_changed = (prof != c->last_hud_prof);
+    int redraw_chrome = force_full || prof_changed || (fb != c->last_hud_fb) || (hhash != c->last_hud_hash);
+    int wrote = 0;
+
+    if (prof_changed && !from_flip) {
+        fill_rect(cv, 0, 0, cv->w, 98, 0x00000000u);
+        fill_rect(cv, 0, cv->h - 98, cv->w, 98, 0x00000000u);
+        wrote = 1;
+    }
+    c->last_hud_prof = prof;
+
+    /* Magic Lantern Global-Draw peripheral GE2D wipe on VSync back-buffer:
+     * erases overlapping stock Panasonic LiveView icons while preserving the central AF box
+     * AND preserving Panasonic's bottom exposure bar (F-stop / Shutter / Batt) in HUD_PROF_TOP! */
+    if (from_flip && prof != HUD_PROF_OFF) {
+        if (prof == HUD_PROF_TOP) {
+            fill_rect(cv, 0, 46, cv->w, 52, 0x00000000u);
+            fill_rect(cv, cv->w - 64, 98, 64, 260, 0x00000000u);
+        } else if (prof == HUD_PROF_MINIMAL) {
+            fill_rect(cv, 0, 34, cv->w, 64, 0x00000000u);
+            fill_rect(cv, cv->w - 64, 98, 64, 260, 0x00000000u);
+        } else if (prof == HUD_PROF_FULL) {
+            fill_rect(cv, 0, 46, cv->w, 52, 0x00000000u);
+            fill_rect(cv, 0, cv->h - 98, cv->w, 52, 0x00000000u);
+            fill_rect(cv, 0, 98, 72, cv->h - 196, 0x00000000u);
+            fill_rect(cv, cv->w - 72, 98, 72, cv->h - 196, 0x00000000u);
+        } else if (prof == HUD_PROF_AUDIO) {
+            fill_rect(cv, 0, cv->h - 98, cv->w, 52, 0x00000000u);
+        }
+        wrote = 1;
+    }
+
+    if (redraw_chrome && c->cropmask != MASK_OFF) {
+        draw_cropmasks(cv, c->cropmask);
+        wrote = 1;
+    }
+
+    if (prof == HUD_PROF_OFF) {
+        c->last_hud_fb   = fb;
+        c->last_hud_hash = hhash;
+        return wrote;
+    }
+
+    uint32_t vl = 0u, vr = 0u;
+    update_vu_peaks(c, &vl, &vr);
+
+    if (prof == HUD_PROF_MINIMAL) {
+        draw_hud_evf_minimal_28px(cv, c, s, vl, vr, is_rec);
+    } else if (prof == HUD_PROF_TOP) {
+        draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 1);
+    } else if (prof == HUD_PROF_FULL) {
+        if (redraw_chrome) draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 0);
+        draw_hud_bottom_42px(cv, c, s, vl, vr, redraw_chrome);
+    } else if (prof == HUD_PROF_AUDIO) {
+        draw_hud_bottom_42px(cv, c, s, vl, vr, redraw_chrome);
+    }
+
+    c->last_hud_fb   = fb;
+    c->last_hud_hash = hhash;
+    return 1;
+}
+
+/* -------------------------------------------------------------------------
+ * Yi Peng OS v4.4 — Option 1 ("A+" v3.0 Reborn Ultime) Menu & Zero-Overdraw Engine
+ * ------------------------------------------------------------------------- */
+static const char *get_exit_keycap(volatile OsdCtrl *c) {
+    if (c->trig_mode == TRIG_FN4)  return "Fn4";
+    if (c->trig_mode == TRIG_BOTH) return "Q.MENU/Fn4";
+    return "Q.MENU";
+}
+
+static void draw_centered_footer(const Canvas *cv, int32_t fy, int32_t fh,
+                                 const char *const *keys, const char *const *labs, int count) {
+    fill_rect(cv, 0, fy, cv->w, 1, COL_BORDER);
+    fill_rect(cv, 0, fy + 1, cv->w, fh - 1, COL_HDR_BG);
+
+    int32_t kpad = 16, gap = 16;
+    int32_t tot = 0;
+    for (int i = 0; i < count; i++) {
+        tot += measure_keycap_pair(keys[i], labs[i], kpad) + ((i + 1 < count) ? gap : 0);
+    }
+    if (tot > cv->w - 20) {
+        kpad = 12;
+        gap = 10;
+        tot = 0;
+        for (int i = 0; i < count; i++) {
+            tot += measure_keycap_pair(keys[i], labs[i], kpad) + ((i + 1 < count) ? gap : 0);
+        }
+    }
+    int32_t fx = (tot < cv->w - 16) ? ((cv->w - tot) >> 1) : 10;
+    int32_t cy = fy + (fh >> 1);
+    for (int i = 0; i < count; i++) {
+        fx = draw_keycap_pair(cv, fx, cy, keys[i], labs[i], kpad, gap);
+    }
+}
+
+static void draw_menu_chrome(const Canvas *cv, volatile OsdCtrl *c, uint32_t active_tab,
+                             int tab_focused, const UiStrings *s) {
+    if (active_tab >= NUM_TABS) active_tab = 0u;
+    uint32_t acc = TAB_ACCENTS[active_tab];
+    int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+
+    /* 58px XL Single-Row Header with Option 1 Directional Active Tab (26px Noto Sans Medium!) */
+    fill_rect(cv, 0, 0, cv->w, 57, COL_HDR_BG);
+    fill_rect(cv, 0, 57, cv->w, 1, COL_BORDER);
+
+    int32_t x = 12;
+    for (uint32_t t = 0u; t < NUM_TABS; t++) {
+        const char *lab = s->tabs[t];
+        int32_t tw = text_w(&FONT_MD, lab) + 22;
+        int is_act = (t == active_tab);
+        if (is_act) {
+            fill_rect(cv, x + 1, 5, tw - 2, 48, COL_CARD_SEL);
+            draw_box(cv, x, 4, tw, 53, 1, COL_STEEL);
+            fill_rect(cv, x, 53, tw, 5, tab_focused ? COL_WHITE : acc);
+            draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_WHITE, COL_CARD_SEL);
+        } else {
+            draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_MUTED, COL_HDR_BG);
+        }
+        x += tw + 4;
+    }
+
+    char hdr[24];
+    int p = 0;
+    char n1[12], n2[12];
+    fmt_uint(get_alli_mbps(), n1);
+    fmt_uint(get_longg_mbps(), n2);
+    for (int i = 0; n1[i]; i++) hdr[p++] = n1[i];
+    hdr[p++] = 'A'; hdr[p++] = '/';
+    for (int i = 0; n2[i]; i++) hdr[p++] = n2[i];
+    hdr[p++] = 'L'; hdr[p] = '\0';
+    draw_text_right(cv, &FONT_SM, cv->w - 14, 29, hdr, COL_MUTED, COL_HDR_BG);
+
+    /* Zero-Overdraw Gutters ONLY (y = 58..556) */
+    fill_rect(cv, 0,   58, 12,          498, COL_BG_DARK);
+    fill_rect(cv, 888, 58, cv->w - 888, 498, COL_BG_DARK);
+    if (info_open) {
+        fill_rect(cv, 12, 58,  876, 6, COL_BG_DARK);
+        fill_rect(cv, 12, 550, 876, 6, COL_BG_DARK);
+        draw_centered_footer(cv, 556, 44, s->info_keys, s->info_labs, 3);
+        return;
+    }
+
+    if (active_tab == 3u) {
+        fill_rect(cv, 12, 58, 876, 4, COL_BG_DARK);
+        for (int32_t r = 0; r < 5; r++) {
+            fill_rect(cv, 12, 62 + r * 58 + 54, 876, 4, COL_BG_DARK);
+        }
+        fill_rect(cv, 12, 406, 876, 4, COL_BG_DARK);
+        fill_rect(cv, 12, 552, 876, 4, COL_BG_DARK);
+    } else {
+        fill_rect(cv, 12, 58, 876, 6, COL_BG_DARK);
+        for (int32_t r = 0; r < 5; r++) {
+            fill_rect(cv, 12, 64 + r * 82 + 77, 876, 5, COL_BG_DARK);
+        }
+        fill_rect(cv, 12, 551, 876, 5, COL_BG_DARK);
+    }
+
+    /* 44px Symmetrically Centered Hardware Keycap Footer (y = 556..600) */
+    const char *fkeys[6];
+    for (int i = 0; i < 5; i++) fkeys[i] = s->nav_keys[i];
+    fkeys[5] = get_exit_keycap(c);
+    draw_centered_footer(cv, 556, 44, fkeys, s->nav_labs, 6);
+}
+
+/* Shared XL Option 1 Value Box (348px wide, 32px SemiBold / 26px Medium auto-fit!) */
+static void draw_value_box(const Canvas *cv, int32_t vx, int32_t vy, int32_t vw, int32_t vh,
+                           const char *val_str, int selected, int locked, int is_mod, uint32_t acc) {
+    int is_off = (val_str[0] == 'O' && val_str[1] == 'F' && val_str[2] == 'F' && val_str[3] == '\0');
+    int filled = selected && !locked;
+    int show_arr = filled && (val_str[0] != '\x88');
+    uint32_t vbg = filled ? acc : COL_VAL_BOX;
+    uint32_t vfg = filled ? COL_BG_PURE : ((locked || is_off) ? COL_DIM : (is_mod ? acc : COL_MUTED));
+
+    fill_rect(cv, vx, vy, vw, vh, vbg);
+    if (!filled) {
+        draw_box(cv, vx, vy, vw, vh, 1, COL_BORDER);
+    }
+
+    int32_t w_lg = text_w(&FONT_LG, val_str);
+    int32_t lim_lg = show_arr ? (vw - 44) : (vw - 20);
+    const AaFont *vf = (vh >= 38 && w_lg <= lim_lg) ? &FONT_LG : &FONT_MD;
+    int32_t cy = vy + (vh >> 1);
+    draw_text_mid(cv, vf, vx + (vw >> 1), cy, val_str, vfg, vbg);
+
+    if (show_arr) {
+        int32_t asz = (vh >= 38) ? 7 : 5;
+        draw_tri_left(cv, vx + 13, cy, asz, COL_BG_PURE);
+        draw_tri_right(cv, vx + vw - 14, cy, asz, COL_BG_PURE);
+    }
+}
+
+static void draw_center_widget(const Canvas *cv, int32_t x_right, int32_t cy,
+                               const ItemView *iv, int selected, uint32_t acc, uint32_t card_bg) {
+    uint32_t hi = selected ? acc : COL_WHITE;
+
+    if (iv->widget == WIDGET_CRANS) {
+        int n = iv->step_cnt;
+        int k = iv->step_idx;
+        int32_t sx = x_right - n * 22 + 4;
+        for (int j = 0; j < n; j++) {
+            fill_rect(cv, sx + j * 22, cy - 6, 18, 12, (j == k) ? hi : COL_VU_OFF);
+        }
+    } else if (iv->widget == WIDGET_RING) {
+        int n = iv->step_cnt;
+        int k = iv->step_idx;
+        char tag[8];
+        fmt_u2((uint32_t)(k + 1), &tag[0]);
+        tag[2] = '/';
+        fmt_u2((uint32_t)n, &tag[3]);
+        tag[5] = '\0';
+        int32_t tw = text_w(&FONT_SM, tag);
+        int32_t tx = x_right - tw;
+        draw_text(cv, &FONT_SM, tx, cy, tag, selected ? COL_TEXT : COL_MUTED, card_bg);
+        int32_t rx = tx - 8 - n * 6;
+        for (int j = 0; j < n; j++) {
+            fill_rect(cv, rx + j * 6, cy - 4, 4, 8, (j == k) ? hi : COL_VU_OFF);
+        }
+    } else if (iv->widget == WIDGET_SWITCH) {
+        /* Crisp square hardware rocker switch harmonized to tab accent (zero clashing green!) */
+        int on = (iv->step_idx != 0);
+        int32_t sw_w = 52, sw_h = 22;
+        int32_t sx = x_right - sw_w;
+        int32_t sy = cy - 11;
+        uint32_t act_c = selected ? acc : blend_u8(acc, card_bg, 220u);
+        uint32_t scol  = on ? act_c : COL_STEEL;
+        uint32_t kcol  = on ? act_c : COL_DIM;
+        fill_rect(cv, sx, sy, sw_w, sw_h, COL_VAL_BOX);
+        draw_box(cv, sx, sy, sw_w, sw_h, 1, scol);
+        fill_rect(cv, on ? (sx + sw_w - 24) : (sx + 4), sy + 4, 20, sw_h - 8, kcol);
+    } else if (iv->widget == WIDGET_LIN) {
+        int n = iv->step_cnt;
+        int v = iv->step_idx;
+        int32_t sx = x_right - n * 9;
+        for (int j = 0; j < n; j++) {
+            uint32_t col = (j < v) ? ((j == v - 1) ? hi : (selected ? acc : COL_BAR_IDLE)) : COL_VU_OFF;
+            fill_rect(cv, sx + j * 9, cy - 8, 7, 16, col);
+        }
+    } else if (iv->widget == WIDGET_BIP) {
+        int n = iv->step_cnt;
+        int v = iv->step_idx;
+        int z = iv->zero_idx;
+        const char *lo_s = (n <= 11) ? "-5" : "-12";
+        const char *hi_s = (n <= 11) ? "+5" : "+6";
+        int32_t seg_w = (n <= 11) ? 9 : 6;
+        int32_t step  = seg_w + 2;
+        int32_t hi_w = text_w(&FONT_SM, hi_s);
+        int32_t lo_w = text_w(&FONT_SM, lo_s);
+        int32_t bar_end = x_right - hi_w - 6;
+        int32_t sx = bar_end - n * step;
+        for (int j = 0; j < n; j++) {
+            int on = (v < z) ? (j >= v && j < z) : (j > z && j <= v);
+            uint32_t col = on ? ((j == v && v != z) ? COL_WHITE : (selected ? acc : COL_BAR_IDLE)) : COL_VU_OFF;
+            fill_rect(cv, sx + j * step, cy - 8, seg_w, 16, col);
+        }
+        int32_t zx = sx + z * step + (seg_w >> 1) - 1;
+        fill_rect(cv, zx, cy - 12, 2, 24, COL_WHITE);
+        draw_text(cv, &FONT_SM, sx - lo_w - 6, cy, lo_s, COL_DIM, card_bg);
+        draw_text(cv, &FONT_SM, bar_end + 4,   cy, hi_s, COL_DIM, card_bg);
+    } else if (iv->widget == WIDGET_ACTION) {
+        draw_text_right(cv, &FONT_SM, x_right, cy, iv->act_lbl, selected ? acc : COL_DIM, card_bg);
+    }
+}
+
+static int is_item_modified(uint32_t item_id, const ItemView *iv) {
+    if (iv->widget == WIDGET_LOCKED || iv->widget == WIDGET_ACTION) return 0;
+    if (iv->widget == WIDGET_BIP) return (iv->step_idx != iv->zero_idx);
+    if (iv->widget == WIDGET_SWITCH) return (iv->step_idx != 0);
+    if (item_id == ITEM_SENSOR_FMT || item_id == ITEM_FILM_STYLE
+        || item_id == ITEM_HUD_MODE || item_id == ITEM_LV_OVERLAYS || item_id == ITEM_LANG) return 1;
+    return (iv->step_idx != 0);
+}
+
+/* Zero-Overdraw XL Option 1 ("A+") Full-Width 876px Card Row (32px SemiBold + 348px Value Box!) */
+static void draw_card_row(const Canvas *cv, int32_t y, int32_t ch,
+                          uint32_t item_id, const char *title, const ItemView *iv,
+                          int selected, uint32_t accent) {
+    int32_t rx = 12, rw = 876;
+    int32_t vx = 528, vw = 348;
+    int32_t vp = (ch >= 68) ? 9 : 6;
+    int32_t vy = y + vp;
+    int32_t vh = ch - (vp << 1);
+    int32_t cy = y + (ch >> 1);
+
+    uint32_t card_bg = selected ? COL_CARD_SEL : COL_CARD_BG;
+    int locked = (iv->widget == WIDGET_LOCKED);
+    int is_mod = is_item_modified(item_id, iv);
+
+    /* Disjoint fill around the 348px Value Box: zero pixel overdraw! */
+    fill_rect(cv, rx + 1, y + 1, vx - (rx + 1), ch - 2, card_bg);
+    fill_rect(cv, vx, y + 1, (rx + rw - 1) - vx, vp - 1, card_bg);
+    fill_rect(cv, vx, vy + vh, (rx + rw - 1) - vx, (y + ch - 1) - (vy + vh), card_bg);
+    fill_rect(cv, vx + vw, vy, (rx + rw - 1) - (vx + vw), vh, card_bg);
+
+    /* Option 1 Directional Borders & Status Indicator */
+    if (selected) {
+        draw_box(cv, rx, y, rw, ch, 1, COL_STEEL);
+        fill_rect(cv, rx, y, 6, ch, accent);
+    } else {
+        draw_box(cv, rx, y, rw, ch, 1, COL_BORDER);
+        fill_rect(cv, rx + 15, cy - 3, 6, 6, (is_mod && !locked) ? accent : COL_VU_OFF);
+    }
+
+    /* XL 32px SemiBold Title */
+    uint32_t tcol = locked ? COL_DIM : (selected ? COL_WHITE : (is_mod ? COL_TEXT : COL_MUTED));
+    const AaFont *tf = (text_w(&FONT_LG, title) <= 320) ? &FONT_LG : &FONT_MD;
+    draw_text_clip(cv, tf, rx + 30, cy, 368, title, tcol, card_bg);
+
+    /* Center Semantic Hardware Widget */
+    if (!locked) {
+        draw_center_widget(cv, vx - 14, cy, iv, selected, accent, card_bg);
+    }
+
+    /* Option 1 Filled Accent (active) / Dark Recessed (inactive) 348px Value Box */
+    draw_value_box(cv, vx, vy, vw, vh, iv->val_str, selected, locked, is_mod, accent);
+}
+
+static void draw_audio_tab_vu(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s, int full_chrome) {
+    static const int8_t VU_STEP_DB[17] = {
+        -42, -38, -35, -31, -28, -24, -22, -20, -18, -15, -12, -10, -8, -6, -3, -1, 0
+    };
+    int32_t px = 12, py = 410, pw = 876, ph = 142;
+
+    if (full_chrome) {
+        fill_rect(cv, px + 1, py + 33, pw - 2, ph - 34, COL_CARD_BG);
+        fill_rect(cv, px + 1, py + 1, pw - 2, 32, COL_HDR_BG);
+        draw_box(cv, px, py, pw, ph, 1, COL_BORDER);
+        fill_rect(cv, px, py, 5, 33, COL_GREEN);
+        fill_rect(cv, px + 1, py + 33, pw - 2, 1, COL_BORDER);
+        draw_text(cv, &FONT_SM, px + 16,  py + 17, s->vu_hdr, COL_TEXT, COL_HDR_BG);
+        draw_text(cv, &FONT_SM, px + 484, py + 17, "HIST 8s (L / R)", COL_MUTED, COL_HDR_BG);
+        draw_text(cv, &FONT_SM, px + 14,  py + 52, "L", COL_WHITE, COL_CARD_BG);
+        draw_text(cv, &FONT_SM, px + 14,  py + 78, "R", COL_WHITE, COL_CARD_BG);
+    }
+
+    uint32_t vl = 0u, vr = 0u;
+    update_vu_peaks(c, &vl, &vr);
+
+    draw_vu_bar16(cv, px + 36, py + 43, vl, c->vu_peak_l, 24, 18, 3);
+    draw_vu_bar16(cv, px + 36, py + 69, vr, c->vu_peak_r, 24, 18, 3);
+    fill_rect(cv, px + 36 + 10 * 27 - 1, py + 40, 2, 50, COL_YELLOW);
+
+    int32_t hx = px + 482, hy = py + 40, hw = 380, hh = 94;
+    int32_t mid_y = hy + (hh >> 1);
+    fill_rect(cv, hx, hy, hw, hh, COL_BG_PURE);
+    draw_box(cv, hx, hy, hw, hh, 1, COL_BORDER);
+
+    volatile OsdHist *hhst = get_hist();
+    uint32_t head = hhst->head;
+    if (head >= VU_HIST_COLS) head = 0u;
+    uint32_t max_8s = (vl > vr) ? vl : vr;
+    for (uint32_t i = 0u; i < VU_HIST_COLS; i++) {
+        if (hhst->hist_l[i] > max_8s && hhst->hist_l[i] <= 16u) max_8s = hhst->hist_l[i];
+        if (hhst->hist_r[i] > max_8s && hhst->hist_r[i] <= 16u) max_8s = hhst->hist_r[i];
+    }
+
+    uint32_t idx = (head >= 184u) ? (head - 184u) : (head + VU_HIST_COLS - 184u);
+    for (uint32_t col_i = 0u; col_i < 92u; col_i++) {
+        uint8_t lv_l = hhst->hist_l[idx];
+        uint8_t lv_r = hhst->hist_r[idx];
+        if (lv_l > 16u) lv_l = 16u;
+        if (lv_r > 16u) lv_r = 16u;
+        int32_t bl = (int32_t)((lv_l * 5u) >> 1) + 1;
+        int32_t br = (int32_t)((lv_r * 5u) >> 1) + 1;
+        uint32_t cl = (lv_l >= 15u) ? COL_RED : ((lv_l >= 11u) ? COL_AMBER : COL_GREY_BAR);
+        uint32_t cr = (lv_r >= 15u) ? COL_RED : ((lv_r >= 11u) ? COL_AMBER : COL_GREY_BAR);
+        int32_t px_c = hx + 6 + (int32_t)(col_i << 2);
+        fill_rect(cv, px_c, mid_y - bl, 3, bl, cl);
+        fill_rect(cv, px_c, mid_y + 1,  3, br, cr);
+        idx = (idx + 2u >= VU_HIST_COLS) ? (idx + 2u - VU_HIST_COLS) : (idx + 2u);
+    }
+    fill_rect(cv, hx + 1, mid_y, hw - 2, 1, COL_BORDER);
+
+    char pk_s[16];
+    fmt_signed((int32_t)VU_STEP_DB[max_8s], " dB", pk_s);
+    fill_rect(cv, px + 36, py + 96, 330, 38, COL_CARD_BG);
+    int32_t pkw = draw_text(cv, &FONT_SM, px + 36, py + 116, s->vu_peak_lbl, COL_MUTED, COL_CARD_BG);
+    draw_text(cv, &FONT_LG, px + 36 + pkw + 6, py + 115, pk_s, (max_8s >= 15u) ? COL_RED : COL_WHITE, COL_CARD_BG);
+
+    if (c->vu_clip_timer > 0u) {
+        fill_rect(cv, px + 382, py + 100, 84, 32, COL_RED);
+        draw_text_mid(cv, &FONT_SM, px + 424, py + 116, "CLIP", COL_WHITE, COL_RED);
+    } else {
+        fill_rect(cv, px + 382, py + 100, 84, 32, COL_VU_OFF);
+        draw_box(cv, px + 382, py + 100, 84, 32, 1, COL_BORDER);
+        draw_text_mid(cv, &FONT_SM, px + 424, py + 116, "CLIP", COL_DIM, COL_VU_OFF);
+    }
+}
+
+/* Full-Body XL [DISP] Technical Help Sheet (876x486px @ y=64..550 — zero sliced tabs, zero double footer!) */
+static void draw_disp_info_card(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab, uint32_t row, const UiStrings *s) {
+    uint32_t acc     = TAB_ACCENTS[tab];
+    uint32_t item_id = flat_item_id(tab, row);
+    const ItemText *it = &s->items[item_id];
+
+    char vtmp[28];
+    ItemView iv;
+    query_item_view(item_id, c, s, vtmp, &iv);
+    int locked = (iv.widget == WIDGET_LOCKED);
+    int is_mod = is_item_modified(item_id, &iv);
+
+    int32_t cx = 12, cy = 64, cw = 876, ch = 486;
+    fill_rect(cv, cx + 2, cy + 92, cw - 4, ch - 94, COL_CARD_BG);
+    fill_rect(cv, cx + 2, cy + 5,  cw - 4, 86,      COL_HDR_BG);
+    draw_box(cv, cx, cy, cw, ch, 2, acc);
+    fill_rect(cv, cx, cy, cw, 5, acc);
+    fill_rect(cv, cx + 2, cy + 91, cw - 4, 1, COL_BORDER);
+
+    char sub[56];
+    int sp = 0;
+    for (int i = 0; s->tabs[tab][i]; i++) sub[sp++] = s->tabs[tab][i];
+    sub[sp++] = ' '; sub[sp++] = '\x8B'; sub[sp++] = ' ';
+    for (int i = 0; s->help_sub[i] && sp < 54; i++) sub[sp++] = s->help_sub[i];
+    sub[sp] = '\0';
+    draw_text(cv, &FONT_SM, cx + 22, cy + 25, sub, acc, COL_HDR_BG);
+    draw_text_clip(cv, &FONT_LG, cx + 22, cy + 61, cx + cw - 376, it->title, COL_WHITE, COL_HDR_BG);
+
+    /* Live-adjustable XL 348px Option 1 Value Box aligned to card grid (x = 528..876!) */
+    draw_value_box(cv, 528, cy + 19, 348, 56, iv.val_str, 1, locked, is_mod, acc);
+
+    /* 4 Crisp Square Technical Cards (85px tall, 8px gap, 26px Noto Sans Medium word-wrapped!) */
+    uint32_t tip_bg = blend_u8(acc, COL_CARD_BG, 34u);
+    uint32_t tip_bd = blend_u8(acc, COL_BORDER, 110u);
+    const char *p = it->info;
+    int32_t by = cy + 104;
+    int line_no = 0;
+    while (*p && line_no < 4) {
+        const char *eol = p;
+        int32_t n = 0;
+        while (*eol && *eol != '\n') { eol++; n++; }
+        int is_tip = (line_no == 3);
+        uint32_t bbg = is_tip ? tip_bg : COL_VAL_BOX;
+        uint32_t bbd = is_tip ? tip_bd : COL_BORDER;
+        fill_rect(cv, cx + 18, by, cw - 36, 85, bbg);
+        draw_box(cv, cx + 18, by, cw - 36, 85, 1, bbd);
+        fill_rect(cv, cx + 18, by, is_tip ? 5 : 4, 85, is_tip ? acc : COL_STEEL);
+        draw_text_wrap2(cv, &FONT_MD, cx + 36, by + 42, cw - 72, 32, p, n,
+                        is_tip ? COL_WHITE : COL_TEXT, bbg);
+        by += 93;
+        line_no++;
+        p = (*eol == '\n') ? (eol + 1) : eol;
+    }
+}
+
+static void draw_menu_content(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab, uint32_t row,
+                              const UiStrings *s, uint32_t prev_row, int force_all) {
+    uint32_t acc  = TAB_ACCENTS[tab];
+    uint32_t rcnt = tab_row_count(tab);
+    int32_t y0    = (tab == 3u) ? 62 : 64;
+    int32_t ch    = (tab == 3u) ? 54 : 77;
+    int32_t step  = (tab == 3u) ? 58 : 82;
+
+    int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+    if (info_open) {
+        draw_disp_info_card(cv, c, tab, (row < 6u) ? row : 0u, s);
+        c->last_info_open = 1u;
+        c->last_menu_row  = row;
+        return;
+    }
+
+    int surgical = (!force_all) && (c->last_info_open == 0u);
+    for (uint32_t r = 0u; r < rcnt; r++) {
+        if (surgical && r != row && r != prev_row) continue;
+        uint32_t iid = flat_item_id(tab, r);
+        char vtmp[28];
+        ItemView iv;
+        query_item_view(iid, c, s, vtmp, &iv);
+        draw_card_row(cv, y0 + (int32_t)(r * (uint32_t)step), ch,
+                      iid, s->items[iid].title, &iv, (r == row), acc);
+    }
+
+    if (tab == 3u) {
+        draw_audio_tab_vu(cv, c, s, force_all ? 1 : 0);
+    }
+    c->last_info_open = 0u;
+    c->last_menu_row  = row;
+}
+
+/* -------------------------------------------------------------------------
+ * Compact 108px XL Live-Preview Strip (82% Unobstructed View for LUTs, Masks & Mono)
+ * ------------------------------------------------------------------------- */
+static void draw_live_preview_strip(const Canvas *cv, volatile OsdCtrl *c, uint32_t item_id, const UiStrings *s) {
+    int32_t by  = cv->h - 108;
+    int is_film = (item_id == ITEM_FILM_STYLE);
+    int is_fc   = (item_id == ITEM_FALSE_COLOR);
+    int mono_on = (*(volatile uint8_t *)ADDR_EEP_MONO_LV != 0u) ? 1 : 0;
+    uint32_t acc = is_film ? COL_ROSE : COL_CYAN;
+    const char *title = is_film ? s->prev_film_title : (is_fc ? s->prev_fc_title : s->prev_mask_title);
+    const char *sub   = is_film ? s->prev_film_sub   : (is_fc ? s->prev_fc_sub   : s->prev_mask_sub);
+    const char *val   = is_film ? get_film_label(c, 0, s)
+                      : (is_fc ? (mono_on ? ((get_lang_idx(c) == LANG_FR) ? "ON (N&B)" : "ON (B&W)") : "OFF")
+                               : get_mask_label(c->cropmask, s));
+    int step_idx = is_film ? get_film_ring_idx(c)
+                 : (is_fc ? mono_on : (int)c->cropmask);
+    int step_cnt = is_film ? FILM_RING_LEN
+                 : (is_fc ? 2 : (int)MASK_COUNT);
+
+    uint32_t sbg = RGBA(0x0D, 0x0E, 0x10, 0xF2);
+    fill_rect(cv, 0, by, cv->w, 3, acc);
+    fill_rect(cv, 0, by + 3, cv->w, 65, sbg);
+
+    draw_text_clip(cv, &FONT_MD, 14, by + 24, 520, title, acc, sbg);
+    draw_value_box(cv, 528, by + 9, 348, 38, val, 1, 0, 1, acc);
+
+    char tag[8];
+    fmt_u2((uint32_t)(step_idx + 1), &tag[0]);
+    tag[2] = '/';
+    fmt_u2((uint32_t)step_cnt, &tag[3]);
+    tag[5] = '\0';
+    int32_t tw = text_w(&FONT_SM, tag);
+    int32_t tx = cv->w - 24 - tw;
+    draw_text(cv, &FONT_SM, tx, by + 57, tag, COL_TEXT, sbg);
+    int32_t rx = tx - 10 - step_cnt * 7;
+    for (int j = 0; j < step_cnt; j++) {
+        fill_rect(cv, rx + j * 7, by + 55, 5, 5, (j == step_idx) ? acc : COL_VU_OFF);
+    }
+    draw_text_clip(cv, &FONT_SM, 14, by + 55, rx - 14, sub, COL_MUTED, sbg);
+
+    const char *pkeys[4];
+    for (int i = 0; i < 3; i++) pkeys[i] = s->prev_keys[i];
+    pkeys[3] = get_exit_keycap(c);
+    draw_centered_footer(cv, by + 68, 40, pkeys, s->prev_labs, 4);
+}
+
+/* -------------------------------------------------------------------------
+ * Zero-Flicker State Hash & Render Engine
+ * ------------------------------------------------------------------------- */
+static uint32_t compute_menu_state(volatile OsdCtrl *c) {
+    uint32_t h = (c->flags & 0x1FFFu) ^ (c->cropmask << 13) ^ (c->menu_cursor * 2654435761u);
+    h ^= ((uint32_t)c->hud_lcd_prof << 2) ^ ((uint32_t)c->hud_evf_prof << 8) ^ ((uint32_t)c->last_lcdevf << 30);
+    h ^= ((uint32_t)c->trig_mode * 2246822519u);
+    h ^= ((uint32_t)c->spot_ire * 40503u);
+    h ^= ((uint32_t)c->active_film_bank * 73856093u) ^ ((uint32_t)c->false_color_mode << 6);
+    h ^= ((uint32_t)c->sd_lut_slot << 12) ^ ((uint32_t)c->sd_status << 18) ^ ((c->status_timer > 0u) ? 0x55AAu : 0u);
+    h ^= ((uint32_t)is_wifi_active()) << 29;
+    h ^= ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO)) << 3;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_DUAL_ISO))     << 7;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_SS_GAIN))      << 9;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_LUMINANCE))    << 11;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_SILENT_MODE))  << 14;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_PHOTO_STYLE_CUR))  << 16;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_ISP_CONTRAST))     << 20;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_ISP_SHARPNESS))    << 24;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_ISP_NR))           << 28;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_ISP_SATURATION))   * 2246822519u;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_VLOG_ASSIST))  << 5;
+    h ^= ((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 27)        << 17;
+    h ^= ((*(volatile uint32_t *)ADDR_EEP_CONST_PREVIEW) >> 31)    << 19;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_ZEBRA))        << 21;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_MONO_LV))      << 23;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_LV_BOOST))     << 25;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_XLR_SETTING))  << 27;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_MIC_GAIN))     * 3266489917u;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_WIND_CUT))     << 2;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_HP_VOL))       << 10;
+    h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_AUDIO_MON))    << 15;
+    return h;
+}
+
+static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, uint16_t scr,
+                            int force_full, int from_flip) {
+    int is_any_lv = is_any_shooting_screen(scr);
+    int is_vid_lv = is_video_liveview_screen(scr);
+    int is_rec    = (*(volatile uint8_t *)ADDR_IS_MOVIE_REC == 1u);
+
+    if ((c->flags & FLAG_MENU_OPEN) && scr >= 0x3000u) {
+        c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+    }
+
+    if (c->flags & FLAG_MENU_OPEN) {
+        uint32_t tab = (c->menu_cursor >> 16);
+        if (tab >= NUM_TABS) tab = 0u;
+        uint32_t rcnt = tab_row_count(tab);
+        uint32_t row = (c->menu_cursor & 0xFFFFu);
+        int tab_focused = (row == TAB_BAR_ROW);
+        if (!tab_focused && row >= rcnt) row = 0u;
+        uint32_t eff_row = tab_focused ? 0u : row;
+        uint32_t iid = flat_item_id(tab, eff_row);
+        uint32_t lang = get_lang_idx(c);
+        const UiStrings *s = &UI_LANGS[lang];
+        uint32_t st_hash = compute_menu_state(c);
+        int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+        int is_prev = (!tab_focused) && ((c->flags & FLAG_LIVE_PREVIEW) != 0u) && !info_open
+                   && (iid == ITEM_FILM_STYLE || iid == ITEM_CROPMASK || iid == ITEM_FALSE_COLOR);
+        uint32_t mode_key = tab | (tab_focused ? 0x80u : 0u)
+                          | (is_prev ? (0x100u | (iid << 4)) : 0u)
+                          | (lang << 10) | ((uint32_t)c->trig_mode << 14)
+                          | (info_open ? 0x20000u : 0u);
+
+        c->last_hud_fb = 0u; /* Force fresh HUD chrome when returning to LiveView */
+
+        if (is_prev) {
+            if (force_full || fb != c->last_menu_fb || mode_key != c->last_menu_tab
+                || (iid == ITEM_CROPMASK && st_hash != c->last_menu_state)) {
+                fill_rect(cv, 0, 0, cv->w, cv->h - 108, 0x00000000u);
+                if (is_vid_lv || is_rec || iid == ITEM_CROPMASK) {
+                    draw_cropmasks(cv, c->cropmask);
+                }
+                draw_live_preview_strip(cv, c, iid, s);
+                c->last_menu_fb = fb;
+                c->last_menu_tab = mode_key;
+                c->last_menu_state = st_hash;
+                c->clear_pending_fb = fb;
+                return 1;
+            } else if (st_hash != c->last_menu_state) {
+                draw_live_preview_strip(cv, c, iid, s);
+                c->last_menu_state = st_hash;
+                return 1;
+            }
+            return 0;
+        } else {
+            c->clear_pending_fb = 0u;
+            int need_full = force_full || (fb != c->last_menu_fb) || (mode_key != c->last_menu_tab);
+            if (need_full) {
+                draw_menu_chrome(cv, c, tab, tab_focused, s);
+                draw_menu_content(cv, c, tab, row, s, 0xFFFEu, 1);
+                c->last_menu_fb = fb;
+                c->last_menu_tab = mode_key;
+                c->last_menu_state = st_hash;
+                return 1;
+            } else if (st_hash != c->last_menu_state) {
+                /* Surgical 2-card diff redraw (~1 ms = zero flicker even on front buffer!) */
+                int closing_info = (c->last_info_open != 0u) && !(c->flags & FLAG_INFO_OPEN);
+                if (closing_info) {
+                    draw_menu_chrome(cv, c, tab, tab_focused, s);
+                }
+                draw_menu_content(cv, c, tab, row, s, c->last_menu_row, closing_info ? 1 : 0);
+                c->last_menu_state = st_hash;
+                return 1;
+            } else if (tab == 3u && !(c->flags & FLAG_INFO_OPEN)) {
+                /* Zero-flicker in-place VU segment update only (zero box erase!) */
+                draw_audio_tab_vu(cv, c, s, 0);
+                return 1;
+            }
+            return 0;
+        }
+    } else {
+        int stealth_on = (is_rec && (c->flags & FLAG_STEALTH_REC) && (scr < 0x3000u));
+        if (stealth_on) {
+            if (force_full || fb != c->last_menu_fb || c->last_menu_tab != 0xFEu
+                || ((volatile uint32_t *)cv->base)[0] != RGBA(0x00, 0x00, 0x00, 0xFF)) {
+                fill_rect(cv, 0, 0, cv->w, cv->h, RGBA(0x00, 0x00, 0x00, 0xFF));
+                c->last_menu_fb = fb;
+                c->last_menu_tab = 0xFEu;
+                return 1;
+            }
+            return 0;
+        }
+        int just_closed = 0;
+        int drew = 0;
+        if (c->last_menu_fb != 0u) {
+            if (!from_flip && (is_any_lv || is_rec)) {
+                fill_rect(cv, 0, 0, cv->w, cv->h, 0x00000000u);
+                c->clear_pending_fb = fb;
+                drew = 1;
+            } else {
+                c->clear_pending_fb = 0u;
+            }
+            c->last_menu_fb = 0u;
+            c->last_menu_tab = 0xFFu;
+            c->last_menu_row = 0xFFFEu;
+            c->last_info_open = 0u;
+            c->last_hud_fb = 0u;
+            c->rec_border_fb = 0u;
+            c->rec_clear_fb = 0u;
+            just_closed = 1;
+        } else if (c->clear_pending_fb != 0u && c->clear_pending_fb != fb) {
+            if (!from_flip && (is_any_lv || is_rec)) {
+                fill_rect(cv, 0, 0, cv->w, cv->h, 0x00000000u);
+                drew = 1;
+            }
+            c->clear_pending_fb = 0u;
+            c->last_hud_fb = 0u;
+            just_closed = 1;
+        }
+
+        if (is_vid_lv || is_rec) {
+            const UiStrings *s = &UI_LANGS[get_lang_idx(c)];
+            if (draw_liveview_overlays(cv, c, s, fb, is_rec, force_full || just_closed, from_flip)) {
+                drew = 1;
+            }
+        }
+        return drew;
+    }
+}
+
+/* CPSR-preserving, IRQ-safe ARMv7 L1/L2 D-cache clean to PoC by MVA (64B line stride per ROM 0x06395B68).
+ * NEVER calls ROM 0x06395B8A (whose Thumb-2 `mrs r0, apsr` + `bic #128` unmasked IRQs mid-spinlock!). */
+static void clean_dcache_fb(uint32_t fb, uint32_t w, uint32_t h, uint32_t st) {
+    uint32_t row_bytes = (w << 2);
+    __asm__ volatile("dmb sy" ::: "memory");
+    for (uint32_t y = 0u; y < h; y++) {
+        uint32_t start = (fb + y * st) & ~63u;
+        uint32_t end   = (fb + y * st + row_bytes + 63u) & ~63u;
+        for (uint32_t va = start; va < end; va += 64u) {
+            __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(va) : "memory");
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t h, uint32_t st, int force_full, int from_flip) {
+    if (fb < 0x0A000000u || fb >= 0x10000000u || w < 320u || w > 1920u || h < 200u || h > 1200u || st < (w << 2)) {
+        return;
+    }
+
+    uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+    int menu_open = (c->flags & FLAG_MENU_OPEN) != 0u;
+    if (scr != (uint16_t)c->last_ui_screen) {
+        c->last_ui_screen = scr;
+        c->last_hud_fb = 0u;
+        if (menu_open && scr >= 0x3000u) {
+            c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+            c->last_menu_fb = 0u;
+            c->clear_pending_fb = 0u;
+            c->ui_settle = 12u;
+            return;
+        }
+        if (!menu_open) {
+            c->ui_settle = 12u;
+            return;
+        }
+        /* While Yi Peng menu is open (scr < 0x3000), NEVER skip painting during ISP commits -> ZERO strobe! */
+    }
+    if (!menu_open && c->ui_settle > 0u) {
+        if (from_flip) c->ui_settle--;
+        return;
+    }
+
+    /* Zero-touch fast path: when menu/HUD/cropmask/stealth are all OFF and no menu clear is pending,
+     * touch ZERO framebuffer bytes and execute ZERO cache instructions! */
+    if (!menu_open && c->last_menu_fb == 0u && c->clear_pending_fb == 0u
+        && !(c->flags & FLAG_STEALTH_REC) && c->cropmask == MASK_OFF) {
+        uint8_t prof = (c->last_lcdevf != 0u) ? c->hud_evf_prof : c->hud_lcd_prof;
+        if (prof == HUD_PROF_OFF && c->last_hud_prof == HUD_PROF_OFF) {
+            return;
+        }
+    }
+
+    int use_cache = (c->fast_cache != 0u);
+    Canvas cv;
+    cv.base   = (uint8_t *)(use_cache ? fb : (fb | 0x80000000u));
+    cv.w      = (int32_t)w;
+    cv.h      = (int32_t)h;
+    cv.stride = (int32_t)st;
+
+    int drew = render_osd_inner(c, &cv, fb, scr, force_full, from_flip);
+    if (use_cache && drew) {
+        clean_dcache_fb(fb, w, h, st);
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Hook #1: AVIO_PLANE_SetGfxDisplaySource (0x062DE8C8 — Cold Mode Setup)
+ *   Records display geometry only; never stalls or touches pixels mid-transition.
+ * ------------------------------------------------------------------------- */
+void osd_gfx_hook_impl(uint32_t *fb_addr_ptr) {
+    GfxSrc *src = (GfxSrc *)((uintptr_t)fb_addr_ptr - 8u);
+    uint32_t addr = *fb_addr_ptr;
+    uint32_t clean_fb = addr & 0x7FFFFFFFu;
+
+    if (src->output == 0u && src->width >= 640u && src->height >= 400u) {
+        volatile OsdCtrl *c = get_ctrl();
+        c->last_output    = src->output;
+        c->last_selPlane  = src->selPlane;
+        c->last_fb_addr   = clean_fb;
+        c->last_stride    = src->stride;
+        c->last_x         = src->x;
+        c->last_y         = src->y;
+        c->last_w         = src->width;
+        c->last_h         = src->height;
+        c->last_lcdevf    = src->lcdevf;
+        c->last_hud_fb    = 0u;
+    }
+
+    if (addr >= 0x80000000u) {
+        *fb_addr_ptr = clean_fb;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Hook #3: AVIO_PLANE_ChangeGfxDisplayAddress (0x062DE844 — legacy flip)
+ * ------------------------------------------------------------------------- */
+void osd_flip_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPlane) {
+    uint32_t addr = *fb_addr_ptr;
+    uint32_t clean_fb = addr & 0x7FFFFFFFu;
+
+    if (output == 0u && selPlane == 6u) {
+        volatile OsdCtrl *c = get_ctrl();
+        uint32_t w  = *(volatile uint32_t *)ADDR_VOU0_GFX_W;
+        uint32_t h  = *(volatile uint32_t *)ADDR_VOU0_GFX_H;
+        uint32_t st = *(volatile uint32_t *)ADDR_VOU0_GFX_STRIDE;
+        if (st < 2560u || st > 8192u) st = c->last_stride ? c->last_stride : 5120u;
+        if (w < 640u || w > 1920u) w = c->last_w ? c->last_w : 900u;
+        if (h < 400u || h > 1200u) h = c->last_h ? c->last_h : 600u;
+        c->frame_cnt++;
+        c->last_flip_tick = c->tick_cnt;
+        c->last_output    = output;
+        c->last_selPlane  = selPlane;
+        c->last_fb_addr   = clean_fb;
+        c->last_stride    = st;
+
+        if (try_lock_flip_ctx(c)) {
+            render_osd_to(c, clean_fb, w, h, st, 1, 1);
+            unlock_flip_ctx(c);
+        }
+    }
+
+    if (addr >= 0x80000000u) {
+        *fb_addr_ptr = clean_fb;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Hook #4: AVIO_PLANE_SetGfxDisplayParam (0x062DE63C — Fast Plane Update!)
+ *   ROM struct layout (0x062DE660..0x062DE696): p[6]=width, p[7]=height!
+ * ------------------------------------------------------------------------- */
+void osd_param_hook_impl(uint32_t *fb_addr_ptr) {
+    const volatile uint32_t *p = (const volatile uint32_t *)((uintptr_t)fb_addr_ptr - 8u);
+    uint32_t addr = *fb_addr_ptr;
+    uint32_t clean_fb = addr & 0x7FFFFFFFu;
+
+    if (p[0] == 0u && p[1] == 6u && p[6] >= 640u && p[7] >= 400u) {
+        volatile OsdCtrl *c = get_ctrl();
+        c->last_output    = p[0];
+        c->last_selPlane  = p[1];
+        c->last_fb_addr   = clean_fb;
+        c->last_stride    = p[3];
+        c->last_w         = p[6];
+        c->last_h         = p[7];
+        c->last_lcdevf    = p[10];
+        c->last_hud_fb    = 0u;
+    }
+
+    if (addr >= 0x80000000u) {
+        *fb_addr_ptr = clean_fb;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * Hook #5: AVIO_PLANE_ChangeGfxDisplayAddress2 (0x062DEBFE — REAL 30/60Hz GUI Flip!)
+ *   Called by postboot1 (0x06BDCD2C) right after GE2D finishes rendering onto the
+ *   off-screen back-buffer (0x0cba9800 <-> 0x0d059800) and right before VOU0 arms
+ *   the hardware VSync latch ([0x081BB344] = 1). Zero tearing, zero LiveView flash!
+ * ------------------------------------------------------------------------- */
+void osd_flip2_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPlane) {
+    uint32_t addr = *fb_addr_ptr;
+    uint32_t clean_fb = addr & 0x7FFFFFFFu;
+
+    if (output == 0u && selPlane == 6u) {
+        volatile OsdCtrl *c = get_ctrl();
+        uint32_t w  = *(volatile uint32_t *)ADDR_VOU0_GFX_W;
+        uint32_t h  = *(volatile uint32_t *)ADDR_VOU0_GFX_H;
+        uint32_t st = *(volatile uint32_t *)ADDR_VOU0_GFX_STRIDE;
+        if (st < 2560u || st > 8192u) st = c->last_stride ? c->last_stride : 5120u;
+        if (w < 640u || w > 1920u) w = c->last_w ? c->last_w : 900u;
+        if (h < 400u || h > 1200u) h = c->last_h ? c->last_h : 600u;
+        c->frame_cnt++;
+        c->last_flip_tick = c->tick_cnt;
+        c->last_output    = output;
+        c->last_selPlane  = selPlane;
+        c->last_fb_addr   = clean_fb;
+        c->last_stride    = st;
+
+        if (try_lock_flip_ctx(c)) {
+            render_osd_to(c, clean_fb, w, h, st, 1, 1);
+            unlock_flip_ctx(c);
+        }
+    }
+
+    if (addr >= 0x80000000u) {
+        *fb_addr_ptr = clean_fb;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * 30-Item Live Hardware & Modular Setter Dispatcher (Task 240 Safe!)
+ * ------------------------------------------------------------------------- */
+static inline void notify_ui_refresh(void) {
+    ((void (*)(void))FN_UI_REFRESH_1)();
+    ((void (*)(void))FN_UI_REFRESH_2)();
+}
+
+/* Native Live Shooting Venus Engine ISP Photo Style & Tone commit (ROM 0x06444C24 / 0x06444ECC / 0x06445DAA):
+ * Commits 0x08370014..0x08370026 + 3D LUT descriptors to both LiveView/Video AND Still Photo capture
+ * with ZERO Playback RAW-Development ("Lancer traitem.") screen popups! */
+static void set_isp_tone_param(uint32_t param_idx, uint32_t val_0_10) {
+    uint32_t ui_st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_UI;
+    ((void (*)(uint32_t, uint32_t, uint32_t))FN_SET_PHOTO_STYLE_PARAM)(ui_st, param_idx, val_0_10);
+    uint32_t exp_m = *(volatile uint8_t *)ADDR_EXP_MODE;
+    *(volatile uint8_t *)ADDR_TONE_MOD_FLAG =
+        (uint8_t)((uint32_t (*)(uint32_t))FN_CHECK_TONE_MOD)(exp_m);
+}
+
+static void commit_isp_style(void) {
+    ((void (*)(void))FN_RECALC_SETTINGS)();
+    ((void (*)(void))FN_ISP_REFRESH_NOTIFY)();
+    ((void (*)(void))FN_LV_NOTIFY)();
+    notify_ui_refresh();
+}
+
+/* Native Live Aspect Ratio setter (ROM 0x0638AC3E):
+ * Updates BOTH RAM mirror (0x08373510) + EEPROM (0x05FCF0D0) + Live shooting ratio (0x0836FFE8),
+ * Picture Size, remaining shots, and LiveView crop in both Video AND Still Photo modes! */
+static void set_sensor_aspect_ratio(uint16_t ar) {
+    uint32_t exp_m = *(volatile uint8_t *)ADDR_EXP_MODE;
+    ((void (*)(uint32_t, uint32_t))FN_SET_ASPECT_RATIO)(exp_m, (uint32_t)ar);
+    ((void (*)(void))FN_RECALC_SETTINGS)();
+    ((void (*)(void))FN_LV_NOTIFY)();
+    notify_ui_refresh();
+}
+
+static int wrap_ring(int cur, int delta, int count) {
+    int nxt = cur + delta;
+    if (nxt < 0) nxt = count - 1;
+    if (nxt >= count) nxt = 0;
+    return nxt;
+}
+
+static int clamp_range(int cur, int delta, int lo, int hi) {
+    int nxt = cur + delta;
+    if (nxt < lo) nxt = lo;
+    if (nxt > hi) nxt = hi;
+    return nxt;
+}
+
+static void select_film_ring_entry(volatile OsdCtrl *c, int idx) {
+    if (idx < 0 || idx >= FILM_RING_LEN) idx = 0;
+    uint8_t st = FILM_RING[idx].style_id;
+    uint8_t bk = FILM_RING[idx].bank_id;
+    if (st == 6u && bk != 0xFFu) {
+        route_slot27_bank(c, bk);
+    }
+    ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)((uint32_t)st);
+    commit_isp_style();
+}
+
+static void save_sd_cfg(volatile OsdCtrl *c) {
+    YiPengCfgFile cfg;
+    uint8_t *raw = (uint8_t *)(void *)&cfg;
+    for (uint32_t i = 0; i < sizeof(cfg); i++) raw[i] = 0u;
+
+    cfg.magic            = CFG_FILE_MAGIC;
+    cfg.version          = 0x00040004u;
+    cfg.flags_saved      = c->flags & (FLAG_HUD_ENABLED | FLAG_REC_FRAME | FLAG_VU_ENABLED
+                                     | FLAG_HUD_LARGE | FLAG_STEALTH_REC | FLAG_LANG_MASK);
+    cfg.cropmask         = c->cropmask;
+    cfg.film_ring_idx    = (uint8_t)get_film_ring_idx(c);
+    cfg.false_color_mode = c->false_color_mode;
+    cfg.sd_lut_slot      = c->sd_lut_slot;
+    cfg.dual_iso         = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
+    cfg.ss_gain          = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+    cfg.contrast         = *(volatile uint8_t *)ADDR_ISP_CONTRAST;
+    cfg.sharpness        = *(volatile uint8_t *)ADDR_ISP_SHARPNESS;
+    cfg.nr               = *(volatile uint8_t *)ADDR_ISP_NR;
+    cfg.saturation       = *(volatile uint8_t *)ADDR_ISP_SATURATION;
+    cfg.mic_gain         = *(volatile uint8_t *)ADDR_EEP_MIC_GAIN;
+    cfg.hp_vol           = *(volatile uint8_t *)ADDR_EEP_HP_VOL;
+    cfg.lpcm_mode        = *(volatile uint8_t *)ADDR_EEP_XLR_SETTING;
+    cfg.aspect_ratio     = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    cfg.reserved_h       = (uint16_t)((c->hud_lcd_prof + 1u) | ((uint16_t)(c->hud_evf_prof + 1u) << 8));
+    cfg.reserved[0]      = (uint32_t)c->trig_mode + 1u;
+    cfg.crc32            = calc_crc32(raw, 60u);
+
+    int ok = (sd_write_exact("A:\\YIPENG.CFG", &cfg, 64u) == 0)
+          || (sd_write_exact("B:\\YIPENG.CFG", &cfg, 64u) == 0);
+    c->sd_status    = ok ? SD_STAT_CFG_SAVED : SD_STAT_NO_FILE;
+    c->status_timer = 75u;
+}
+
+static void load_sd_cfg(volatile OsdCtrl *c) {
+    YiPengCfgFile cfg;
+    int ok = (sd_read_exact("A:\\YIPENG.CFG", &cfg, 64u) == 0)
+          || (sd_read_exact("B:\\YIPENG.CFG", &cfg, 64u) == 0);
+    if (!ok || cfg.magic != CFG_FILE_MAGIC) {
+        c->sd_status    = SD_STAT_NO_FILE;
+        c->status_timer = 60u;
+        return;
+    }
+    if (calc_crc32((const uint8_t *)(const void *)&cfg, 60u) != cfg.crc32) {
+        c->sd_status    = SD_STAT_BAD_CRC;
+        c->status_timer = 60u;
+        return;
+    }
+
+    uint32_t keep = FLAG_MENU_OPEN | FLAG_KEY_INTERCEPT | FLAG_INFO_OPEN | FLAG_LIVE_PREVIEW;
+    c->flags            = (c->flags & keep) | (cfg.flags_saved & ~keep);
+    c->cropmask         = (cfg.cropmask < MASK_COUNT) ? cfg.cropmask : MASK_OFF;
+    c->sd_lut_slot      = cfg.sd_lut_slot & 3u;
+    c->false_color_mode = (cfg.false_color_mode < FC_COUNT) ? cfg.false_color_mode : FC_OFF;
+    ((void (*)(uint32_t))FN_SET_MONO_LV)((c->false_color_mode == FC_MONO_BW) ? 1u : 0u);
+
+    if (cfg.film_ring_idx == 8u) {
+        sd_load_yp3_slot(c, c->sd_lut_slot);
+    }
+    if (cfg.film_ring_idx < FILM_RING_LEN) {
+        select_film_ring_entry(c, (int)cfg.film_ring_idx);
+    }
+    if (cfg.dual_iso <= 2u) ((void (*)(uint32_t))FN_SET_DUAL_ISO)(cfg.dual_iso);
+    if (cfg.ss_gain <= 3u)  ((void (*)(uint32_t))FN_SET_SS_GAIN)(cfg.ss_gain);
+    if (!is_isp_tone_locked()) {
+        if (cfg.contrast  <= 10u) set_isp_tone_param(ISP_PARAM_CONTRAST,  cfg.contrast);
+        if (cfg.sharpness <= 10u) set_isp_tone_param(ISP_PARAM_SHARPNESS, cfg.sharpness);
+        if (cfg.nr        <= 10u) set_isp_tone_param(ISP_PARAM_NR,        cfg.nr);
+    }
+    if (!is_isp_sat_locked() && cfg.saturation <= 10u) {
+        set_isp_tone_param(ISP_PARAM_SATURATION, cfg.saturation);
+    }
+    commit_isp_style();
+    if (cfg.mic_gain <= 18u) ((void (*)(uint32_t))FN_SET_MIC_GAIN)(cfg.mic_gain);
+    if (cfg.hp_vol <= 15u) {
+        *(volatile uint8_t *)ADDR_EEP_HP_VOL        = cfg.hp_vol;
+        *(volatile uint8_t *)ADDR_RAM_HP_VOL_MIRROR = cfg.hp_vol;
+        ((void (*)(uint32_t))FN_HEADPHONE_SET_VOL)(cfg.hp_vol);
+    }
+    if (cfg.aspect_ratio >= 0x0100u && cfg.aspect_ratio <= 0x0400u) {
+        set_sensor_aspect_ratio(cfg.aspect_ratio);
+    }
+    uint32_t saved_lcd = cfg.reserved_h & 0xFFu;
+    uint32_t saved_evf = (cfg.reserved_h >> 8) & 0xFFu;
+    if (saved_lcd >= 1u && saved_lcd <= HUD_PROF_COUNT) {
+        c->hud_lcd_prof = (uint8_t)(saved_lcd - 1u);
+    }
+    if (saved_evf >= 1u && saved_evf <= HUD_PROF_COUNT) {
+        c->hud_evf_prof = (uint8_t)(saved_evf - 1u);
+    }
+    if (cfg.reserved[0] >= 1u && cfg.reserved[0] <= TRIG_COUNT) {
+        c->trig_mode = (uint8_t)(cfg.reserved[0] - 1u);
+    }
+    notify_ui_refresh();
+    c->sd_status    = SD_STAT_CFG_LOADED;
+    c->status_timer = 75u;
+}
+
+/* Returns 1 if caller should forward a mutated KEY_WIFI message to stock UI dispatch */
+static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
+    uint32_t tab = (c->menu_cursor >> 16);
+    if (tab >= NUM_TABS) tab = 0u;
+    uint32_t row = (c->menu_cursor & 0xFFFFu);
+    if (row >= 6u) row = 0u;
+    uint32_t item_id = flat_item_id(tab, row);
+
+    switch (item_id) {
+        /* --- TAB 1: SENSOR --- */
+        case ITEM_SENSOR_FMT: {
+            static const uint16_t AR_VID[4] = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
+            static const uint16_t AR_PHO[4] = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
+            const uint16_t *ring = is_creative_video_mode() ? AR_VID : AR_PHO;
+            int idx = wrap_ring(get_aspect_ring_idx(), delta, 4);
+            set_sensor_aspect_ratio(ring[idx]);
+            get_hist()->og_pair_active = (idx == 0) ? 1u : 0u;
+            break;
+        }
+        case ITEM_DUAL_ISO: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
+            if (cur > 2u) cur = 0u;
+            ((void (*)(uint32_t))FN_SET_DUAL_ISO)((uint32_t)wrap_ring((int)cur, delta, 3));
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_SS_GAIN: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+            if (cur > 3u) cur = 0u;
+            ((void (*)(uint32_t))FN_SET_SS_GAIN)((uint32_t)wrap_ring((int)cur, delta, 4));
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_LUMINANCE: {
+            if (is_luminance_locked()) break;
+            static const uint8_t LUM_RING[3] = { 0u, 2u, 1u };
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
+            int idx = (cur == 2u) ? 1 : ((cur == 1u) ? 2 : 0);
+            idx = wrap_ring(idx, delta, 3);
+            ((void (*)(uint32_t))FN_SET_LUMINANCE)(LUM_RING[idx]);
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_SILENT: {
+            uint8_t nxt = (*(volatile uint8_t *)ADDR_EEP_SILENT_MODE == 0u) ? 1u : 0u;
+            *(volatile uint8_t *)ADDR_RAM_SILENT_MIRROR = nxt;
+            *(volatile uint8_t *)ADDR_EEP_SILENT_MODE   = nxt;
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_STEALTH_REC:
+            c->flags ^= FLAG_STEALTH_REC;
+            break;
+
+        /* --- TAB 2: COLOR --- */
+        case ITEM_FILM_STYLE: {
+            int idx = get_film_ring_idx(c);
+            int is_vid = is_creative_video_mode();
+            for (int tries = 0; tries < 4; tries++) {
+                idx = wrap_ring(idx, delta, FILM_RING_LEN);
+                /* HLG (style_id=15) is video-only on GH5S: skip cleanly in Still Photo mode */
+                if (!is_vid && FILM_RING[idx].style_id == 15u) continue;
+                select_film_ring_entry(c, idx);
+                if (*(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR == FILM_RING[idx].style_id) break;
+            }
+            break;
+        }
+        case ITEM_CONTRAST: {
+            if (is_isp_tone_locked()) break;
+            uint8_t cur = *(volatile uint8_t *)ADDR_ISP_CONTRAST;
+            if (cur > 10u) cur = 5u;
+            set_isp_tone_param(ISP_PARAM_CONTRAST, (uint32_t)clamp_range((int)cur, delta, 0, 10));
+            commit_isp_style();
+            break;
+        }
+        case ITEM_SHARPNESS: {
+            if (is_isp_tone_locked()) break;
+            uint8_t cur = *(volatile uint8_t *)ADDR_ISP_SHARPNESS;
+            if (cur > 10u) cur = 5u;
+            set_isp_tone_param(ISP_PARAM_SHARPNESS, (uint32_t)clamp_range((int)cur, delta, 0, 10));
+            commit_isp_style();
+            break;
+        }
+        case ITEM_NR: {
+            if (is_isp_tone_locked()) break;
+            uint8_t cur = *(volatile uint8_t *)ADDR_ISP_NR;
+            if (cur > 10u) cur = 5u;
+            set_isp_tone_param(ISP_PARAM_NR, (uint32_t)clamp_range((int)cur, delta, 0, 10));
+            commit_isp_style();
+            break;
+        }
+        case ITEM_SATURATION: {
+            if (is_isp_sat_locked()) break;
+            uint8_t cur = *(volatile uint8_t *)ADDR_ISP_SATURATION;
+            if (cur > 10u) cur = 5u;
+            set_isp_tone_param(ISP_PARAM_SATURATION, (uint32_t)clamp_range((int)cur, delta, 0, 10));
+            commit_isp_style();
+            break;
+        }
+        case ITEM_VLOG_ASSIST: {
+            uint32_t nxt = (*(volatile uint8_t *)ADDR_EEP_VLOG_ASSIST == 0u) ? 1u : 0u;
+            ((void (*)(uint32_t))FN_SET_VLOG_ASSIST)(nxt);
+            notify_ui_refresh();
+            break;
+        }
+
+        /* --- TAB 3: ASSIST --- */
+        case ITEM_CROPMASK:
+            c->cropmask = (uint32_t)wrap_ring((int)c->cropmask, delta, (int)MASK_COUNT);
+            break;
+        case ITEM_FALSE_COLOR: {
+            uint32_t nxt = (*(volatile uint8_t *)ADDR_EEP_MONO_LV == 0u) ? 1u : 0u;
+            c->false_color_mode = nxt ? FC_MONO_BW : FC_OFF;
+            ((void (*)(uint32_t))FN_SET_MONO_LV)(nxt);
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_PEAKING: {
+            uint32_t cur = ((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 27) & 1u;
+            ((void (*)(uint32_t))FN_SET_PEAKING)(cur ^ 1u);
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_ZEBRA: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_ZEBRA;
+            if (cur > 2u) cur = 0u;
+            ((void (*)(uint32_t))FN_SET_ZEBRA)((uint32_t)wrap_ring((int)cur, delta, 3));
+            ((void (*)(void))FN_UI_REFRESH_1)();
+            break;
+        }
+        case ITEM_CONST_PREV: {
+            uint32_t cur = ((*(volatile uint32_t *)ADDR_EEP_CONST_PREVIEW) >> 31) & 1u;
+            ((void (*)(uint32_t))FN_SET_CONST_PREVIEW)(cur ^ 1u);
+            notify_ui_refresh();
+            break;
+        }
+        case ITEM_LV_BOOST: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_LV_BOOST;
+            if (cur > 2u) cur = 0u;
+            ((void (*)(uint32_t))FN_SET_LV_BOOST)((uint32_t)wrap_ring((int)cur, delta, 3));
+            notify_ui_refresh();
+            break;
+        }
+
+        /* --- TAB 4: AUDIO --- */
+        case ITEM_LPCM: {
+            int max_c = (*(volatile uint8_t *)ADDR_RAM_XLR_EFF_FMT != 0u) ? 4 : 3;
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_XLR_SETTING;
+            ((void (*)(uint8_t))FN_SET_XLR_SETTING)((uint8_t)wrap_ring((int)cur, delta, max_c));
+            break;
+        }
+        case ITEM_MIC_GAIN: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_MIC_GAIN;
+            if (cur > 18u) cur = 12u;
+            ((void (*)(uint32_t))FN_SET_MIC_GAIN)((uint32_t)clamp_range((int)cur, delta, 0, 18));
+            break;
+        }
+        case ITEM_MIC_LIMITER: {
+            uint32_t cur = ((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 28) & 1u;
+            ((void (*)(uint32_t))FN_SET_MIC_LIMITER)(cur ^ 1u);
+            ((void (*)(void))FN_UI_REFRESH_1)();
+            break;
+        }
+        case ITEM_WIND_CUT: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_WIND_CUT;
+            if (cur > 3u) cur = 0u;
+            ((void (*)(uint32_t))FN_SET_WIND_CUT)((uint32_t)wrap_ring((int)cur, delta, 4));
+            break;
+        }
+        case ITEM_HP_VOL: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_HP_VOL;
+            if (cur > 15u) cur = 15u;
+            uint8_t nxt = (uint8_t)clamp_range((int)cur, delta, 0, 15);
+            *(volatile uint8_t *)ADDR_EEP_HP_VOL        = nxt;
+            *(volatile uint8_t *)ADDR_RAM_HP_VOL_MIRROR = nxt;
+            ((void (*)(uint32_t))FN_HEADPHONE_SET_VOL)(nxt);
+            break;
+        }
+        case ITEM_AUDIO_MON: {
+            uint8_t cur = *(volatile uint8_t *)ADDR_EEP_AUDIO_MON;
+            ((void (*)(uint32_t))FN_SET_AUDIO_MON)((cur == 2u) ? 1u : 2u);
+            break;
+        }
+
+        /* --- TAB 5: SYSTEM --- */
+        case ITEM_HUD_MODE: {
+            if (c->last_lcdevf != 0u) {
+                int cur = (c->hud_evf_prof < HUD_PROF_COUNT) ? (int)c->hud_evf_prof : (int)HUD_PROF_MINIMAL;
+                c->hud_evf_prof = (uint8_t)wrap_ring(cur, delta, (int)HUD_PROF_COUNT);
+            } else {
+                int cur = (c->hud_lcd_prof < HUD_PROF_COUNT) ? (int)c->hud_lcd_prof : (int)HUD_PROF_TOP;
+                c->hud_lcd_prof = (uint8_t)wrap_ring(cur, delta, (int)HUD_PROF_COUNT);
+            }
+            break;
+        }
+        case ITEM_LV_OVERLAYS: {
+            int cur = (c->trig_mode < TRIG_COUNT) ? (int)c->trig_mode : (int)TRIG_QMENU;
+            c->trig_mode = (uint8_t)wrap_ring(cur, delta, (int)TRIG_COUNT);
+            break;
+        }
+        case ITEM_SD_LUT: {
+            int nxt = wrap_ring((int)(c->sd_lut_slot & 3u), delta, 4);
+            c->sd_lut_slot = (uint8_t)nxt;
+            if (sd_load_yp3_slot(c, (uint32_t)nxt) == 0) {
+                select_film_ring_entry(c, 8); /* Activate bank[8] SD Custom LUT live! */
+            }
+            break;
+        }
+        case ITEM_SD_CFG:
+            if (delta > 0) save_sd_cfg(c);
+            else           load_sd_cfg(c);
+            break;
+        case ITEM_WIFI_AP:
+            return 1; /* Signal caller to forward native KEY_WIFI (0x1000) to Task 240! */
+        case ITEM_LANG: {
+            int lang = wrap_ring((int)get_lang_idx(c), delta, (int)NUM_LANGS);
+            c->flags = (c->flags & ~FLAG_LANG_MASK) | ((uint32_t)lang << FLAG_LANG_SHIFT);
+            break;
+        }
+        default:
+            break;
+    }
+    return 0;
+}
+
+/* Contextual OK / MENU-SET action (toggle switches, reset sliders to 0, preview LUT/FC/Mask, run SD/Wi-Fi) */
+static int apply_menu_ok_action(volatile OsdCtrl *c) {
+    uint32_t tab = (c->menu_cursor >> 16);
+    if (tab >= NUM_TABS) tab = 0u;
+    uint32_t row = (c->menu_cursor & 0xFFFFu);
+    if (row >= 6u) return 0;
+    uint32_t item_id = flat_item_id(tab, row);
+
+    switch (item_id) {
+        /* 1-click Reset to 0 (Neutral) on bipolar ISP tone sliders & Mic Preamp Gain (or open Info if locked/already 0) */
+        case ITEM_CONTRAST:
+            if (is_isp_tone_locked() || *(volatile uint8_t *)ADDR_ISP_CONTRAST == 5u) { c->flags ^= FLAG_INFO_OPEN; }
+            else { set_isp_tone_param(ISP_PARAM_CONTRAST, 5u); commit_isp_style(); }
+            return 0;
+        case ITEM_SHARPNESS:
+            if (is_isp_tone_locked() || *(volatile uint8_t *)ADDR_ISP_SHARPNESS == 5u) { c->flags ^= FLAG_INFO_OPEN; }
+            else { set_isp_tone_param(ISP_PARAM_SHARPNESS, 5u); commit_isp_style(); }
+            return 0;
+        case ITEM_NR:
+            if (is_isp_tone_locked() || *(volatile uint8_t *)ADDR_ISP_NR == 5u) { c->flags ^= FLAG_INFO_OPEN; }
+            else { set_isp_tone_param(ISP_PARAM_NR, 5u); commit_isp_style(); }
+            return 0;
+        case ITEM_SATURATION:
+            if (is_isp_sat_locked() || *(volatile uint8_t *)ADDR_ISP_SATURATION == 5u) { c->flags ^= FLAG_INFO_OPEN; }
+            else { set_isp_tone_param(ISP_PARAM_SATURATION, 5u); commit_isp_style(); }
+            return 0;
+        case ITEM_MIC_GAIN:
+            if (*(volatile uint8_t *)ADDR_EEP_MIC_GAIN == 12u) { c->flags ^= FLAG_INFO_OPEN; }
+            else { ((void (*)(uint32_t))FN_SET_MIC_GAIN)(12u); }
+            return 0;
+        case ITEM_LUMINANCE:
+            if (is_luminance_locked()) { c->flags ^= FLAG_INFO_OPEN; return 0; }
+            return apply_menu_delta(c, +1);
+
+        /* Toggle unobstructed 82% Live-Preview Strip on visual film/mask/false-color items */
+        case ITEM_FILM_STYLE:
+        case ITEM_CROPMASK:
+        case ITEM_FALSE_COLOR:
+            c->flags ^= FLAG_LIVE_PREVIEW;
+            return 0;
+
+        /* Direct execution on SD LUT hot-reload, SD Config save, and Wi-Fi launcher */
+        case ITEM_SD_LUT:
+            if (sd_load_yp3_slot(c, c->sd_lut_slot & 3u) == 0) {
+                select_film_ring_entry(c, 8);
+            }
+            return 0;
+        case ITEM_SD_CFG:
+            save_sd_cfg(c);
+            return 0;
+        case ITEM_WIFI_AP:
+            return 1;
+
+        /* All toggles and discrete selectors step forward cleanly on OK */
+        default:
+            return apply_menu_delta(c, +1);
+    }
+}
+
+/* Universal Double-Click MENU/SET -> Restore Factory / Recommended Default for active row! */
+static void apply_menu_reset_default(volatile OsdCtrl *c) {
+    uint32_t tab = (c->menu_cursor >> 16);
+    if (tab >= NUM_TABS) tab = 0u;
+    uint32_t row = (c->menu_cursor & 0xFFFFu);
+    if (row >= 6u) return;
+    uint32_t item_id = flat_item_id(tab, row);
+
+    switch (item_id) {
+        case ITEM_SENSOR_FMT:
+            set_sensor_aspect_ratio(is_creative_video_mode() ? 0x0300u : 0x0100u);
+            get_hist()->og_pair_active = 1u;
+            break;
+        case ITEM_DUAL_ISO:
+            ((void (*)(uint32_t))FN_SET_DUAL_ISO)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_SS_GAIN:
+            ((void (*)(uint32_t))FN_SET_SS_GAIN)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_LUMINANCE:
+            if (!is_luminance_locked()) {
+                ((void (*)(uint32_t))FN_SET_LUMINANCE)(0u);
+                notify_ui_refresh();
+            }
+            break;
+        case ITEM_SILENT:
+            *(volatile uint8_t *)ADDR_RAM_SILENT_MIRROR = 0u;
+            *(volatile uint8_t *)ADDR_EEP_SILENT_MODE   = 0u;
+            notify_ui_refresh();
+            break;
+        case ITEM_STEALTH_REC:
+            c->flags &= ~FLAG_STEALTH_REC;
+            break;
+        case ITEM_FILM_STYLE:
+            select_film_ring_entry(c, 9); /* Standard */
+            break;
+        case ITEM_CONTRAST:
+            if (!is_isp_tone_locked()) { set_isp_tone_param(ISP_PARAM_CONTRAST, 5u); commit_isp_style(); }
+            break;
+        case ITEM_SHARPNESS:
+            if (!is_isp_tone_locked()) { set_isp_tone_param(ISP_PARAM_SHARPNESS, 5u); commit_isp_style(); }
+            break;
+        case ITEM_NR:
+            if (!is_isp_tone_locked()) { set_isp_tone_param(ISP_PARAM_NR, 5u); commit_isp_style(); }
+            break;
+        case ITEM_SATURATION:
+            if (!is_isp_sat_locked()) { set_isp_tone_param(ISP_PARAM_SATURATION, 5u); commit_isp_style(); }
+            break;
+        case ITEM_VLOG_ASSIST:
+            ((void (*)(uint32_t))FN_SET_VLOG_ASSIST)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_CROPMASK:
+            c->cropmask = MASK_OFF;
+            break;
+        case ITEM_FALSE_COLOR:
+            c->false_color_mode = FC_OFF;
+            ((void (*)(uint32_t))FN_SET_MONO_LV)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_PEAKING:
+            ((void (*)(uint32_t))FN_SET_PEAKING)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_ZEBRA:
+            ((void (*)(uint32_t))FN_SET_ZEBRA)(0u);
+            ((void (*)(void))FN_UI_REFRESH_1)();
+            break;
+        case ITEM_CONST_PREV:
+            ((void (*)(uint32_t))FN_SET_CONST_PREVIEW)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_LV_BOOST:
+            ((void (*)(uint32_t))FN_SET_LV_BOOST)(0u);
+            notify_ui_refresh();
+            break;
+        case ITEM_LPCM:
+            ((void (*)(uint8_t))FN_SET_XLR_SETTING)(0u);
+            break;
+        case ITEM_MIC_GAIN:
+            ((void (*)(uint32_t))FN_SET_MIC_GAIN)(12u); /* 0 dB */
+            break;
+        case ITEM_MIC_LIMITER:
+            ((void (*)(uint32_t))FN_SET_MIC_LIMITER)(0u);
+            ((void (*)(void))FN_UI_REFRESH_1)();
+            break;
+        case ITEM_WIND_CUT:
+            ((void (*)(uint32_t))FN_SET_WIND_CUT)(0u);
+            break;
+        case ITEM_HP_VOL:
+            *(volatile uint8_t *)ADDR_EEP_HP_VOL        = 10u;
+            *(volatile uint8_t *)ADDR_RAM_HP_VOL_MIRROR = 10u;
+            ((void (*)(uint32_t))FN_HEADPHONE_SET_VOL)(10u);
+            break;
+        case ITEM_AUDIO_MON:
+            ((void (*)(uint32_t))FN_SET_AUDIO_MON)(1u); /* Realtime */
+            break;
+        case ITEM_HUD_MODE:
+            if (c->last_lcdevf != 0u) c->hud_evf_prof = HUD_PROF_OFF;
+            else                      c->hud_lcd_prof = HUD_PROF_OFF;
+            break;
+        case ITEM_LV_OVERLAYS:
+            c->trig_mode = TRIG_FN4;
+            break;
+        default:
+            break;
+    }
+}
+
+static inline int is_vou0_idle(volatile OsdCtrl *c) {
+    /* 450 ms idle threshold: Panasonic's LiveView GUI flips every 33..100 ms,
+     * so Task 240 NEVER writes to the active front-buffer during LiveView! */
+    return ((uint32_t)(c->tick_cnt - c->last_flip_tick) >= 45u)
+        && (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u);
+}
+
+static inline void draw_front_if_vou0_idle(volatile OsdCtrl *c, int force_full) {
+    if (c->ui_settle > 0u) return;
+    if (!is_vou0_idle(c)) return;
+    if (!try_lock_task_ctx(c)) return;
+    if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u) {
+        uint32_t fb = *(volatile uint32_t *)ADDR_VOU0_GFX_FB;
+        uint32_t w  = *(volatile uint32_t *)ADDR_VOU0_GFX_W;
+        uint32_t h  = *(volatile uint32_t *)ADDR_VOU0_GFX_H;
+        uint32_t st = *(volatile uint32_t *)ADDR_VOU0_GFX_STRIDE;
+        if (st < 2560u || st > 8192u) st = c->last_stride ? c->last_stride : 5120u;
+        render_osd_to(c, fb, w, h, st, force_full, 0);
+    }
+    unlock_task_ctx(c);
+}
+
+/* Instant 60Hz Menu Front-Buffer Paint (<2ms cached L1/L2, zero 250ms 4Hz postboot1 wait!):
+ * When FLAG_MENU_OPEN is set, our menu owns 100% of the 900x600 screen (opaque), so we can
+ * paint surgical 2-card diffs (0.4 ms) or full tabs (2 ms) directly to the live front-buffer
+ * on every dial click without waiting for postboot1's 4Hz idle flip! */
+static inline void wake_ui_frame(volatile OsdCtrl *c, int force_full) {
+    if ((c->flags & FLAG_MENU_OPEN) != 0u) {
+        if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u && try_lock_task_ctx(c)) {
+            if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u) {
+                uint32_t fb = *(volatile uint32_t *)ADDR_VOU0_GFX_FB;
+                uint32_t w  = *(volatile uint32_t *)ADDR_VOU0_GFX_W;
+                uint32_t h  = *(volatile uint32_t *)ADDR_VOU0_GFX_H;
+                uint32_t st = *(volatile uint32_t *)ADDR_VOU0_GFX_STRIDE;
+                if (st < 2560u || st > 8192u) st = c->last_stride ? c->last_stride : 5120u;
+                render_osd_to(c, fb, w, h, st, force_full, 0);
+            }
+            unlock_task_ctx(c);
+        }
+    } else {
+        ((void (*)(void))FN_UI_REFRESH_2)();
+        draw_front_if_vou0_idle(c, force_full);
+    }
+}
+
+static inline uint32_t get_trigger_key_mask(volatile OsdCtrl *c) {
+    if (c->trig_mode == TRIG_FN4)  return c->menu_toggle_key | KEY_FN4;
+    if (c->trig_mode == TRIG_BOTH) return KEY_Q_MENU | c->menu_toggle_key | KEY_FN4;
+    return KEY_Q_MENU;
+}
+
+/* -------------------------------------------------------------------------
+ * Hook #2: Task 240 UI Input & 100Hz Tick Hook (0x0608B904)
+ * ------------------------------------------------------------------------- */
+int osd_key_hook_impl(UiMsg *msg) {
+    volatile OsdCtrl *c = get_ctrl();
+    uint32_t mid = msg->msg_id;
+
+    if (mid == MSG_ID_TICK) {
+        c->tick_cnt++;
+        if (c->status_timer > 0u) c->status_timer--;
+        volatile OsdHist *hh = get_hist();
+        if (*(volatile uint8_t *)ADDR_IS_MOVIE_REC == 1u) {
+            if (!hh->was_rec) {
+                hh->rec_min = 0u;
+                hh->rec_sec = 0u;
+                hh->rec_sub100 = 0u;
+                hh->was_rec = 1u;
+            } else if (++hh->rec_sub100 >= 100u) {
+                hh->rec_sub100 = 0u;
+                if (++hh->rec_sec >= 60u) {
+                    hh->rec_sec = 0u;
+                    hh->rec_min++;
+                }
+            }
+        } else {
+            hh->was_rec = 0u;
+        }
+        if (!(c->flags & FLAG_MENU_OPEN) && hh->fn4_hold > 0u && hh->fn4_hold < 200u) {
+            hh->fn4_hold++;
+            if (hh->fn4_hold == 38u) {
+                if (is_video_liveview_screen(*(volatile uint16_t *)ADDR_UI_SCREEN_ID)) {
+                    if (c->last_lcdevf != 0u) {
+                        int cur = (c->hud_evf_prof < HUD_PROF_COUNT) ? (int)c->hud_evf_prof : (int)HUD_PROF_MINIMAL;
+                        c->hud_evf_prof = (uint8_t)wrap_ring(cur, +1, (int)HUD_PROF_COUNT);
+                    } else {
+                        int cur = (c->hud_lcd_prof < HUD_PROF_COUNT) ? (int)c->hud_lcd_prof : (int)HUD_PROF_TOP;
+                        c->hud_lcd_prof = (uint8_t)wrap_ring(cur, +1, (int)HUD_PROF_COUNT);
+                    }
+                    c->last_hud_fb = 0u;
+                    wake_ui_frame(c, 1);
+                }
+                hh->fn4_hold = 250u;
+            }
+        }
+        uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+        if (scr != (uint16_t)c->last_ui_screen) {
+            c->last_ui_screen = scr;
+            c->last_hud_fb = 0u;
+            hh->fn4_hold = 0u;
+            if ((c->flags & FLAG_MENU_OPEN) && scr >= 0x3000u) {
+                c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                c->last_menu_fb = 0u;
+                c->clear_pending_fb = 0u;
+                c->ui_settle = 12u;
+            } else if (!(c->flags & FLAG_MENU_OPEN)) {
+                c->ui_settle = 12u;
+            }
+        } else if (c->ui_settle > 0u) {
+            c->ui_settle--;
+        } else if ((c->tick_cnt & 3u) == 0u) {
+            int is_lv = is_any_shooting_screen(scr);
+            if (is_lv && *(volatile uint8_t *)ADDR_IS_MOVIE_REC == 0u) {
+                uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+                uint32_t pwh = *(volatile uint32_t *)ADDR_G_PHOTO_RAW_WH;
+                int has_both_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u)
+                               && (pwh != 0u && pwh != 0xFFFFFFFFu && (pwh & 0xFFFFu) >= 4000u);
+                if (has_both_og) {
+                    uint8_t cur_vid = is_creative_video_mode() ? 1u : 0u;
+                    uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+                    if (!hh->mode_init) {
+                        hh->mode_init = 1u;
+                        hh->last_is_vid = cur_vid;
+                        hh->og_pair_active = ((cur_vid && ar == 0x0300u) || (!cur_vid && ar == 0x0100u)) ? 1u : 0u;
+                    } else if (cur_vid != hh->last_is_vid) {
+                        hh->last_is_vid = cur_vid;
+                        if (!cur_vid && ar == 0x0300u) {
+                            /* Video Open Gate (16:9 slot) -> Photo Open Gate (4:3 4080x2768 RAW slot)! */
+                            hh->og_pair_active = 1u;
+                            set_sensor_aspect_ratio(0x0100u);
+                        } else if (cur_vid && ar == 0x0100u && hh->og_pair_active) {
+                            /* Photo Open Gate (4:3 slot) -> Video Open Gate (16:9 3680x2496 slot)! */
+                            set_sensor_aspect_ratio(0x0300u);
+                        }
+                    }
+                }
+            }
+            uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
+            uint32_t vr = *(volatile uint32_t *)ADDR_VU_LEVEL_R;
+            if (vl > 16u) vl = 0u;
+            if (vr > 16u) vr = 0u;
+            hh->hist_l[hh->head] = (uint8_t)vl;
+            hh->hist_r[hh->head] = (uint8_t)vr;
+            hh->head = (uint16_t)((hh->head + 1u >= VU_HIST_COLS) ? 0u : (hh->head + 1u));
+            if ((c->flags & FLAG_NEED_LUT_SYNC) && is_lv) {
+                c->flags &= ~FLAG_NEED_LUT_SYNC;
+                commit_isp_style();
+            }
+            if (c->wifi_cmd != 0u && is_lv) {
+                uint32_t wcmd = c->wifi_cmd;
+                c->wifi_cmd = 0u;
+                if (wcmd == 2u) {
+                    volatile const uint32_t *src_u = (volatile const uint32_t *)(ADDR_CUSTOM_LUT_BASE | 0x80000000u);
+                    volatile uint32_t *dst_c = (volatile uint32_t *)ADDR_CUSTOM_LUT_BASE;
+                    for (uint32_t i = 0; i < (0x8ECu >> 2); i++) dst_c[i] = src_u[i];
+                    clean_dcache_range(ADDR_CUSTOM_LUT_BASE, 0x8ECu);
+                    c->active_film_bank = 8u;
+                }
+                route_slot27_bank(c, c->active_film_bank);
+                ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
+                commit_isp_style();
+            }
+            /* Only draw on front buffer when VOU0 has paused flipping (>=450ms idle & dirty==0);
+               when VOU0 flips at 10-60Hz, osd_flip2_hook_impl renders tear-free off-screen! */
+            c->last_tick_frame_cnt = c->frame_cnt;
+            draw_front_if_vou0_idle(c, 0);
+        }
+        return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+    }
+
+    if ((c->flags & FLAG_MENU_OPEN) && msg->src_id == SRC_ID_TOUCH_PANEL && msg->payload != 0) {
+        /* Exact ROM Task 240 touch cleanup & state-machine sync (0x0608B9DA..0x0608BA34):
+         * frees both RTOS touch pool blocks and acknowledges the touch flag identically to ROM,
+         * while bypassing 0x062B2788 / 0x062C806C so zero phantom Touch-AF / Q.Menu clicks leak
+         * onto LiveView underneath the Yi Peng menu! */
+        int rc = ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+        if (rc != 0) return rc;
+        uint32_t raw[4], out[4];
+        raw[0] = msg->payload[0];
+        raw[1] = msg->payload[1];
+        raw[2] = msg->payload[2];
+        raw[3] = msg->payload[3];
+        out[0] = raw[0]; out[1] = raw[1]; out[2] = raw[2]; out[3] = raw[3];
+        ((void (*)(void *))FN_FREE_TOUCH_POOL)(msg->payload);
+        ((void (*)(uint32_t, uint32_t))FN_ACK_TOUCH_EVT)(raw[1], 1u);
+        uint32_t tag = raw[0] & 0xFFu;
+        if (tag == 0u) {
+            ((void (*)(const uint32_t *, uint32_t *))FN_PARSE_TOUCH_EVT)(raw, out);
+        } else if (tag == 1u) {
+            ((void (*)(uint32_t, uint32_t))FN_TOUCH_RAW1_EVT)(raw[1], raw[2]);
+        }
+        return 1;
+    }
+
+    if ((c->flags & FLAG_KEY_INTERCEPT) && mid == MSG_ID_HW_KEY && (msg->src_id & 0xFFFFu) == 0x0012u && msg->payload != 0) {
+        /* Exact ROM-verified 84-byte MSG_ID_HW_KEY struct (0x0627BC5E..0x0627BDF8):
+         *   payload[1]       : initial button press (Word 0)
+         *   payload[1|2]     : press + repeat + Control Wheel detents (0x04000000/0x08000000)
+         *   payload[3]       : button release (Word 0)
+         *   payload[5|6]     : Front Dial (0x01/0x02) + Rear Dial (0x04/0x08) + Grip Dials!
+         *   payload[9|10]    : 8-Way AF Joystick (0x01..0x08) + Joystick Center Push (0x10)!
+         */
+        uint32_t w0_press = msg->payload[1];
+        uint32_t w0_step  = msg->payload[1] | msg->payload[2];
+        uint32_t w0_rel   = msg->payload[3];
+        uint32_t w1_dials = msg->payload[5] | msg->payload[6];
+        uint32_t w2_joy   = msg->payload[9] | msg->payload[10];
+        uint32_t w2_jpress= msg->payload[9];
+        uint32_t trig     = get_trigger_key_mask(c);
+        uint32_t tab_jump = (c->trig_mode == TRIG_FN4) ? KEY_Q_MENU
+                          : ((c->trig_mode == TRIG_QMENU) ? (c->menu_toggle_key | KEY_FN4) : 0u);
+        uint16_t scr      = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+        int is_lv         = is_any_shooting_screen(scr);
+
+        uint32_t idx = c->key_event_cnt & 3u;
+        c->key_event_cnt++;
+        c->key_log[idx][0] = (msg->src_id & 0xFFFFu) | ((uint32_t)scr << 16);
+        c->key_log[idx][1] = w0_step;
+        c->key_log[idx][2] = w1_dials;
+        c->key_log[idx][3] = w2_joy;
+
+        if (w0_press & (KEY_PLAY | KEY_SHUTTER_HALF | KEY_SHUTTER_FULL | KEY_MOVIE)) {
+            if (c->flags & FLAG_MENU_OPEN) {
+                c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+            }
+            return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+        }
+
+        if ((is_lv || (c->flags & FLAG_MENU_OPEN)) && ((w0_press & trig) || (w0_rel & trig) || ((msg->payload[2] & trig)))) {
+            volatile OsdHist *hh = get_hist();
+            if (w0_press & trig) {
+                hh->fn4_hold = 0u;
+                if (c->flags & FLAG_MENU_OPEN) {
+                    c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                } else if (is_lv) {
+                    c->flags |= FLAG_MENU_OPEN;
+                    c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                }
+                wake_ui_frame(c, 1);
+            }
+            ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+            return 1;
+        }
+
+        if (c->flags & FLAG_MENU_OPEN) {
+            uint32_t tab = (c->menu_cursor >> 16);
+            if (tab >= NUM_TABS) tab = 0u;
+
+            if (w0_press & KEY_DISPLAY) {
+                c->flags &= ~FLAG_LIVE_PREVIEW;
+                c->flags ^= FLAG_INFO_OPEN;
+                wake_ui_frame(c, 0);
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
+            }
+
+            uint32_t rcnt = tab_row_count(tab);
+            uint32_t row = (c->menu_cursor & 0xFFFFu);
+            if (row >= rcnt) row = 0u;
+            int launch_wifi = 0;
+
+            if (tab_jump != 0u && (w0_press & tab_jump)) {
+                /* Quick 1-thumb Tab Jump across Tabs 1..5 using the complementary button */
+                c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                tab = (tab + 1u >= NUM_TABS) ? 0u : (tab + 1u);
+                row = 0u;
+            } else if (w1_dials & DIAL_FRONT_RIGHT) {
+                /* Front Dial Right -> Next Tab */
+                c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                tab = (tab + 1u >= NUM_TABS) ? 0u : (tab + 1u);
+                row = 0u;
+            } else if (w1_dials & DIAL_FRONT_LEFT) {
+                /* Front Dial Left -> Previous Tab */
+                c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                tab = (tab == 0u) ? (NUM_TABS - 1u) : (tab - 1u);
+                row = 0u;
+            } else if ((w0_step & (KEY_DOWN | KEY_CTRL_DIAL_R)) || (w2_joy & JOY_DOWN)) {
+                if (c->flags & FLAG_LIVE_PREVIEW) {
+                    c->flags &= ~FLAG_LIVE_PREVIEW;
+                } else {
+                    row = (row + 1u >= rcnt) ? 0u : (row + 1u);
+                }
+            } else if ((w0_step & (KEY_UP | KEY_CTRL_DIAL_L)) || (w2_joy & JOY_UP)) {
+                if (c->flags & FLAG_LIVE_PREVIEW) {
+                    c->flags &= ~FLAG_LIVE_PREVIEW;
+                } else {
+                    row = (row == 0u) ? (rcnt - 1u) : (row - 1u);
+                }
+            } else if ((w0_press & KEY_CENTER) || (w2_jpress & JOY_CENTER)) {
+                volatile OsdHist *hh = get_hist();
+                uint32_t cur_iid = flat_item_id(tab, row);
+                if (c->flags & FLAG_INFO_OPEN) {
+                    c->flags &= ~FLAG_INFO_OPEN;
+                    hh->last_set_tick = 0u;
+                } else if (hh->last_set_item == cur_iid && hh->last_set_tick != 0u
+                           && (uint32_t)(c->tick_cnt - hh->last_set_tick) <= 45u) {
+                    hh->last_set_tick = 0u;
+                    hh->last_set_item = 0xFFFFFFFFu;
+                    c->flags &= ~FLAG_LIVE_PREVIEW;
+                    apply_menu_reset_default(c);
+                } else if (c->flags & FLAG_LIVE_PREVIEW) {
+                    c->flags &= ~FLAG_LIVE_PREVIEW;
+                    hh->last_set_tick = 0u;
+                } else {
+                    hh->last_set_tick = c->tick_cnt ? c->tick_cnt : 1u;
+                    hh->last_set_item = cur_iid;
+                    launch_wifi = apply_menu_ok_action(c);
+                }
+            } else if ((w0_step & KEY_RIGHT) || (w1_dials & DIAL_REAR_RIGHT) || (w2_joy & JOY_RIGHT)) {
+                launch_wifi = apply_menu_delta(c, +1);
+            } else if ((w0_step & KEY_LEFT) || (w1_dials & DIAL_REAR_LEFT) || (w2_joy & JOY_LEFT)) {
+                launch_wifi = apply_menu_delta(c, -1);
+            }
+            c->menu_cursor = (tab << 16) | row;
+
+            if (launch_wifi) {
+                c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                for (int z = 0; z < 12; z++) msg->payload[z] = 0u;
+                msg->payload[4] = KEY_WIFI_W1;
+                msg->payload[5] = KEY_WIFI_W1;
+                return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+            }
+
+            /* Immediate VSync wake (<16ms flip!) + front-buffer fallback if VOU0 idle */
+            wake_ui_frame(c, 0);
+
+            ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+            return 1;
+        }
+    }
+
+    return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+}

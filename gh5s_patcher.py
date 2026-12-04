@@ -17,7 +17,7 @@ Features:
   --sd-profile P      SD card speed preset: v30-eco (100M/200M), v30 (150M/200M),
                       v60 (200M/400M, default), v90 (250M/500M, experimental).
   --longg-bitrate N   Override 10-bit LongGOP hardware bitrate (100/120/150/200/250/300 Mbps).
-  --alli-bitrate N    Override 10-bit ALL-I hardware bitrate (200/250/300/400/500/600 Mbps).
+  --alli-bitrate N    Override 10-bit ALL-I hardware bitrate (200/250/300/350/400/500/600 Mbps).
   --scale-all-4k      Also apply LongGOP/ALL-I bitrate scaling to C4K (4096x2160) & UHD 4K (3840x2160).
   --lpcm24-menu       Unlock native 16-bit / 24-bit LPCM menu toggle (XLR Mic Adaptor Setting)
                       for internal & 3.5mm mics without DMW-XLR1 (preserves real XLR1 & 16-bit Wind Cut).
@@ -55,9 +55,11 @@ from patches.bitrates import (
     resolve_bitrates,
 )
 from patches.common import PatchSet, load_decrypted_v25
+from patches.film_sim import FILM_SIM_SLOTS, apply_film_sim
 from patches.gh7_extras import apply_gh7_extras
 from patches.lpcm24_menu import apply_lpcm24_menu
 from patches.open_gate import apply_open_gate
+from patches.osd_cinema import apply_osd_cinema
 from patches.photo_full_raw import (
     DEFAULT_PHOTO_FULL_RAW_PROFILE,
     PHOTO_FULL_RAW_PROFILES,
@@ -131,6 +133,10 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
             profile=args.photo_full_raw,
             hook_isp_crop=not args.aspect_modes,
         )
+    if args.film_sim:
+        apply_film_sim(ps)
+    if args.osd_cinema:
+        apply_osd_cinema(ps, enable_key_hook=not args.osd_no_key_hook, lang=args.osd_lang)
 
     if not ps.patches:
         raise SystemExit(
@@ -161,6 +167,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=tuple(PHOTO_FULL_RAW_PROFILES.keys()),
         metavar="RES",
         help="Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP, HW-verified]; optional: 4080x2760, 4000x2760, 4016x2760)",
+    )
+    feat.add_argument(
+        "--film-sim",
+        action="store_true",
+        help="In-camera 9x9x9 HW 3D LUT Film Bank (Portra 400, Fuji Classic Chrome / Eterna / Classic Neg / Nostalgic Neg, Kodachrome 64, CineStill 800T, Kodak 2383 + SD .YP3 slot)",
+    )
+    feat.add_argument(
+        "--osd-cinema",
+        action="store_true",
+        help="Yi Peng OS v4.9: 5-Tab 30-Control Cinema Menu (EN/FR/ES/DE/IT) + Live ISP Photo Style/Tone + 10 Guides + SD .YP3/CFG + Wi-Fi Studio (clean HDMI)",
+    )
+    feat.add_argument(
+        "--osd-lang",
+        choices=("en", "fr", "es", "de", "it"),
+        default="en",
+        help="Default boot language for --osd-cinema (switchable live anytime in Display tab; default: en)",
+    )
+    feat.add_argument(
+        "--osd-no-key-hook",
+        action="store_true",
+        help="With --osd-cinema, install only the LCD/EVF HUD framebuffer hook without Task 240 button interception",
     )
     feat.add_argument("--playback-fix-only", action="store_true", help="Only apply the 42B in-camera playback green stripe fix")
 
@@ -197,6 +224,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mx.add_argument("--ram-verify", action="store_true", help="Read-only live RAM check via USB Service Mode (04da:2370)")
     mx.add_argument("--ram-status", action="store_true", help="Read-only live camera status via USB Service Mode")
     mx.add_argument("--ram-apply", action="store_true", help="Apply patches to VOLATILE RAM only (requires --confirm-ram-only)")
+    mx.add_argument("--ram-hotswap", action="store_true", help="Atomically unhook -> delta-update caves -> re-hook in VOLATILE RAM over an older flashed mod (requires --confirm-ram-only)")
     mx.add_argument("--ram-restore", action="store_true", help="Restore patched addresses in VOLATILE RAM to stock (requires --confirm-ram-only)")
     mx.add_argument("--build-upd", type=Path, help="Output path for permanent GH5S_V26.bin UPD firmware")
 
@@ -274,13 +302,14 @@ def main(argv: list[str] | None = None) -> int:
     ps.verify_against_stock(stock_prog, stock_pb2)
     print("[OFFLINE VERIFIED] 100% of stock V2.5 halfwords matched; zero address collisions.")
 
-    if args.ram_verify or args.ram_status or args.ram_apply or args.ram_restore:
+    if args.ram_verify or args.ram_status or args.ram_apply or args.ram_hotswap or args.ram_restore:
         from tools.ram_deployer import run_ram_action
-        if (args.ram_apply or args.ram_restore) and not args.confirm_ram_only:
+        if (args.ram_apply or args.ram_hotswap or args.ram_restore) and not args.confirm_ram_only:
             raise SystemExit("Refusing live RAM write without --confirm-ram-only.")
         action = (
             "verify" if args.ram_verify else
             "status" if args.ram_status else
+            "hotswap" if args.ram_hotswap else
             "apply" if args.ram_apply else
             "restore"
         )

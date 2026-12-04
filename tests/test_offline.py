@@ -36,6 +36,7 @@ from patches.bitrates import (
     resolve_bitrates,
 )
 from patches.common import (
+    G_FILM_SIM_CODE_BASE,
     G_LPCM_CODE_BASE,
     G_OG_CODE_BASE,
     G_PHOTO_RAW_CODE_BASE,
@@ -45,6 +46,7 @@ from patches.common import (
     PatchSet,
     load_decrypted_v25,
 )
+from patches.film_sim import apply_film_sim, build_film_sim_hook
 from patches.gh7_extras import apply_gh7_extras
 from patches.lpcm24_menu import apply_lpcm24_menu, build_lpcm24_cave
 from patches.open_gate import (
@@ -57,6 +59,7 @@ from patches.open_gate import (
     build_pb2_og_cave,
     build_program_og_cave,
 )
+from patches.osd_cinema import apply_osd_cinema
 from patches.photo_full_raw import apply_photo_full_raw, build_photo_raw_isp_cave
 from patches.playback_fix import apply_playback_fix
 from tools.ram_deployer import ATOMIC_CODE_VA, STUB_ADDR, build_atomic_hook_installer
@@ -130,7 +133,23 @@ def test_caves_disasm() -> None:
     _assert_8b_stack_aligned(photo_lines, "photo_full_raw")
     print(f"[PASS] photo_full_raw cave: {len(photo_code)} B, {len(photo_lines)} Thumb-2 insns (strict 8B aligned), labels={sorted(photo_labels)}")
 
-    # 5. Atomic IRQ-disabled RAM hook installer + op80 trampoline
+    # 5. In-camera hardware 9x9x9 3D LUT Film Simulation selector hook (pure Thumb-2)
+    film_code = build_film_sim_hook(G_FILM_SIM_CODE_BASE)
+    film_lines = disasm_bytes(film_code, "thumbv7a")
+    _assert_8b_stack_aligned(film_lines, "film_sim")
+    print(f"[PASS] film_sim hook cave: {len(film_code)} B, {len(film_lines)} Thumb-2 insns (strict 8B aligned)")
+
+    # 6. Yi Peng Cinema OS freestanding binary entry vector & 5-language patchset check
+    from patches.osd_cinema import OSD_LANG_CODES, load_osd_binary
+    osd_raw = load_osd_binary()
+    osd_entry_lines = disasm_bytes(osd_raw[:16], "thumbv7a")
+    assert len(osd_entry_lines) == 4 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
+    for lc in OSD_LANG_CODES:
+        ps_l = PatchSet()
+        apply_osd_cinema(ps_l, lang=lc)
+    print(f"[PASS] osd_cinema.bin ({len(osd_raw)} B) entry vectors + all {len(OSD_LANG_CODES)} languages ({', '.join(OSD_LANG_CODES)}) verified")
+
+    # 7. Atomic IRQ-disabled RAM hook installer + op80 trampoline
     stub_atomic, atomic_code = build_atomic_hook_installer()
     stub_lines = disasm_bytes(stub_atomic, "thumbv7a")
     atom_lines = disasm_bytes(atomic_code, "thumbv7a")
@@ -255,6 +274,10 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, full_og=True, gh7=True, all4k=True)),
         ("og_custom_300m_600m", dict(lpcm=True, og=True, dual=True, lg=300, ai=600, sq=True, gh7=True, all4k=True)),
         ("og_fixed_3x2_full", dict(lpcm=True, og=True, dual=False, prof="v60", sq=False, gh7=True)),
+        ("film_sim_only", dict(lpcm=False, og=False, pb=False, gh7=False, film_sim=True)),
+        ("osd_cinema_only", dict(lpcm=False, og=False, pb=False, gh7=False, osd=True)),
+        ("og_full_photo_350a_film", dict(lpcm=True, og=True, dual=True, lg=200, ai=350, sq=True, full_og=True, gh7=True, all4k=True, photo="4080x2768", film_sim=True)),
+        ("og_full_photo_350a_film_osd", dict(lpcm=True, og=True, dual=True, lg=200, ai=350, sq=True, full_og=True, gh7=True, all4k=True, photo="4080x2768", film_sim=True, osd=True)),
     ]
     for name, cfg in configs:
         ps = PatchSet()
@@ -281,10 +304,18 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
             apply_gh7_extras(ps)
         if cfg.get("photo"):
             apply_photo_full_raw(ps, profile=cfg["photo"], hook_isp_crop=not cfg.get("og"))
+        if cfg.get("film_sim"):
+            apply_film_sim(ps)
+        if cfg.get("osd"):
+            apply_osd_cinema(ps)
         mod_prog, mod_pb2, pd, p2d = ps.apply_to_images(stock_prog, stock_pb2, unlock_sd_rollback=True)
         assert len(mod_prog) == len(stock_prog) and len(mod_pb2) == len(stock_pb2)
         if cfg.get("photo") and not cfg.get("og") and not cfg.get("pb"):
             assert len(p2d) == 0, f"Standalone photo_full_raw must not touch postboot2 (got {len(p2d)} B)"
+        if cfg.get("film_sim") and not cfg.get("og") and not cfg.get("pb"):
+            assert len(p2d) == 0, f"Standalone film_sim must not touch postboot2 (got {len(p2d)} B)"
+        if cfg.get("osd") and not cfg.get("og") and not cfg.get("pb"):
+            assert len(p2d) == 0, f"Standalone osd_cinema must not touch postboot2 (got {len(p2d)} B)"
         print(f"[PASS] Config {name:24s}: {len(ps.patches):4d} hws -> prog={len(pd):4d} B, pb2={len(p2d):4d} B  {ps.summary_by_module()}")
 
 
@@ -300,6 +331,8 @@ def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: byte
     apply_open_gate(ps, dual_aspect=True, enable_1x1=True, enable_full_og=True, longg_bitrate=150, alli_bitrate=200, include_playback_fix=True)
     apply_gh7_extras(ps)
     apply_photo_full_raw(ps, profile="4080x2768", hook_isp_crop=False)
+    apply_film_sim(ps)
+    apply_osd_cinema(ps, lang="fr")
 
     by_addr = {p.addr: p for p in ps.patches}
     monitored: list[tuple[bytes, int, int, str]] = []
@@ -378,10 +411,77 @@ def test_bitrate_math_standalone() -> None:
     print("[PASS] Standalone bitrate math, SD profile presets, and CPB bounds verified 100%")
 
 
+def test_modular_lut_and_wifi_suite() -> None:
+    """Verify 9-entry Fuji/Kodak/SD 3D LUT bank, .YP3 converter, Wireless Studio, and static ARMv7 CGI."""
+    import tempfile
+    from patches.common import G_CUSTOM_LUT_BASE, G_FILM_BANK_TBL_BASE, G_FILM_SIM_EXT_BASE, G_FILM_SIM_LUT_BASE
+    from patches.film_sim import FILM_SIM_EXT_BANK, FILM_SIM_SLOTS, _eval_node, film_identity
+    from tools.cube_to_yp3 import YP3_TOTAL_LEN, build_yp3_bytes, make_trilinear_sampler, parse_cube_file, verify_yp3_bytes
+    from tools.yipeng_wifi_studio import run_self_test
+
+    # 1. Verify zero neutral drift at pure black (0,32,32) & pure white (63,32,32) across all 9 LUTs
+    all_fns = [(n, fn) for _, _, _, n, fn in FILM_SIM_SLOTS] + list(FILM_SIM_EXT_BANK) + [("Identity", film_identity)]
+    assert len(all_fns) == 9
+    for name, fn in all_fns:
+        b_dy, b_cr, b_cb = _eval_node(0, 32, 32, fn)
+        w_dy, w_cr, w_cb = _eval_node(63, 32, 32, fn)
+        assert (b_cr, b_cb) == (0, 0), f"Black chroma drift in {name}: {(b_cr, b_cb)}"
+        assert (w_dy, w_cr, w_cb) == (0, 0, 0), f"White drift in {name}: {(w_dy, w_cr, w_cb)}"
+
+    # 2. Verify 9-entry descriptor table generated by apply_film_sim()
+    ps = PatchSet()
+    apply_film_sim(ps)
+    hw_map = {p.addr: p.new_u16 for p in ps.patches}
+    ptrs = [
+        hw_map[G_FILM_BANK_TBL_BASE + 4 * i] | (hw_map[G_FILM_BANK_TBL_BASE + 4 * i + 2] << 16)
+        for i in range(9)
+    ]
+    for i in range(4):
+        assert ptrs[i] == G_FILM_SIM_LUT_BASE + i * 0x8EC + 0x88C
+    for i in range(4):
+        assert ptrs[4 + i] == G_FILM_SIM_EXT_BASE + i * 0x8EC + 0x88C
+    assert ptrs[8] == G_CUSTOM_LUT_BASE + 0x88C
+    print(f"[PASS] 9-LUT hardware Venus b8=15 bank (Kodak + Fuji Eterna/ClassicNeg/NostalgicNeg + SD slot) verified")
+
+    # 3. Verify .cube -> .YP3 trilinear parser & CRC-32 container
+    with tempfile.TemporaryDirectory() as td:
+        cube_p = Path(td) / "identity2.cube"
+        lines = ["TITLE \"Test\"", "LUT_3D_SIZE 2"]
+        for b in (0.0, 1.0):
+            for g in (0.0, 1.0):
+                for r in (0.0, 1.0):
+                    lines.append(f"{r:.4f} {g:.4f} {b:.4f}")
+        cube_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        sz, tbl = parse_cube_file(cube_p)
+        smp = make_trilinear_sampler(sz, tbl)
+        yp3 = build_yp3_bytes("CubeUnit", smp)
+        assert len(yp3) == YP3_TOTAL_LEN
+        lbl, _ = verify_yp3_bytes(yp3)
+        assert lbl == "CubeUnit"
+    print("[PASS] cube_to_yp3 (.cube parser + 2,304 B CRC-32 .YP3 container) verified")
+
+    # 4. Verify Phase-3 static ARMv7 Linux CGI (`wifi_web/yipeng.cgi`) ELF headers (zero dynamic deps)
+    cgi_path = ROOT / "wifi_web" / "yipeng.cgi"
+    assert cgi_path.exists(), f"Missing {cgi_path}; run `python3 wifi_web/build_wifi_web.py`"
+    cgi_raw = cgi_path.read_bytes()
+    assert cgi_raw[:4] == b"\x7fELF" and cgi_raw[4] == 1 and cgi_raw[5] == 1  # ELF32 LE
+    e_type, e_machine = struct.unpack_from("<HH", cgi_raw, 16)
+    e_phoff, _, _, _, e_phentsize, e_phnum = struct.unpack_from("<IIIHHH", cgi_raw, 28)
+    assert e_type == 2 and e_machine == 40, f"Expected static ARM ELF EXEC, got {(e_type, e_machine)}"
+    for idx in range(e_phnum):
+        p_type = struct.unpack_from("<I", cgi_raw, e_phoff + idx * e_phentsize)[0]
+        assert p_type not in (2, 3), f"Unexpected dynamic/interp program header {p_type} in static yipeng.cgi!"
+    print(f"[PASS] wifi_web/yipeng.cgi ({len(cgi_raw)} B static ARMv7 EABI5, zero libc/PT_INTERP) verified")
+
+    # 5. Verify Wireless Studio HTTP/UDP/XML/YP3 self-test
+    assert run_self_test() == 0
+
+
 def main() -> int:
     caves_only = "--caves-only" in sys.argv[1:]
     test_caves_disasm()
     test_bitrate_math_standalone()
+    test_modular_lut_and_wifi_suite()
     if caves_only:
         print("\nALL STANDALONE CAVE & MATH CHECKS PASSED 100%!")
         return 0
