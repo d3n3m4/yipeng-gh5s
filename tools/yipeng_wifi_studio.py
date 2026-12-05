@@ -586,7 +586,9 @@ input[type=file] { font-size:12px; color:var(--dim); width:100%; margin-top:4px;
       <button onclick="cmd('set_mask','0')">Mask OFF</button>
       <button onclick="cmd('set_mask','2')">2.39:1 Scope</button>
       <button onclick="cmd('set_mask','1')">65:24 XPan</button>
+      <button onclick="cmd('set_mask','10')">16:9</button>
       <button onclick="cmd('set_mask','6')">9:16 Vertical</button>
+      <button onclick="cmd('set_mask','11')">4:5 Vertical</button>
       <button onclick="cmd('set_mask','7')">Phi 1.618</button>
     </div>
 

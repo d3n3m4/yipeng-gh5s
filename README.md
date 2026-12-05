@@ -22,13 +22,19 @@ Compose a widescreen master and a vertical cut in the same take. With the Yi Pen
 
 *2.39:1 + 9:16 on a 3:2 frame: the white lines bound the scope cut, the blue lines the vertical cut. Guides redrawn at the positions the Cinema Menu uses on the 900 × 600 LCD canvas. Lumix 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000.*
 
+**16:9** and **4:5** guides show the two most common delivery cuts. In Open Gate (`3680 × 2496`, 1.474:1) the 16:9 lines mark the standard widescreen crop, about 17% of the height. The 4:5 guides mark the portrait crop used on social feeds.
+
+![16:9 lines and 4:5 guides drawn over the same frame](assets/yipeng_frame_markers_16x9_4x5.jpg)
+
+*Left: 16:9. Right: 4:5. Redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas.*
+
 Other choices include XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
 
 ## What's Unlocked
 
 * **Full-Sensor Open Gate Video & Dynamic Aspects (`--aspect-modes --enable-open-gate`):** Uses **99.3%** of the oversized Sony IMX294CJK sensor (`4080×2768 → 3680×2496`, `1.474:1`, `1.90×` crop) alongside switchable **`3:2`** (`3744×2496`), **`4:3`** (`3328×2496`), and **`1:1`** (`2496×2496`) 10-bit 4:2:2 MOV modes — plus the in-camera green-stripe playback fix and Video Guide Lines in every aspect.
 * **11.3 MP Full-Sensor 14-bit RAW Photo (`--photo-full-raw`):** Captures `4080×2768` native 14-bit (mechanical) and 12-bit (electronic) `.RW2` stills on the `4:3` slot (`+14.9%` area vs stock `3:2`, zero Optical Black borders).
-* **On-Camera Cinema Menu (`--osd-cinema`):** Instant **`Fn4`** menu (`5` tabs × `6` rows = `30` live controls, `5` languages `EN/FR/ES/DE/IT`), double-click `MENU/SET` default reset, 9 Cinema Guides plus Off (`XPan 65:24`, `2.39:1`, `1.85:1`, `9:16`, Golden Ratio), live stereo VU meter, CRC-32 `YIPENG.CFG` presets — with 100% clean native `DISP.` LiveView and untouched HDMI.
+* **On-Camera Cinema Menu (`--osd-cinema`):** Instant **`Fn4`** menu (`5` tabs × `6` rows = `30` live controls, `5` languages `EN/FR/ES/DE/IT`), double-click `MENU/SET` default reset, 11 Cinema Guides plus Off (`XPan 65:24`, `2.39:1`, `1.85:1`, `16:9`, `9:16`, `4:5`, Golden Ratio), live stereo VU meter, CRC-32 `YIPENG.CFG` presets — with 100% clean native `DISP.` LiveView and untouched HDMI.
 * **8+1 Hardware 3D Film LUTs & SD `.YP3` Hot-Loading (`--film-sim`):** 60 fps Venus Engine ISP film simulations (**Kodak Portra 400**, **Fuji Classic Chrome**, **Eterna Cinema**, **Classic Neg.**, **Nostalgic Neg.**, **Kodachrome 64**, **CineStill 800T**, **Kodak 2383 Print**) plus 4 hot-swappable SD `.YP3` slots converted from any `.cube` LUT (`tools/cube_to_yp3.py`). `.RW2` RAW stays 100% untouched.
 * **Native 24-bit LPCM & SD Bitrate Profiles (`--lpcm24-menu`, `--sd-profile`):** True `48 kHz / 24-bit` MOV audio on internal and 3.5 mm mics without the DMW-XLR1 adapter, plus `v30-eco` (`100M/200M`), `v30` (`150M/200M`), `v60` (`200M/400M`), and `v90` (`250M/500M`) bitrate presets.
 * **5 GHz Wi-Fi Cinema Studio & Handheld Super-Res (`tools/`):** Browser-based live MJPEG viewfinder, IRE waveform, LUT/ISO/REC control (`tools/yipeng_wifi_studio.py`), optional in-camera web app (`wifi_web/`), and handheld `.RW2` burst super-resolution stacker (`tools/superres_rw2.py`).
@@ -58,7 +64,7 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 
 1. **`1. SENSOR`:** Sensor Format (`Open Gate / 3:2 / 4:3 / 1:1`), Dual Native ISO (`AUTO / LOW / HIGH`), Shutter / Gain (`180° Angle / SEC / ISO / dB`), Luminance Range, Silent Mode, Dark-Set / Stealth REC.
 2. **`2. COLOR`:** 17-entry 3D Film & Photo Style ring (`Portra 400`, `Classic Chrome`, `Eterna`, `Classic Neg.`, `Nostalgic Neg.`, `Kodachrome 64`, `CineStill 800T`, `Kodak 2383`, `SD Custom LUT` + stock styles), live ISP `-5..+5` sliders (`Contrast`, `Sharpness`, `NR`, `Saturation`), V-Log View Assist.
-3. **`3. ASSIST`:** 9 Cinema Guides plus Off (`XPan 65:24`, `2.39:1`, `1.85:1`, `9:16`, `Phi 1.618`, `3×3`, `Center +`), B&W Viewfinder, Focus Peaking, Zebra, Constant Preview, Night LV Boost.
+3. **`3. ASSIST`:** 11 Cinema Guides plus Off (`XPan 65:24`, `2.39:1`, `1.85:1`, `16:9`, `9:16`, `4:5`, `Phi 1.618`, `3×3`, `Center +`), B&W Viewfinder, Focus Peaking, Zebra, Constant Preview, Night LV Boost.
 4. **`4. AUDIO`:** `16/24-bit` LPCM (`96 kHz` auto-exposed with DMW-XLR1), Mic Gain (`-12..+6 dB`), calibrated 16-step stereo Peak-Hold VU + 8s waveform, Limiter, Wind Cut, Headphone Volume, Audio Monitor.
 5. **`5. OSD`:** LiveView HUD (`OFF` by default / `Top` / `Full` / `Minimal`), Menu Trigger, SD `.YP3` LUT hot-loader (`LUT1..4.YP3`), SD `YIPENG.CFG` save/load, 5 GHz Wi-Fi AP launcher, Language.
 

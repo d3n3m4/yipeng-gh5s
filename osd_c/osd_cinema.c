@@ -152,7 +152,7 @@
 #define FLAG_LANG_MASK          (7u << FLAG_LANG_SHIFT)
 #define FLAG_INFO_OPEN          (1u << 12)   /* Magic Lantern [DISP] Technical Info Card */
 
-/* Cinema Frame Guides (10 modes) */
+/* Cinema Frame Guides (12 modes; new modes are appended so saved YIPENG.CFG values keep their meaning) */
 #define MASK_OFF                0u
 #define MASK_XPAN_65_24         1u
 #define MASK_239_BLACK          2u
@@ -163,7 +163,9 @@
 #define MASK_GOLDEN_PHI         7u
 #define MASK_GRID_3X3           8u
 #define MASK_CENTER_CROSS       9u
-#define MASK_COUNT              10u
+#define MASK_16_9               10u  /* 16:9 delivery lines inside 3:2 / Open Gate */
+#define MASK_4_5_VERT           11u  /* 4:5 portrait social cut */
+#define MASK_COUNT              12u
 
 /* False Color / B&W Viewfinder Modes */
 #define FC_OFF                  0u
@@ -301,7 +303,7 @@ typedef struct {
 typedef struct {
     uint32_t magic;                  /* +0x00: 0x59503332 ("YP32") */
     uint32_t flags;                  /* +0x04: bitmask FLAG_* */
-    uint32_t cropmask;               /* +0x08: MASK_* (0..9) */
+    uint32_t cropmask;               /* +0x08: MASK_* (0..11) */
     uint32_t menu_cursor;            /* +0x0C: low16=row(0..5), high16=tab(0..4) */
     uint32_t frame_cnt;              /* +0x10 */
     uint32_t last_output;            /* +0x14 */
@@ -1105,6 +1107,8 @@ static const char *get_mask_label(uint32_t m, const UiStrings *s) {
         case MASK_GOLDEN_PHI:    return s->mask_phi;
         case MASK_GRID_3X3:      return s->mask_grid3;
         case MASK_CENTER_CROSS:  return s->mask_cross;
+        case MASK_16_9:          return "16:9";
+        case MASK_4_5_VERT:      return "4:5";
         default:                 return "OFF";
     }
 }
@@ -1572,7 +1576,7 @@ static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrin
 }
 
 /* -------------------------------------------------------------------------
- * Stereo dBFS VU-Meter & 10 Cinema Frame Guides
+ * Stereo dBFS VU-Meter & 12 Cinema Frame Guides
  * ------------------------------------------------------------------------- */
 static void update_vu_peaks(volatile OsdCtrl *c, uint32_t *out_l, uint32_t *out_r) {
     uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
@@ -1664,6 +1668,18 @@ static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
         fill_rect(cv, 600, 0, 1, cv->h, COL_CROP);
         fill_rect(cv, 0, 200, cv->w, 1, COL_CROP);
         fill_rect(cv, 0, 400, cv->w, 1, COL_CROP);
+    } else if (cropmask == MASK_16_9) {
+        /* 900 / (16/9) = 506.25 px -> 47 px above and below on the 900x600 canvas */
+        int32_t my = 47;
+        fill_rect(cv, 16, my, cv->w - 32, 2, COL_CROP);
+        fill_rect(cv, 16, cv->h - my - 2, cv->w - 32, 2, COL_CROP);
+        draw_text_right(cv, &FONT_SM, cv->w - 16, my + 10, "16:9", COL_CROP, 0u);
+    } else if (cropmask == MASK_4_5_VERT) {
+        /* 600 * 4/5 = 480 px wide -> 210 px left and right on the 900x600 canvas */
+        int32_t gx = 210;
+        fill_rect(cv, gx, 0, 2, cv->h, COL_CYAN);
+        fill_rect(cv, cv->w - gx - 2, 0, 2, cv->h, COL_CYAN);
+        draw_text(cv, &FONT_SM, gx + 10, 86, "4:5", COL_CYAN, 0u);
     } else if (cropmask == MASK_CENTER_CROSS) {
         int32_t cx = cv->w >> 1;
         int32_t cy = cv->h >> 1;

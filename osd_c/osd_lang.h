@@ -347,9 +347,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 3. ASSIST */
             [ITEM_CROPMASK] = {
                 "Cinema Guides",
-                "10 framing guides: XPan 65:24, 2.39 Scope, 1.85, 9:16, Golden Phi, 3" G_mul "3 & +",
+                "12 guides: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Golden Phi, 3" G_mul "3 & +",
                 "Draws precision aspect masks & composition hairlines on LCD/EVF only.\n"
-                "Includes XPan 65:24, 2.39:1 Black/Lines/+9:16, 1.85:1, 9:16, Golden Phi & 3" G_mul "3.\n"
+                "Includes XPan 65:24, 2.39:1 Black/Lines/+9:16, 1.85:1, 16:9, 9:16, 4:5, Phi & 3" G_mul "3.\n"
                 "HDMI output is never touched so external recorders get the full clean frame.\n"
                 "Turning the dial previews masks live over 82% of the frame."
             },
@@ -673,9 +673,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 3. ASSIST. */
             [ITEM_CROPMASK] = {
                 "Guides Cin" G_e_ac "ma",
-                "10 guides : XPan 65:24, Scope 2.39, 1.85, 9:16, Nombre d'Or, Grille 3" G_mul "3",
+                "12 guides : XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Nombre d'Or, 3" G_mul "3",
                 "Affiche masques opaques ou rep" G_e_gr "res fins sur LCD/EVF uniquement.\n"
-                "Inclut XPan 65:24, 2.39:1 Noir/Lignes/+9:16, 1.85:1, 9:16, Nombre d'Or & 3" G_mul "3.\n"
+                "Inclut XPan 65:24, 2.39:1 Noir/Lignes/+9:16, 1.85, 16:9, 9:16, 4:5, Or & 3" G_mul "3.\n"
                 "Sortie HDMI 100% intacte : les enregistreurs externes re" G_c_cd "oivent tout le cadre.\n"
                 "Tourner la molette active l'Aper" G_c_cd "u Direct sur 82% de l'image."
             },
@@ -994,9 +994,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Gu" G_i_ac "as de Cine",
-                "10 gu" G_i_ac "as: XPan 65:24, Scope 2.39, 1.85, 9:16, Phi, Rejilla 3" G_mul "3 y +",
+                "12 gu" G_i_ac "as: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Phi, Rejilla 3" G_mul "3 y +",
                 "Dibuja m" G_a_ac "scaras de aspecto y gu" G_i_ac "as finas solo en LCD/EVF.\n"
-                "Incluye XPan 65:24, 2.39:1, 1.85:1, 9:16, Proporci" G_o_ac "n Phi y 3" G_mul "3.\n"
+                "Incluye XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Phi y 3" G_mul "3.\n"
                 "La salida HDMI nunca se toca (100% limpia para grabadores).\n"
                 "Girar el dial muestra Vista Viva sobre el 82% del cuadro."
             },
@@ -1311,9 +1311,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Kino-Masken",
-                "10 Rahmen: XPan 65:24, 2.39, 1.85, 9:16, Goldener Phi, 3" G_mul "3 & Kreuz +",
+                "12 Rahmen: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Phi, 3" G_mul "3 & Kreuz +",
                 "Zeichnet pr" G_a_um "zise Formatmasken und Hilfslinien nur auf LCD/EVF.\n"
-                "Enth" G_a_um "lt XPan 65:24, 2.39:1, 1.85:1, 9:16, Goldener Phi & 3" G_mul "3 Raster.\n"
+                "Enth" G_a_um "lt XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Phi & 3" G_mul "3 Raster.\n"
                 "HDMI bleibt komplett frei f" G_u_um "r externe Recorder.\n"
                 "Rad drehen startet sofort die 82% Live-Vorschau."
             },
@@ -1628,9 +1628,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Guide Cinema",
-                "10 guide: XPan 65:24, Scope 2.39, 1.85, 9:16, Sez. Aurea, 3" G_mul "3 e +",
+                "12 guide: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Sez. Aurea, 3" G_mul "3 e +",
                 "Disegna maschere d'aspetto e linee guida solo su LCD/EVF.\n"
-                "Include XPan 65:24, 2.39:1, 1.85:1, 9:16, Sezione Aurea e Griglia 3" G_mul "3.\n"
+                "Include XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Sez. Aurea e 3" G_mul "3.\n"
                 "Uscita HDMI mai toccata (100% pulita per recorder esterni).\n"
                 "Ruotare la ghiera apre subito l'Anteprima Live 82%."
             },

@@ -189,7 +189,7 @@ int cgi_main(int argc, char **argv) {
     if (param_eq(op, "set_fc")) {
         ctrl[0xB9] = (uint8_t)(val & 3u);
     } else if (param_eq(op, "set_mask")) {
-        if (val <= 9u) *(volatile uint32_t *)(ctrl + 0x08) = val;
+        if (val <= 11u) *(volatile uint32_t *)(ctrl + 0x08) = val;  /* MASK_OFF..MASK_4_5_VERT */
     } else if (param_eq(op, "set_bank")) {
         if (val <= 8u) {
             ctrl[0xB8] = (uint8_t)val;
