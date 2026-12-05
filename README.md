@@ -2,11 +2,11 @@
 
 Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking full-sensor **Open Gate** (10-bit 4:2:2 video & 14-bit `.RW2` photo), **LCD/EVF Frame Markers** for widescreen and vertical delivery, a custom **on-camera Cinema Menu**, **8+1 hardware 3D film LUTs**, native **24-bit LPCM audio**, **SD bitrate profiles**, and a **5 GHz Wi-Fi Studio**.
 
-[![Two people lighting a sky lantern as lanterns rise above Chiang Mai](assets/yipeng_hero.jpg)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-wide.mp4)
+[![Two young people holding a lit sky lantern before release](assets/yipeng_hero.jpg)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
-*Yi Peng, Chiang Mai. Graded frame from the lantern-lighting scene. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
+*Yi Peng. Graded frame. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 23 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
 
-[Watch the sky lanterns above Chiang Mai · fixed framing, 16 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-wide.mp4)
+[Watch the shot · fixed framing, 11 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
 > **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
 >
@@ -17,6 +17,10 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 ## Frame Markers
 
 Compose a widescreen master and a vertical cut in the same take. With the Yi Peng Cinema Menu enabled, open **Fn4 → ASSIST → Cinema Guides** and select **2.39:1 + 9:16**. The horizontal guides frame the scope cut and the vertical guides frame the portrait cut. Both appear on the LCD and EVF while the camera records the full selected frame and keeps HDMI clean.
+
+![2.39:1 lines and 9:16 guides drawn over a Yi Peng fireworks frame](assets/yipeng_frame_markers.jpg)
+
+*2.39:1 + 9:16 on a 3:2 frame: the white lines bound the scope cut, the blue lines the vertical cut. Guides redrawn at the positions the Cinema Menu uses on the 900 × 600 LCD canvas. Lumix 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000.*
 
 Other choices include XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
 
