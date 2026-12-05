@@ -1,22 +1,22 @@
 # Yi Peng — Cinema Firmware for Lumix GH5S
 
-Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking full-sensor **Open Gate** (10-bit 4:2:2 video & 14-bit `.RW2` photo), **LCD/EVF Frame Markers** for widescreen and vertical delivery, a custom **on-camera Cinema Menu**, **8+1 hardware 3D film LUTs**, native **24-bit LPCM audio**, **SD bitrate profiles**, and a **5 GHz Wi-Fi Studio**.
+Yi Peng is an open-source cinema mod for the **Panasonic Lumix DC-GH5S running firmware V2.5**. You can record nearly the whole sensor in Open Gate, or shoot in 3:2, 4:3 or 1:1. Frame guides on the camera screen let you plan a widescreen film and a vertical cut in the same take.
 
 [![Two young people holding a lit sky lantern before release](assets/yipeng_hero.jpg)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
-*Yi Peng. Graded frame. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 23 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
+*A frame from Yi Peng, shot in 3:2 on the GH5S. Lumix G X Vario 12–35 mm f/2.8 II at 23 mm, f/2.8, 1/50 s, ISO 5000. Graded from 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
 
-[Watch the full shot · lighting, release and rise, 42 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
+[Watch the lantern rise · 42 seconds with sound from the camera](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
-> **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
->
-> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. The repository excludes complete Panasonic firmware images, decrypted partitions and encryption keys. [Permanent installation availability](#permanent-installation-availability).
+If Yi Peng is useful to you, give the project a star. Choose **Watch → Custom → Releases** on GitHub to hear about new versions. You can also help fund the time I spend developing Yi Peng and testing it on my GH5S. [Support Yi Peng on Patreon](https://www.patreon.com/cw/d3n3m4).
+
+**Trying Yi Peng for the first time?** The browser installer loads it into camera memory. Removing the battery for five seconds ends the session. [Try Yi Peng in RAM](https://d3n3m4.github.io/yipeng-gh5s/) · [Permanent installation availability](#permanent-installation-availability)
 
 ---
 
 ## Frame Markers
 
-Open Gate records a 1.47:1 frame. Each delivery format is a crop from it, drawn here to scale:
+The diagram shows how each delivery format fits inside the 1.47:1 Open Gate frame.
 
 ![Delivery crops inside the GH5S Open Gate frame, to scale](assets/yipeng_frame_markers_open_gate.svg)
 
@@ -32,12 +32,12 @@ Other choices include 16:9, 4:5, XPan 65:24, 2.39:1 lines or matte, 1.85:1, vert
 
 ## What's Unlocked
 
-* **Full-Sensor Open Gate Video & Dynamic Aspects (`--aspect-modes --enable-open-gate`):** Uses **99.3%** of the oversized Sony IMX294CJK sensor (`4080×2768 → 3680×2496`, `1.474:1`, `1.90×` crop) alongside switchable **`3:2`** (`3744×2496`), **`4:3`** (`3328×2496`), and **`1:1`** (`2496×2496`) 10-bit 4:2:2 MOV modes — plus the in-camera green-stripe playback fix and Video Guide Lines in every aspect.
-* **11.3 MP Full-Sensor 14-bit RAW Photo (`--photo-full-raw`):** Captures `4080×2768` native 14-bit (mechanical) and 12-bit (electronic) `.RW2` stills on the `4:3` slot (`+14.9%` area vs stock `3:2`, zero Optical Black borders).
-* **On-Camera Cinema Menu (`--osd-cinema`):** Instant **`Fn4`** menu (`5` tabs × `6` rows = `30` live controls, `5` languages `EN/FR/ES/DE/IT`), double-click `MENU/SET` default reset, 11 Cinema Guides plus Off (`XPan 65:24`, `2.39:1`, `1.85:1`, `16:9`, `9:16`, `4:5`, Golden Ratio), live stereo VU meter, CRC-32 `YIPENG.CFG` presets — with 100% clean native `DISP.` LiveView and untouched HDMI.
-* **8+1 Hardware 3D Film LUTs & SD `.YP3` Hot-Loading (`--film-sim`):** 60 fps Venus Engine ISP film simulations (**Kodak Portra 400**, **Fuji Classic Chrome**, **Eterna Cinema**, **Classic Neg.**, **Nostalgic Neg.**, **Kodachrome 64**, **CineStill 800T**, **Kodak 2383 Print**) plus 4 hot-swappable SD `.YP3` slots converted from any `.cube` LUT (`tools/cube_to_yp3.py`). `.RW2` RAW stays 100% untouched.
-* **Native 24-bit LPCM & SD Bitrate Profiles (`--lpcm24-menu`, `--sd-profile`):** True `48 kHz / 24-bit` MOV audio on internal and 3.5 mm mics without the DMW-XLR1 adapter, plus `v30-eco` (`100M/200M`), `v30` (`150M/200M`), `v60` (`200M/400M`), and `v90` (`250M/500M`) bitrate presets.
-* **5 GHz Wi-Fi Cinema Studio & Handheld Super-Res (`tools/`):** Browser-based live MJPEG viewfinder, IRE waveform, LUT/ISO/REC control (`tools/yipeng_wifi_studio.py`), optional in-camera web app (`wifi_web/`), and handheld `.RW2` burst super-resolution stacker (`tools/superres_rw2.py`).
+* **Video framing.** Open Gate reads 4080 × 2768 pixels and records 3680 × 2496 in 10-bit 4:2:2. The 3:2, 4:3 and square modes give you other ways to frame in camera. The sensor diagram below shows exactly what each mode uses.
+* **RAW stills.** The 4:3 photo slot can capture an 11.3 MP, 4080 × 2768 `.RW2` file. The mechanical shutter records 14-bit RAW and the electronic shutter records 12-bit RAW.
+* **Cinema Menu.** Press **Fn4** for framing guides, a stereo audio meter and camera settings in five languages. Save a setup to your SD card to use it again on the next shoot.
+* **Color.** Choose from eight built-in film looks or load your own LUT from an SD card. The looks affect the rendered image and leave the RAW photo data intact.
+* **Sound and recording.** Record 48 kHz, 24-bit LPCM audio using the internal mics or the 3.5 mm input. Choose a video bitrate profile to suit your SD card.
+* **Companion tools.** Wi-Fi Cinema Studio gives you a browser viewfinder, a waveform and remote recording controls. A separate tool combines a handheld burst of `.RW2` stills into a higher-resolution image.
 
 ---
 
@@ -58,7 +58,7 @@ Unlike standard 4:3 Micro Four Thirds bodies (GH5 / GH6 / GH7 / G9 II — `225 m
 
 ## On-Camera Cinema Menu
 
-Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Peng's 5-tab interface (`< 16 ms` cached 60 Hz rendering, live Video & Photo ISP engine, 5 built-in languages). Double-click **`MENU/SET`** on any row to restore its default, press **`DISP.`** for built-in help, or click **`SET`** on Film / Guides for an unobstructed Live Preview.
+From live view, press **Fn4** to open the five tabs below. Press **DISP.** for help with the selected setting or double-press **MENU/SET** to restore its default. When choosing a film look or framing guide, press **SET** to see the effect with the menu out of the way. You can also assign the menu to **Q.MENU**.
 
 ![Yi Peng Cinema Menu — Sensor & Color Tabs](assets/yipeng_menu.jpg)
 
@@ -173,4 +173,6 @@ Use `--sd-profile` or override `--longg-bitrate` (`100–300` Mbps) / `--alli-bi
 ---
 
 ## Disclaimer & License
+Yi Peng is an independent project unaffiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. The repository excludes complete Panasonic firmware images, decrypted partitions and encryption keys.
+
 Always test in **volatile RAM** first and use a **fully charged battery** before flashing NAND. Provided AS-IS under the [MIT License](LICENSE); use at your own risk. Embedded bitmap menu glyphs (`osd_c/fonts_noto.h`) are derived from Google **Noto Sans**, licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
