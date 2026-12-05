@@ -2,11 +2,11 @@
 
 Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking full-sensor **Open Gate** (10-bit 4:2:2 video & 14-bit `.RW2` photo), a custom **on-camera Cinema Menu**, **8+1 hardware 3D film LUTs**, native **24-bit LPCM audio**, **SD bitrate profiles**, and a **5 GHz Wi-Fi Studio**.
 
-![Rows of multicolored paper lanterns at the Yi Peng festival in Chiang Mai](assets/yipeng_hero.jpg)
+![Hands releasing a glowing sky lantern at Yi Peng in Chiang Mai](assets/yipeng_hero.jpg)
 
-*Yi Peng, Chiang Mai. Graded still from the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 19 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
+*Yi Peng, Chiang Mai. Graded still from the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 23 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
 
-[Watch the fireworks over Chiang Mai · 24 s, grade and location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-fireworks.mp4)
+[Watch a Yi Peng lantern rise over Chiang Mai · 18 s, with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-release.mp4)
 
 > **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
 >
