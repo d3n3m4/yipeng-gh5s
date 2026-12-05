@@ -26,7 +26,7 @@ Compose a widescreen master and a vertical cut in the same take. With the Yi Pen
 
 ![2.39:1 lines and 9:16 guides over the lantern-lighting frame](assets/yipeng_frame_markers.jpg)
 
-*2.39:1 + 9:16 over the cover frame, redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas.*
+*2.39:1 + 9:16 over the cover frame, redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas. The 9:16 guides stop short of the edges so they stay clear of the 2.39:1 lines; the vertical cut still uses the full height.*
 
 Other choices include 16:9, 4:5, XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
 
