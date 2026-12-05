@@ -10,7 +10,7 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 > **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
 >
-> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. Contains **zero Panasonic firmware binaries, zero decrypted partitions, and zero keys** — a permanent CLI build requires the original V2.5 firmware, an AES-5 key file and a compatible AES-5 library.
+> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. The repository excludes complete Panasonic firmware images, decrypted partitions and encryption keys. [Permanent installation availability](#permanent-installation-availability).
 
 ---
 
@@ -72,15 +72,25 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 
 ## Quick Start
 
-### Option A — 1-Click Browser Installer (Recommended, Zero Setup)
+### Permanent installation availability
+
+Yi Peng has run from internal storage on a GH5S and survives battery removal when installed permanently. The public project currently offers a temporary browser installer and a separate command-line tool for preparing a permanent image. There is no ready-to-install Yi Peng SD image or permanent browser install.
+
+| What you have | What you can do |
+|---|---|
+| GH5S running V2.5, a USB cable and a WebUSB browser | Try Yi Peng in RAM with Option A below. |
+| The official Panasonic V2.5 download alone | Keep it as the original firmware. Preparing a permanent Yi Peng image also requires an external AES-5 key file and a compatible AES-5 library. |
+| All three build inputs | Prepare the image locally with Option B. Writing it to the camera is a separate step. |
+
+The published `osd_cinema.bin` is the Cinema Menu module. The camera cannot install it as an SD firmware update. **Restore Stock (RAM)** affects only the current session. It cannot uninstall a permanent build.
+
+### Option A — Temporary browser installation
 Open **[https://d3n3m4.github.io/yipeng-gh5s/](https://d3n3m4.github.io/yipeng-gh5s/)** in **Chrome, Chromium, Brave, or Edge** (macOS, Windows, Linux, or Android USB-OTG):
 1. Power on your GH5S (official **V2.5**) in **USB Service Mode**, and connect USB-C.
 2. Click **Connect GH5S** → **Check Compatibility (Read-Only)** → **Install Temporary (RAM)**.
 3. Unplug USB and press **`Fn4`** to open the Yi Peng Cinema Menu. Removing the battery for 5 s clears the RAM session. On the next boot the GH5S loads its installed firmware, including any permanent Yi Peng installation. **Restore Stock (RAM)** applies to the running session only. *(Source: `docs/index.html` + `tools/export_webusb_bundle.py`.)*
 
 ### Option B — Python CLI (Volatile RAM & Permanent `.UPD` Flash)
-The public WebUSB installer applies changes in volatile RAM. The permanent CLI build also requires three local inputs listed in step 4. The repository does not distribute them.
-
 **Prerequisites:** Python 3.10+ (stdlib only for offline build/verify). Optional: `pyusb` (`pip install -r requirements.txt`) for USB Service Mode RAM testing, `clang` + `lld` to rebuild `osd_c/osd_cinema.bin`, `llvm-mc` for disassembly checks.
 
 ```bash
