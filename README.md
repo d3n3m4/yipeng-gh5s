@@ -2,12 +2,15 @@
 
 Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking full-sensor **Open Gate** (10-bit 4:2:2 video & 14-bit `.RW2` photo), a custom **on-camera Cinema Menu**, **8+1 hardware 3D film LUTs**, native **24-bit LPCM audio**, **SD bitrate profiles**, and a **5 GHz Wi-Fi Studio**.
 
-![Yi Peng — GH5S Night Sky Lanterns Still](assets/yipeng_hero.jpg)
-*Unedited `3744×2496` `24p` 10-bit 4:2:2 `V-Log L` frame grab (V-Log L → Rec.709 preview), filmed during the Yi Peng lantern festival in Chiang Mai — 58 GB / 51.8 min real-world shoot, 113 consecutive clips, 0 decode errors.*
+![Rows of multicolored paper lanterns at the Yi Peng festival in Chiang Mai](assets/yipeng_hero.jpg)
 
-> **Try it in 10 seconds (Zero Brick Risk):** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (pull the battery for 5 s to return to 100% stock).
+*Yi Peng, Chiang Mai. Graded still from the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 19 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
+
+[Watch the fireworks over Chiang Mai · 24 s, grade and location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-fireworks.mp4)
+
+> **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
 >
-> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. Contains **zero Panasonic firmware binaries, zero decrypted partitions, and zero keys** — supply your own official `GH5S_V25.bin` only if building a permanent `.UPD` via CLI.
+> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. Contains **zero Panasonic firmware binaries, zero decrypted partitions, and zero keys** — a permanent CLI build requires the original V2.5 firmware, an AES-5 key file and a compatible AES-5 library.
 
 ---
 
@@ -26,7 +29,7 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 Unlike standard 4:3 Micro Four Thirds bodies (GH5 / GH6 / GH7 / G9 II — `225 mm²`), the GH5S uses an oversized multi-aspect **IMX294CJK** sensor (`18.96 × 12.86 mm` = `243.9 mm²`). Unlocking `4080×2768` (`242 mm²`) gives **`+7.6%` more active sensor area than standard MFT 4:3 Open Gate** (GH7 / G9 II) with near-1:1 readout, fast ~15 ms rolling shutter, and Dual Native ISO `400 / 2500`.
 
-![GH5S Multi-Aspect Sensor — Stock vs Yi Peng](assets/yipeng_sensor_open_gate.png)
+![GH5S Multi-Aspect Sensor — Stock vs Yi Peng](assets/yipeng_sensor_open_gate.svg)
 
 | Mode (Menu / `Fn4`) | 10-bit 4K/A Video (`23.98 / 24 / 25p`) | Sensor Readout | Active Area | Optical Notes |
 |---|---|---|---|---|
@@ -57,9 +60,11 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 Open **[https://d3n3m4.github.io/yipeng-gh5s/](https://d3n3m4.github.io/yipeng-gh5s/)** in **Chrome, Chromium, Brave, or Edge** (macOS, Windows, Linux, or Android USB-OTG):
 1. Power on your GH5S (official **V2.5**) in **USB Service Mode** (`DISPLAY + AF/AE LOCK + Right ▶` while switching **ON**), and connect USB-C.
 2. Click **Connect GH5S** → **Check Compatibility (Read-Only)** → **Install Temporary (RAM)**.
-3. Unplug USB and press **`Fn4`** to open the Yi Peng Cinema Menu. Pull the battery for 5 s (or click **Restore Stock**) anytime to return to 100% stock. *(Source: `docs/index.html` + `tools/export_webusb_bundle.py`.)*
+3. Unplug USB and press **`Fn4`** to open the Yi Peng Cinema Menu. Removing the battery for 5 s clears the RAM session. On the next boot the GH5S loads its installed firmware, including any permanent Yi Peng installation. **Restore Stock (RAM)** applies to the running session only. *(Source: `docs/index.html` + `tools/export_webusb_bundle.py`.)*
 
 ### Option B — Python CLI (Volatile RAM & Permanent `.UPD` Flash)
+The public WebUSB installer applies changes in volatile RAM. The permanent CLI build also requires three local inputs listed in step 4. The repository does not distribute them.
+
 **Prerequisites:** Python 3.10+ (stdlib only for offline build/verify). Optional: `pyusb` (`pip install -r requirements.txt`) for USB Service Mode RAM testing, `clang` + `lld` to rebuild `osd_c/osd_cinema.bin`, `llvm-mc` for disassembly checks.
 
 ```bash
