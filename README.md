@@ -24,17 +24,11 @@ Open Gate records a 1.47:1 frame. Each delivery format is a crop from it, drawn 
 
 Compose a widescreen master and a vertical cut in the same take. With the Yi Peng Cinema Menu enabled, open **Fn4 → ASSIST → Cinema Guides** and select **2.39:1 + 9:16**. The horizontal guides frame the scope cut and the vertical guides frame the portrait cut. Both appear on the LCD and EVF while the camera records the full selected frame and keeps HDMI clean.
 
-![2.39:1 lines and 9:16 guides drawn over a Yi Peng fireworks frame](assets/yipeng_frame_markers.jpg)
+![2.39:1 lines and 9:16 guides over the lantern-lighting frame](assets/yipeng_frame_markers.jpg)
 
-*2.39:1 + 9:16 on a 3:2 frame: the white lines bound the scope cut, the blue lines the vertical cut. Guides redrawn at the positions the Cinema Menu uses on the 900 × 600 LCD canvas. Lumix 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000.*
+*2.39:1 + 9:16 over the cover frame, redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas.*
 
-**16:9** and **4:5** guides show the two most common delivery cuts. In Open Gate (`3680 × 2496`, 1.474:1) the 16:9 lines mark the standard widescreen crop, about 17% of the height. The 4:5 guides mark the portrait crop used on social feeds.
-
-![16:9 lines and 4:5 guides drawn over the same frame](assets/yipeng_frame_markers_16x9_4x5.jpg)
-
-*Left: 16:9. Right: 4:5. Redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas.*
-
-Other choices include XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
+Other choices include 16:9, 4:5, XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
 
 ## What's Unlocked
 
