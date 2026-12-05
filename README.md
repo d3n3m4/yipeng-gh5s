@@ -8,7 +8,7 @@ Yi Peng is an open-source cinema mod for the **Panasonic Lumix DC-GH5S running f
 
 [Watch the lantern rise · 42 seconds with sound from the camera](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
-If Yi Peng is useful to you, give the project a star. Choose **Watch → Custom → Releases** on GitHub to hear about new versions. You can also help fund the time I spend developing Yi Peng and testing it on my GH5S. [Support Yi Peng on Patreon](https://www.patreon.com/cw/d3n3m4).
+If Yi Peng is useful to you, give the project a star. Choose **Watch → Custom → Releases** on GitHub to hear about new versions. If you’d like to support the time I spend developing and testing Yi Peng on my GH5S, you can find me on [Ko-fi](https://ko-fi.com/denema) and [Patreon](https://www.patreon.com/cw/d3n3m4).
 
 **Trying Yi Peng for the first time?** The browser installer loads it into camera memory. Removing the battery for five seconds ends the session. [Try Yi Peng in RAM](https://d3n3m4.github.io/yipeng-gh5s/) · [Permanent installation availability](#permanent-installation-availability)
 
