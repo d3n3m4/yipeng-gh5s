@@ -16,6 +16,12 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 ## Frame Markers
 
+Open Gate records a 1.47:1 frame. Each delivery format is a crop from it, drawn here to scale:
+
+![Delivery crops inside the GH5S Open Gate frame, to scale](assets/yipeng_frame_markers_open_gate.svg)
+
+*The 3:2 cut is shown for reference only: it removes under 2% of the height, so it needs no guide. 16:9, 2.39:1, 4:5 and 9:16 each have a guide in the Cinema Menu.*
+
 Compose a widescreen master and a vertical cut in the same take. With the Yi Peng Cinema Menu enabled, open **Fn4 → ASSIST → Cinema Guides** and select **2.39:1 + 9:16**. The horizontal guides frame the scope cut and the vertical guides frame the portrait cut. Both appear on the LCD and EVF while the camera records the full selected frame and keeps HDMI clean.
 
 ![2.39:1 lines and 9:16 guides drawn over a Yi Peng fireworks frame](assets/yipeng_frame_markers.jpg)
