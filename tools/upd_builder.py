@@ -20,6 +20,9 @@ from pathlib import Path
 from patches.common import PB2_SIZE, PROG_SIZE, PatchSet
 
 
+GH5S_V25_SHA256 = "4cc927b5ecfc3353ea6d885595cb977aca678b2f92a7f3fb960a223155f1486d"
+
+
 class PanaAes5:
     def __init__(self, lib_path: Path, key_path: Path) -> None:
         self.key = key_path.read_bytes()
@@ -147,6 +150,11 @@ def build_and_verify_upd(
     unlock_sd_rollback: bool = False,
 ) -> None:
     orig_fw = orig_fw_path.read_bytes()
+    if hashlib.sha256(orig_fw).hexdigest() != GH5S_V25_SHA256:
+        raise ValueError(
+            f"{orig_fw_path.name} does not match the supported DC-GH5S V2.5 firmware. "
+            "Extract GH5S_V25.bin from Panasonic's original GH5S_V25.zip and select the .bin file."
+        )
     aes5 = PanaAes5(lib_path, key_path)
     parts = extract_stock_partitions(orig_fw, aes5)
     stock_prog, stock_pb2 = parts["program"], parts["postboot2"]
