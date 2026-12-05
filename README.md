@@ -2,9 +2,9 @@
 
 Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking full-sensor **Open Gate** (10-bit 4:2:2 video & 14-bit `.RW2` photo), **LCD/EVF Frame Markers** for widescreen and vertical delivery, a custom **on-camera Cinema Menu**, **8+1 hardware 3D film LUTs**, native **24-bit LPCM audio**, **SD bitrate profiles**, and a **5 GHz Wi-Fi Studio**.
 
-[![A wide view of sky lanterns rising above the trees and fireworks in Chiang Mai](assets/yipeng_hero.jpg)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-wide.mp4)
+[![Two people lighting a sky lantern as lanterns rise above Chiang Mai](assets/yipeng_hero.jpg)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-wide.mp4)
 
-*Yi Peng, Chiang Mai. Graded frame from the digitally stabilized preview. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
+*Yi Peng, Chiang Mai. Graded frame from the lantern-lighting scene. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 12 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
 
 [Watch the sky lanterns above Chiang Mai · fixed framing, 16 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-wide.mp4)
 
