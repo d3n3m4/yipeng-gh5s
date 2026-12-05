@@ -327,7 +327,7 @@
     <h2>1. Enter USB Service Mode <span class="sub">DC-GH5S V2.5 · USB 04DA:2370</span></h2>
     <ol class="steps">
       <li>Update your GH5S to official Panasonic firmware <strong>V2.5</strong> first, and insert a charged battery.</li>
-      <li>Turn the camera <strong>OFF</strong>, then hold <span class="kbd">DISPLAY</span> + <span class="kbd">AF/AE LOCK</span> + <span class="kbd">Right ▶</span> while switching power <strong>ON</strong> (a small yellow triangle briefly appears).</li>
+      <li>The installer requires the GH5S USB service interface. A yellow triangle alone does not confirm that the USB interface is available.</li>
       <li>Connect the GH5S to your computer via USB-C. In the camera menu, keep USB Mode on <strong>PC (Tether)</strong> or <strong>Select on connection → PC</strong>.</li>
       <li>Click <strong>Connect GH5S</strong> below and pick the Panasonic camera in Chrome's popup.</li>
     </ol>
@@ -785,7 +785,7 @@
       ) {
         throw new Error(
           `Not in USB Service Mode (interface ${alt.interfaceClass.toString(16)}/${alt.interfaceSubclass.toString(16)}/${alt.interfaceProtocol.toString(16)}). ` +
-          `Hold DISPLAY + AF/AE LOCK + Right ▶ while turning power ON.`
+          `The connected camera did not expose the expected USB service interface.`
         );
       }
       await this.dev.claimInterface(0);

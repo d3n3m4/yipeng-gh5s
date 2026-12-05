@@ -58,7 +58,7 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 
 ### Option A — 1-Click Browser Installer (Recommended, Zero Setup)
 Open **[https://d3n3m4.github.io/yipeng-gh5s/](https://d3n3m4.github.io/yipeng-gh5s/)** in **Chrome, Chromium, Brave, or Edge** (macOS, Windows, Linux, or Android USB-OTG):
-1. Power on your GH5S (official **V2.5**) in **USB Service Mode** (`DISPLAY + AF/AE LOCK + Right ▶` while switching **ON**), and connect USB-C.
+1. Power on your GH5S (official **V2.5**) in **USB Service Mode**, and connect USB-C.
 2. Click **Connect GH5S** → **Check Compatibility (Read-Only)** → **Install Temporary (RAM)**.
 3. Unplug USB and press **`Fn4`** to open the Yi Peng Cinema Menu. Removing the battery for 5 s clears the RAM session. On the next boot the GH5S loads its installed firmware, including any permanent Yi Peng installation. **Restore Stock (RAM)** applies to the running session only. *(Source: `docs/index.html` + `tools/export_webusb_bundle.py`.)*
 
