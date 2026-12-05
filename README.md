@@ -6,7 +6,7 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 
 *Yi Peng. Graded frame. Shot on the Panasonic Lumix DC-GH5S with the Lumix G X Vario 12–35 mm f/2.8 II at 23 mm, f/2.8, 1/50 s, ISO 5000. Recorded in 3:2 at 3744 × 2496, 24p, 10-bit 4:2:2 V-Log L.*
 
-[Watch the shot · fixed framing, 11 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
+[Watch the full shot · lighting, release and rise, 42 s with location sound (MP4)](https://d3n3m4.github.io/yipeng-gh5s/media/yi-peng-lantern-lighting.mp4)
 
 > **Try it in RAM:** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (remove the battery for 5 s to clear the RAM session).
 >
