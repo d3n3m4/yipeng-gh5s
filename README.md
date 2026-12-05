@@ -5,7 +5,9 @@ Open-source firmware mod for the **Panasonic Lumix DC-GH5S (V2.5)** unlocking fu
 ![Yi Peng — GH5S Night Sky Lanterns Still](assets/yipeng_hero.jpg)
 *Unedited `3744×2496` `24p` 10-bit 4:2:2 `V-Log L` frame grab (V-Log L → Rec.709 preview), filmed during the Yi Peng lantern festival in Chiang Mai — 58 GB / 51.8 min real-world shoot, 113 consecutive clips, 0 decode errors.*
 
-> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. Contains **zero Panasonic firmware binaries, zero decrypted partitions, and zero keys** — supply your own official `GH5S_V25.bin`.
+> **Try it in 10 seconds (Zero Brick Risk):** Open the **[1-Click Chrome WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** in Chrome or Edge to load Yi Peng directly into temporary camera RAM over USB-C — no Python, no Panasonic files, and no flash writes (pull the battery for 5 s to return to 100% stock).
+>
+> **Legal Notice:** Independent open-source project, not affiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. Contains **zero Panasonic firmware binaries, zero decrypted partitions, and zero keys** — supply your own official `GH5S_V25.bin` only if building a permanent `.UPD` via CLI.
 
 ---
 
@@ -51,6 +53,13 @@ Press **`Fn4`** (or `Q.MENU`, configurable) on the LiveView screen to open Yi Pe
 
 ## Quick Start
 
+### Option A — 1-Click Browser Installer (Recommended, Zero Setup)
+Open **[https://d3n3m4.github.io/yipeng-gh5s/](https://d3n3m4.github.io/yipeng-gh5s/)** in **Chrome, Chromium, Brave, or Edge** (macOS, Windows, Linux, or Android USB-OTG):
+1. Power on your GH5S (official **V2.5**) in **USB Service Mode** (`DISPLAY + AF/AE LOCK + Right ▶` while switching **ON**), and connect USB-C.
+2. Click **Connect GH5S** → **Check Compatibility (Read-Only)** → **Install Temporary (RAM)**.
+3. Unplug USB and press **`Fn4`** to open the Yi Peng Cinema Menu. Pull the battery for 5 s (or click **Restore Stock**) anytime to return to 100% stock. *(Source: `docs/index.html` + `tools/export_webusb_bundle.py`.)*
+
+### Option B — Python CLI (Volatile RAM & Permanent `.UPD` Flash)
 **Prerequisites:** Python 3.10+ (stdlib only for offline build/verify). Optional: `pyusb` (`pip install -r requirements.txt`) for USB Service Mode RAM testing, `clang` + `lld` to rebuild `osd_c/osd_cinema.bin`, `llvm-mc` for disassembly checks.
 
 ```bash

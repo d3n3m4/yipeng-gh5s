@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yi Peng — 1-Click Chrome WebUSB Installer for Lumix GH5S</title>
+<style>
+  :root {
+    --bg: #0d0e10;
+    --panel: #15161a;
+    --panel-2: #1b1d23;
+    --border: #2a2d36;
+    --text: #e8eaef;
+    --muted: #9aa0ad;
+    --amber: #f5a623;
+    --green: #2ecc71;
+    --cyan: #2abcec;
+    --rose: #ec4e72;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 18px 64px; }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 22px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 26px;
+    letter-spacing: -0.02em;
+    font-weight: 700;
+  }
+  .brand h1 span { color: var(--amber); }
+  .brand p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .badge.safe { border-color: rgba(46,204,113,.45); color: var(--green); }
+  .badge.ver { border-color: rgba(245,166,35,.45); color: var(--amber); }
+
+  .banner {
+    padding: 13px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    margin-bottom: 18px;
+    font-size: 14px;
+  }
+  .banner.warn { border-color: rgba(236,78,114,.55); background: rgba(236,78,114,.09); }
+  .banner.info { border-color: rgba(42,188,236,.45); background: rgba(42,188,236,.07); }
+  .banner strong { color: #fff; }
+  .hidden { display: none !important; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 {
+    margin: 0 0 12px;
+    font-size: 14px;
+    font-family: var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--amber);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .card h2 .sub { color: var(--muted); font-size: 12px; text-transform: none; letter-spacing: 0; }
+
+  .steps { margin: 0; padding-left: 20px; color: var(--text); }
+  .steps li { margin: 5px 0; }
+  .kbd {
+    display: inline-block;
+    font: 600 12px/1.2 var(--mono);
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: #fff;
+  }
+  details { margin-top: 10px; }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+    user-select: none;
+  }
+  summary:hover { color: var(--text); }
+  .os-note {
+    margin-top: 8px;
+    padding: 10px 12px;
+    background: var(--panel-2);
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .os-note code { font-family: var(--mono); color: var(--text); font-size: 12px; }
+
+  .conn-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font: 500 13px/1.2 var(--mono);
+    color: var(--muted);
+  }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #555a66;
+    flex: none;
+  }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(46,204,113,.6); }
+  .dot.busy { background: var(--amber); box-shadow: 0 0 8px rgba(245,166,35,.6); }
+  .dot.err { background: var(--rose); box-shadow: 0 0 8px rgba(236,78,114,.6); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 10px;
+  }
+  .opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    cursor: pointer;
+    transition: border-color .15s;
+  }
+  .opt:hover { border-color: #414654; }
+  .opt input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
+  .opt .title { font-weight: 600; font-size: 14px; display: block; color: #fff; }
+  .opt .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 2px; }
+  .opt.disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .select-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 210px; flex: 1; }
+  .field label { font: 600 12px/1 var(--mono); color: var(--muted); text-transform: uppercase; }
+  select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font: 14px var(--sans);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  button {
+    font: 600 14px/1 var(--sans);
+    padding: 12px 18px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+    transition: transform .06s, background .15s, border-color .15s;
+  }
+  button:hover:not(:disabled) { border-color: #555c6e; background: #23262f; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.primary {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #111;
+  }
+  button.primary:hover:not(:disabled) { background: #ffba42; border-color: #ffba42; }
+  button.connect {
+    background: rgba(42,188,236,.15);
+    border-color: rgba(42,188,236,.55);
+    color: #dff6ff;
+  }
+  button.connect:hover:not(:disabled) { background: rgba(42,188,236,.25); }
+  button.danger {
+    background: rgba(236,78,114,.12);
+    border-color: rgba(236,78,114,.45);
+    color: #ffd5df;
+  }
+  button.danger:hover:not(:disabled) { background: rgba(236,78,114,.22); }
+
+  .progress-wrap {
+    margin-top: 14px;
+    height: 8px;
+    border-radius: 99px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--amber), var(--green));
+    transition: width .12s linear;
+  }
+  .progress-label {
+    margin-top: 7px;
+    font: 12.5px/1.3 var(--mono);
+    color: var(--muted);
+    min-height: 18px;
+  }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+  }
+  .stat .k { font: 600 11px/1 var(--mono); color: var(--muted); text-transform: uppercase; }
+  .stat .v { font: 600 13.5px/1.3 var(--mono); color: #fff; margin-top: 4px; word-break: break-word; }
+
+  #log {
+    margin: 0;
+    padding: 12px 14px;
+    background: #090a0c;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font: 12px/1.5 var(--mono);
+    color: #c8ceda;
+    max-height: 280px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .log-ok { color: var(--green); }
+  .log-warn { color: var(--amber); }
+  .log-err { color: var(--rose); }
+  .log-dim { color: var(--muted); }
+
+  footer {
+    margin-top: 26px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1><span>Yi Peng</span> WebUSB Installer</h1>
+      <p>1-click volatile RAM cinema firmware for Panasonic Lumix DC-GH5S (V2.5)</p>
+    </div>
+    <div class="badges">
+      <span class="badge safe">100% Volatile RAM · Zero Flash Writes</span>
+      <span class="badge ver" id="bundleBadge">Loading bundle…</span>
+    </div>
+  </header>
+
+  <div id="browserWarn" class="banner warn hidden">
+    <strong>Chrome / Edge required:</strong> This browser does not support WebUSB.
+    Open this page in <strong>Google Chrome, Chromium, Brave, or Microsoft Edge</strong> on macOS, Windows, Linux, or Android (USB-OTG).
+  </div>
+
+  <div class="banner info">
+    <strong>Zero brick risk:</strong> Everything runs purely in temporary camera RAM (~10 seconds).
+    Pulling the battery for 5 seconds always returns your GH5S to 100% stock Panasonic V2.5.
+    No Panasonic firmware files, keys, or Python install required.
+  </div>
+
+  <!-- STEP 1 -->
+  <section class="card">
+    <h2>1. Enter USB Service Mode <span class="sub">DC-GH5S V2.5 · USB 04DA:2370</span></h2>
+    <ol class="steps">
+      <li>Update your GH5S to official Panasonic firmware <strong>V2.5</strong> first, and insert a charged battery.</li>
+      <li>Turn the camera <strong>OFF</strong>, then hold <span class="kbd">DISPLAY</span> + <span class="kbd">AF/AE LOCK</span> + <span class="kbd">Right ▶</span> while switching power <strong>ON</strong> (a small yellow triangle briefly appears).</li>
+      <li>Connect the GH5S to your computer via USB-C. In the camera menu, keep USB Mode on <strong>PC (Tether)</strong> or <strong>Select on connection → PC</strong>.</li>
+      <li>Click <strong>Connect GH5S</strong> below and pick the Panasonic camera in Chrome's popup.</li>
+    </ol>
+    <details>
+      <summary>OS Driver notes (Windows / Linux / macOS / Android)</summary>
+      <div class="os-note">
+        <strong>macOS &amp; Android (USB-OTG):</strong> Works out of the box in Chrome.<br>
+        <strong>Windows:</strong> If Chrome shows the camera as busy/unclaimable, run <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a> → Options → List All Devices → select <code>LUMIX DC-GH5S (04DA:2370)</code> → install <strong>WinUSB</strong>.<br>
+        <strong>Linux:</strong> Add a udev rule once so Chrome has non-root USB access:<br>
+        <code>echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="04da", ATTR{idProduct}=="2370", MODE="0666"' | sudo tee /etc/udev/rules.d/99-gh5s-service.rules &amp;&amp; sudo udevadm control --reload-rules</code>
+      </div>
+    </details>
+    <div class="conn-row">
+      <button id="btnConnect" class="connect" disabled>Connect GH5S</button>
+      <button id="btnCheck" disabled>Check Compatibility (Read-Only)</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+      <div class="status-pill"><span id="dot" class="dot"></span><span id="connStatus">Not connected</span></div>
+    </div>
+    <div id="liveSummary" class="summary-grid hidden">
+      <div class="stat"><div class="k">Compatibility</div><div class="v" id="stCompat">—</div></div>
+      <div class="stat"><div class="k">Aspect Ratio</div><div class="v" id="stAspect">—</div></div>
+      <div class="stat"><div class="k">Yi Peng Cinema OS</div><div class="v" id="stOsd">—</div></div>
+      <div class="stat"><div class="k">Firmware Error Log</div><div class="v" id="stErr">—</div></div>
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="card">
+    <h2>2. Select Features <span class="sub" id="selStats">—</span></h2>
+    <div class="grid">
+      <label class="opt">
+        <input type="checkbox" id="optAspect" checked>
+        <span>
+          <span class="title">Dynamic 3:2 &amp; 4:3 + Video Menu</span>
+          <span class="desc">3744×2496 (3:2) &amp; 3328×2496 (4:3) 10-bit 4:2:2 + Aspect Ratio in Video menu + Playback stripe fix</span>
+        </span>
+      </label>
+      <label class="opt" id="wrapOpenGate">
+        <input type="checkbox" id="optOpenGate" checked>
+        <span>
+          <span class="title">Open Gate 99.2% Sensor (16:9 slot)</span>
+          <span class="desc">Full 4080×2768 multi-aspect sensor → 3680×2496 10-bit 4:2:2 (1.474:1)</span>
+        </span>
+      </label>
+      <label class="opt" id="wrap1x1">
+        <input type="checkbox" id="opt1x1" checked>
+        <span>
+          <span class="title">Square 1:1 Video (2496×2496)</span>
+          <span class="desc">10-bit 4:2:2 when Aspect Ratio is set to 1:1</span>
+        </span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optPhotoRaw" checked>
+        <span>
+          <span class="title">Full-Sensor 14-bit RAW Photo</span>
+          <span class="desc">4080×2768 (11.29 MP, +11% pixels) in 4:3 Still Photo .RW2</span>
+        </span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optLpcm" checked>
+        <span>
+          <span class="title">24-bit LPCM Audio Menu</span>
+          <span class="desc">Unlock 48 kHz / 24-bit LPCM for internal &amp; 3.5 mm mics (no DMW-XLR1 needed)</span>
+        </span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optGh7" checked>
+        <span>
+          <span class="title">Video Guide Lines &amp; Frame Markers</span>
+          <span class="desc">Unlock native aspect markers in 3:2, Open Gate &amp; 4:3 Anamorphic</span>
+        </span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optFilmSim" checked>
+        <span>
+          <span class="title">8+1 Hardware 3D Film LUT Bank</span>
+          <span class="desc">Portra 400, Classic Chrome, Eterna, Classic Neg, Kodachrome 64, 800T, 2383 + SD .YP3</span>
+        </span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optOsd" checked>
+        <span>
+          <span class="title">Yi Peng Cinema Menu v4.9 (Fn4)</span>
+          <span class="desc">Full-screen 5-tab cinema UI, live ISP style/tone, 10 guides, SD LUTs &amp; Wi-Fi Studio</span>
+        </span>
+      </label>
+    </div>
+
+    <div class="select-row">
+      <div class="field">
+        <label for="selSd">SD Card Bitrate Profile (4K/A 10-bit)</label>
+        <select id="selSd">
+          <option value="v30-eco">V30-Eco — 100M LongGOP / 200M ALL-I</option>
+          <option value="v30">V30 — 150M LongGOP / 200M ALL-I (ALL-I on V30!)</option>
+          <option value="v60" selected>V60 — 200M LongGOP / 400M ALL-I (Recommended)</option>
+          <option value="v90">V90 — 250M LongGOP / 500M ALL-I (Fast V90 only)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="selLang">Cinema Menu Boot Language</label>
+        <select id="selLang">
+          <option value="en" selected>English (EN)</option>
+          <option value="fr">Français (FR)</option>
+          <option value="es">Español (ES)</option>
+          <option value="de">Deutsch (DE)</option>
+          <option value="it">Italiano (IT)</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="card">
+    <h2>3. Install to Camera RAM <span class="sub">Atomic IRQ-safe · Verified readback</span></h2>
+    <div class="actions">
+      <button id="btnInstall" class="primary" disabled>Install Temporary (RAM)</button>
+      <button id="btnRestore" class="danger" disabled>Restore Stock (RAM)</button>
+    </div>
+    <div class="progress-wrap"><div id="progBar" class="progress-bar"></div></div>
+    <div id="progLabel" class="progress-label">Ready. Connect your GH5S in USB Service Mode to begin.</div>
+  </section>
+
+  <!-- LOG -->
+  <section class="card">
+    <h2>Live Activity Log <span class="sub"><a href="#" id="btnClearLog">Clear</a></span></h2>
+    <pre id="log"></pre>
+  </section>
+
+  <footer>
+    <span><a href="https://github.com/d3n3m4/yipeng-gh5s" target="_blank" rel="noopener">github.com/d3n3m4/yipeng-gh5s</a> · MIT License</span>
+    <span>Tip: Once installed, unplug USB and press <strong>Fn4 / Delete</strong> to open Yi Peng Cinema Menu.</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const hex = (n, w = 8) => "0x" + (n >>> 0).toString(16).padStart(w, "0");
+
+  // Hardcoded safety block: NEVER allow touching Panasonic's flash rollback flag in RAM mode.
+  const HARD_FORBIDDEN = new Set([0x0603801A, 0x0603801C]);
+  const STUB_SESSION_KEY = "yipeng_v25_orig_stub_hex";
+
+  const KNOWN_OSD_MAGICS = new Map([
+    [0x59503442, "v4.9"], [0x59503441, "v4.9-pre2"], [0x59503439, "v4.9-pre"],
+    [0x59503438, "v4.8"], [0x59503437, "v4.7"], [0x59503436, "v4.6"],
+    [0x59503435, "v4.5"], [0x59503434, "v4.4"], [0x59503432, "v4.2"],
+    [0x59503430, "v4.0"], [0x59503336, "v3.6"], [0x59504F53, "v1"],
+  ]);
+
+  let BUNDLE = null;
+  let cam = null;
+  let busy = false;
+
+  // --- Logging & UI helpers ---
+  function log(msg, cls = "") {
+    const el = $("log");
+    const ts = new Date().toTimeString().slice(0, 8);
+    const span = document.createElement("span");
+    if (cls) span.className = cls;
+    span.textContent = `[${ts}] ${msg}\n`;
+    el.appendChild(span);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function setProgress(pct, label) {
+    $("progBar").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    if (label !== undefined) $("progLabel").textContent = label;
+  }
+
+  function setConnState(state, text) {
+    const dot = $("dot");
+    dot.className = "dot" + (state ? " " + state : "");
+    $("connStatus").textContent = text;
+  }
+
+  function refreshButtons() {
+    const hasWebUsb = "usb" in navigator && window.isSecureContext;
+    const ready = !!BUNDLE && hasWebUsb;
+    const connected = !!cam;
+    $("btnConnect").disabled = !ready || busy || connected;
+    $("btnCheck").disabled = !ready || busy || !connected;
+    $("btnDisconnect").disabled = busy || !connected;
+    $("btnInstall").disabled = !ready || busy || !connected || !hasAnySelected();
+    $("btnRestore").disabled = !ready || busy || !connected;
+
+    const ogEnabled = $("optAspect").checked;
+    $("optOpenGate").disabled = !ogEnabled;
+    $("opt1x1").disabled = !ogEnabled;
+    $("selSd").disabled = !ogEnabled;
+    $("wrapOpenGate").classList.toggle("disabled", !ogEnabled);
+    $("wrap1x1").classList.toggle("disabled", !ogEnabled);
+    $("selLang").disabled = !$("optOsd").checked;
+
+    updateSelectionSummary();
+  }
+
+  function getOptions() {
+    const aspect = $("optAspect").checked;
+    return {
+      aspect,
+      openGate: aspect && $("optOpenGate").checked,
+      enable1x1: aspect && $("opt1x1").checked,
+      photoRaw: $("optPhotoRaw").checked,
+      lpcm: $("optLpcm").checked,
+      gh7: $("optGh7").checked,
+      filmSim: $("optFilmSim").checked,
+      osd: $("optOsd").checked,
+      sdProfile: $("selSd").value,
+      lang: $("selLang").value,
+    };
+  }
+
+  function hasAnySelected() {
+    const o = getOptions();
+    return o.aspect || o.photoRaw || o.lpcm || o.gh7 || o.filmSim || o.osd;
+  }
+
+  // --- Base64 & binary helpers ---
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToHex(u8) {
+    return Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function hexToBytes(h) {
+    const out = new Uint8Array(h.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  function bytesEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function checksumSlice(u8, start, end) {
+    let s = 0;
+    for (let i = start; i < end; i++) s = (s + u8[i]) & 0xFF;
+    return s;
+  }
+
+  // --- PatchSet Assembly (byte-exact match with gh5s_patcher.py) ---
+  function addPassiveRuns(map, runs) {
+    for (const run of runs) {
+      const base = run[0] >>> 0;
+      const newBytes = b64ToBytes(run[1]);
+      const oldBytes = run.length > 2 ? b64ToBytes(run[2]) : null;
+      for (let off = 0; off < newBytes.length; off += 2) {
+        const addr = (base + off) >>> 0;
+        const val = newBytes[off] | (newBytes[off + 1] << 8);
+        const old = oldBytes ? (oldBytes[off] | (oldBytes[off + 1] << 8)) : 0xFFFF;
+        if (map.has(addr)) throw new Error(`Patch address collision @ ${hex(addr)}`);
+        map.set(addr, { addr, old, val, passive: true });
+      }
+    }
+  }
+
+  function addHooks(map, hooks) {
+    for (const [addrRaw, oldVal, newVal] of hooks) {
+      const addr = addrRaw >>> 0;
+      if (map.has(addr)) throw new Error(`Hook address collision @ ${hex(addr)}`);
+      map.set(addr, { addr, old: oldVal, val: newVal, passive: false });
+    }
+  }
+
+  function addModule(map, modObj) {
+    addPassiveRuns(map, modObj.passive);
+    addHooks(map, modObj.hooks);
+  }
+
+  function assembleSelection(bundle, opts) {
+    const map = new Map();
+
+    if (opts.lpcm) addModule(map, bundle.modules.lpcm24_menu);
+
+    if (opts.aspect) {
+      addModule(map, bundle.modules.aspect_modes);
+      const br = bundle.bitrates[opts.sdProfile];
+      const cfgFlags = (
+        (opts.enable1x1 ? 1 : 0) |
+        (br.longg !== 150 ? 4 : 0) |
+        8 | // dual_aspect
+        (opts.openGate ? 32 : 0) |
+        ((br.longg & 0xFFF) << 8) |
+        ((br.alli & 0xFFF) << 20)
+      ) >>> 0;
+      const cfAddr = bundle.config.configFlags >>> 0;
+      map.set(cfAddr, { addr: cfAddr, old: 0xFFFF, val: cfgFlags & 0xFFFF, passive: true });
+      map.set((cfAddr + 2) >>> 0, { addr: (cfAddr + 2) >>> 0, old: 0xFFFF, val: (cfgFlags >>> 16) & 0xFFFF, passive: true });
+      addPassiveRuns(map, br.passive);
+    }
+
+    if (opts.gh7) addModule(map, bundle.modules.gh7_extras);
+
+    if (opts.photoRaw) {
+      addModule(map, opts.aspect ? bundle.modules.photo_full_raw_og : bundle.modules.photo_full_raw_standalone);
+    }
+
+    if (opts.filmSim) addModule(map, bundle.modules.film_sim);
+
+    if (opts.osd) {
+      addModule(map, bundle.modules.osd_cinema);
+      const langCode = bundle.config.langs[opts.lang] ?? 0;
+      const langAddr = bundle.config.osdInitLang >>> 0;
+      map.set(langAddr, { addr: langAddr, old: 0xFFFF, val: langCode & 0xFFFF, passive: true });
+      map.set((langAddr + 2) >>> 0, { addr: (langAddr + 2) >>> 0, old: 0xFFFF, val: 0, passive: true });
+    }
+
+    const passive = [];
+    const hooks = [];
+    for (const p of map.values()) {
+      if (HARD_FORBIDDEN.has(p.addr)) throw new Error(`SAFETY BLOCK: forbidden address ${hex(p.addr)}`);
+      if (p.passive) passive.push(p);
+      else hooks.push(p);
+    }
+    passive.sort((a, b) => a.addr - b.addr);
+    hooks.sort((a, b) => a.addr - b.addr);
+    return { map, passive, hooks };
+  }
+
+  // Known hook values across ALL modules in the bundle (stock + any Yi Peng variant)
+  function buildKnownHookValues(bundle) {
+    const known = new Map();
+    for (const mod of Object.values(bundle.modules)) {
+      for (const [addrRaw, oldVal, newVal] of mod.hooks) {
+        const a = addrRaw >>> 0;
+        if (!known.has(a)) known.set(a, new Set());
+        known.get(a).add(oldVal);
+        known.get(a).add(newVal);
+      }
+    }
+    return known;
+  }
+
+  // Union of every stock address across the entire bundle (for "Restore Stock (RAM)")
+  function assembleAllForRestore(bundle) {
+    const map = new Map();
+    const register = (addr, old, passive) => {
+      const a = addr >>> 0;
+      if (HARD_FORBIDDEN.has(a)) return;
+      if (!map.has(a)) {
+        map.set(a, { addr: a, old, val: old, passive });
+      } else if (map.get(a).old !== old) {
+        throw new Error(`Stock mismatch across bundle @ ${hex(a)}`);
+      }
+    };
+    for (const mod of Object.values(bundle.modules)) {
+      for (const run of mod.passive) {
+        const base = run[0] >>> 0;
+        const n = b64ToBytes(run[1]).length;
+        const oldBytes = run.length > 2 ? b64ToBytes(run[2]) : null;
+        for (let off = 0; off < n; off += 2) {
+          const old = oldBytes ? (oldBytes[off] | (oldBytes[off + 1] << 8)) : 0xFFFF;
+          register(base + off, old, true);
+        }
+      }
+      for (const [addr, oldVal] of mod.hooks) {
+        register(addr, oldVal, false);
+      }
+    }
+    for (const br of Object.values(bundle.bitrates)) {
+      for (const run of br.passive) {
+        const base = run[0] >>> 0;
+        const n = b64ToBytes(run[1]).length;
+        const oldBytes = run.length > 2 ? b64ToBytes(run[2]) : null;
+        for (let off = 0; off < n; off += 2) {
+          const old = oldBytes ? (oldBytes[off] | (oldBytes[off + 1] << 8)) : 0xFFFF;
+          register(base + off, old, true);
+        }
+      }
+    }
+    const passive = [];
+    const hooks = [];
+    for (const p of map.values()) {
+      if (p.passive) passive.push(p);
+      else hooks.push(p);
+    }
+    passive.sort((a, b) => a.addr - b.addr);
+    hooks.sort((a, b) => a.addr - b.addr);
+    return { map, passive, hooks };
+  }
+
+  function updateSelectionSummary() {
+    if (!BUNDLE) return;
+    const opts = getOptions();
+    if (!hasAnySelected()) {
+      $("selStats").textContent = "Select at least one feature";
+      return;
+    }
+    const { passive, hooks } = assembleSelection(BUNDLE, opts);
+    const kb = ((passive.length * 2) / 1024).toFixed(1);
+    $("selStats").textContent = `${hooks.length} hook halfwords · ${kb} KiB passive data`;
+  }
+
+  function packHookTable(hooks, applyMode) {
+    const items = hooks
+      .map((p) => [p.addr >>> 0, applyMode ? p.val : p.old])
+      .sort((a, b) => a[0] - b[0]);
+    const words = [];
+    let i = 0;
+    while (i < items.length) {
+      const [addr, v0] = items[i];
+      if (HARD_FORBIDDEN.has(addr) || (addr & 1)) {
+        throw new Error(`SAFETY BLOCK in hook table @ ${hex(addr)}`);
+      }
+      if (i + 1 < items.length && items[i + 1][0] === ((addr + 2) >>> 0)) {
+        const v1 = items[i + 1][1];
+        words.push(addr >>> 0, (v0 | (v1 << 16)) >>> 0);
+        i += 2;
+      } else {
+        words.push((addr | 1) >>> 0, v0 >>> 0);
+        i += 1;
+      }
+    }
+    words.push(0); // terminator
+    const out = new Uint8Array(words.length * 4);
+    const dv = new DataView(out.buffer);
+    for (let k = 0; k < words.length; k++) dv.setUint32(k * 4, words[k] >>> 0, true);
+    if ((BUNDLE.installer.atomicTblVa + out.length) > 0x06AA3000) {
+      throw new Error(`Hook table overflow: ${out.length} B`);
+    }
+    return out;
+  }
+
+  // --- WebUSB Transport (exact mirror of tools/ram_deployer.py) ---
+  class Gh5sUsb {
+    constructor(device) {
+      this.dev = device;
+      this.claimed = false;
+    }
+
+    async open() {
+      await this.dev.open();
+      if (this.dev.configuration === null) {
+        await this.dev.selectConfiguration(1);
+      }
+      const intf = this.dev.configuration.interfaces[0];
+      if (!intf) throw new Error("USB interface 0 not found");
+      const alt = intf.alternate;
+      const u = BUNDLE.usb;
+      if (
+        alt.interfaceClass !== u.ifClass ||
+        alt.interfaceSubclass !== u.ifSubClass ||
+        alt.interfaceProtocol !== u.ifProtocol
+      ) {
+        throw new Error(
+          `Not in USB Service Mode (interface ${alt.interfaceClass.toString(16)}/${alt.interfaceSubclass.toString(16)}/${alt.interfaceProtocol.toString(16)}). ` +
+          `Hold DISPLAY + AF/AE LOCK + Right ▶ while turning power ON.`
+        );
+      }
+      await this.dev.claimInterface(0);
+      this.claimed = true;
+    }
+
+    async close() {
+      if (this.claimed) {
+        try { await this.dev.releaseInterface(0); } catch (_) {}
+        this.claimed = false;
+      }
+      try { await this.dev.close(); } catch (_) {}
+    }
+
+    assertSafe(addr, allowed) {
+      const c = (addr & 0x7FFFFFFF) >>> 0;
+      if ((c & 1) !== 0) throw new Error(`Unaligned address ${hex(c)}`);
+      if (HARD_FORBIDDEN.has(c)) throw new Error(`SAFETY BLOCK: refused write to ${hex(c)}`);
+      if (allowed && !allowed.has(c)) throw new Error(`SAFETY BLOCK: ${hex(c)} not in active whitelist`);
+      return c;
+    }
+
+    async prepare(index) {
+      const res = await this.dev.controlTransferOut({
+        requestType: "vendor",
+        recipient: "device",
+        request: 0x00,
+        value: 0x0000,
+        index,
+      });
+      if (res.status !== "ok") throw new Error(`USB prepare(${index}) failed: ${res.status}`);
+    }
+
+    async _bulkOut(data) {
+      const res = await this.dev.transferOut(1, data);
+      if (res.status !== "ok" || res.bytesWritten !== data.length) {
+        throw new Error(`USB bulk OUT failed (${res.status}, ${res.bytesWritten}/${data.length} B)`);
+      }
+    }
+
+    async _bulkIn(len) {
+      const res = await this.dev.transferIn(2, len);
+      if (res.status !== "ok" || !res.data || res.data.byteLength !== len) {
+        throw new Error(`USB bulk IN(${len}) failed (${res.status}, got ${res.data ? res.data.byteLength : 0} B)`);
+      }
+      return new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength);
+    }
+
+    async send16(op, addr = 0, val16 = 0) {
+      const pkt = new Uint8Array(16);
+      const dv = new DataView(pkt.buffer);
+      pkt[0] = 0x08; pkt[1] = 0x00; pkt[2] = 0xFF; pkt[3] = op;
+      dv.setUint32(4, addr >>> 0, true);
+      dv.setUint16(8, val16 & 0xFFFF, true);
+      pkt[14] = checksumSlice(pkt, 1, 14);
+      pkt[15] = 0x00;
+
+      await this.prepare(0);
+      await this._bulkOut(pkt);
+      await sleep(10);
+      await this.prepare(1);
+      const kind = await this._bulkIn(1);
+      if (kind[0] !== 0x08) throw new Error(`Unexpected 16B reply kind 0x${kind[0].toString(16)}`);
+      await this.prepare(1);
+      const rep = await this._bulkIn(16);
+      if (rep[15] !== 0 || rep[14] !== checksumSlice(rep, 1, 14)) {
+        throw new Error(`Bad 16B reply checksum: ${bytesToHex(rep)}`);
+      }
+      return rep;
+    }
+
+    async readU16(addr) {
+      const rep = await this.send16(0x9B, addr >>> 0, 0);
+      if (rep[0] !== 0x08 || rep[1] !== 0x00 || rep[2] !== 0xFF || rep[3] !== 0x36) {
+        throw new Error(`Bad read_u16 reply @ ${hex(addr)}: ${bytesToHex(rep)}`);
+      }
+      return rep[4] | (rep[5] << 8);
+    }
+
+    async readU32(addr) {
+      const lo = await this.readU16(addr >>> 0);
+      const hi = await this.readU16((addr + 2) >>> 0);
+      return ((hi << 16) | lo) >>> 0;
+    }
+
+    async readBlock1K(pageAddr) {
+      const p = pageAddr >>> 0;
+      if ((p & 1023) !== 0) throw new Error(`Unaligned 1K read @ ${hex(p)}`);
+      const req = new Uint8Array(1030);
+      const dv = new DataView(req.buffer);
+      req[0] = 0x01; req[1] = 0x00; req[2] = 0xFF; req[3] = 0x5C;
+      dv.setUint32(4, p, true);
+      dv.setUint32(8, (p + 1024) >>> 0, true);
+      req[1028] = checksumSlice(req, 1, 1028);
+      req[1029] = 0x00;
+
+      await this.prepare(0);
+      await this._bulkOut(req);
+      await sleep(6);
+      await this.prepare(1);
+      const kind = await this._bulkIn(1);
+      if (kind[0] !== 0x01) {
+        if (kind[0] === 0x08) {
+          await this.prepare(1);
+          const err = await this._bulkIn(16);
+          throw new Error(`1K read error @ ${hex(p)}: ${bytesToHex(err)}`);
+        }
+        throw new Error(`Unexpected 1K reply kind 0x${kind[0].toString(16)} @ ${hex(p)}`);
+      }
+      await this.prepare(1);
+      const rep = await this._bulkIn(1030);
+      if (
+        rep[0] !== 0x01 || rep[1] !== 0x00 || rep[2] !== 0xFF || rep[3] !== 0x05 ||
+        rep[1029] !== 0 || rep[1028] !== checksumSlice(rep, 1, 1028)
+      ) {
+        throw new Error(`Bad 1K read reply @ ${hex(p)}`);
+      }
+      return rep.subarray(4, 1028);
+    }
+
+    async readManyU16(addrs, onProgress = null) {
+      const byPage = new Map();
+      for (const aRaw of addrs) {
+        const a = aRaw >>> 0;
+        const page = (a & ~1023) >>> 0;
+        if (!byPage.has(page)) byPage.set(page, []);
+        byPage.get(page).push(a);
+      }
+      const pages = Array.from(byPage.keys()).sort((a, b) => a - b);
+      const out = new Map();
+      let done = 0;
+      for (const page of pages) {
+        const list = byPage.get(page);
+        let fastOk = false;
+        if (list.length >= 4) {
+          try {
+            const blk = await this.readBlock1K(page);
+            for (const a of list) {
+              const off = (a - page) >>> 0;
+              out.set(a, blk[off] | (blk[off + 1] << 8));
+            }
+            fastOk = true;
+          } catch (_) {
+            fastOk = false;
+          }
+        }
+        if (!fastOk) {
+          for (const a of list) out.set(a, await this.readU16(a));
+        }
+        done++;
+        if (onProgress) onProgress(done, pages.length);
+      }
+      return out;
+    }
+
+    async writeU16Both(addr, val16, allowed) {
+      const c = this.assertSafe(addr, allowed);
+      const u = (c | 0x80000000) >>> 0;
+      for (const target of [c, u]) {
+        const ack = await this.send16(0x9C, target, val16);
+        if (ack[0] !== 0x08 || ack[1] !== 0x00 || ack[2] !== 0xFF || ack[3] !== 0x01 || ack[4] !== 0x00) {
+          throw new Error(`write_u16 failed @ ${hex(target)}: ${bytesToHex(ack)}`);
+        }
+      }
+      const gc = await this.readU16(c);
+      const gu = await this.readU16(u);
+      if (gc !== val16 || gu !== val16) {
+        throw new Error(`Readback mismatch @ ${hex(c)}: cached=${hex(gc, 4)} uncached=${hex(gu, 4)} exp=${hex(val16, 4)}`);
+      }
+    }
+
+    async writeBlockOp80(addr, payload, allowed) {
+      const c = (addr & 0x7FFFFFFF) >>> 0;
+      const n = payload.length;
+      if (n < 2 || (n & 1) !== 0 || n > BUNDLE.installer.maxBlockBytes) {
+        throw new Error(`Invalid op80 block size ${n}`);
+      }
+      for (let off = 0; off < n; off += 2) {
+        this.assertSafe((c + off) >>> 0, allowed);
+      }
+      const req = new Uint8Array(1030);
+      const dv = new DataView(req.buffer);
+      req[0] = 0x01; req[1] = 0x00; req[2] = 0xFF; req[3] = 0x80;
+      dv.setUint32(4, c, true);
+      dv.setUint32(8, n, true);
+      req.set(payload, 12);
+      req[1028] = checksumSlice(req, 1, 1028);
+      req[1029] = 0x00;
+
+      await this.prepare(0);
+      await this._bulkOut(req);
+      await sleep(12);
+      await this.prepare(1);
+      const kind = await this._bulkIn(1);
+      if (kind[0] !== 0x08) throw new Error(`Unexpected op80 block reply kind 0x${kind[0].toString(16)} @ ${hex(c)}`);
+      await this.prepare(1);
+      const rep = await this._bulkIn(16);
+      if (
+        rep[0] !== 0x08 || rep[1] !== 0x00 || rep[2] !== 0xFF || rep[3] !== 0x01 || rep[4] !== 0x00 ||
+        rep[15] !== 0 || rep[14] !== checksumSlice(rep, 1, 14)
+      ) {
+        throw new Error(`Bad op80 block reply @ ${hex(c)}: ${bytesToHex(rep)}`);
+      }
+    }
+
+    async execAtomic() {
+      const rep = await this.send16(0x80, 0, 0);
+      if (rep[0] !== 0x08 || rep[1] !== 0x00 || rep[2] !== 0xFF || rep[3] !== 0x01 || rep[4] !== 0x00) {
+        throw new Error(`Atomic op80 failed: ${bytesToHex(rep)}`);
+      }
+      return rep;
+    }
+  }
+
+  // --- Read-Only Compatibility & Live Status Check ---
+  async function checkCompatibility() {
+    if (!cam) return false;
+    log("Running read-only GH5S V2.5 compatibility check…");
+    let stockCnt = 0, patchedCnt = 0, badCnt = 0;
+
+    for (const [addr, oldV, newV, label] of BUNDLE.anchors) {
+      const cur = await cam.readU16(addr >>> 0);
+      if (cur === oldV) {
+        stockCnt++;
+      } else if (cur === newV) {
+        patchedCnt++;
+      } else {
+        badCnt++;
+        log(`  MISMATCH @ ${hex(addr)} (${label}): live=${hex(cur, 4)}, stock=${hex(oldV, 4)}, mod=${hex(newV, 4)}`, "log-err");
+      }
+    }
+
+    const aspectVal = await cam.readU16(BUNDLE.config.eepAspect);
+    const aspectName = { 0x0100: "4:3", 0x0200: "3:2", 0x0300: "16:9", 0x0400: "1:1" }[aspectVal] || hex(aspectVal, 4);
+
+    let osdBase = (BUNDLE.config.osdCtrlBase | 0x80000000) >>> 0;
+    let osdMagic = await cam.readU32(osdBase);
+    if (!KNOWN_OSD_MAGICS.has(osdMagic)) {
+      osdBase = BUNDLE.config.osdCtrlBase >>> 0;
+      osdMagic = await cam.readU32(osdBase);
+    }
+    let osdText = "Inactive (stock)";
+    if (KNOWN_OSD_MAGICS.has(osdMagic)) {
+      const ver = KNOWN_OSD_MAGICS.get(osdMagic);
+      const flags = await cam.readU32((osdBase + 4) >>> 0);
+      const lang = ["EN", "FR", "ES", "DE", "IT"][Math.min(4, (flags >>> 9) & 7)];
+      osdText = `Active ${ver} (${lang})`;
+    }
+
+    const errLast = await cam.readU32(BUNDLE.config.errLast);
+    const errText = errLast === 0 ? "Clean (0)" : `Last=${errLast}`;
+
+    $("liveSummary").classList.remove("hidden");
+    $("stAspect").textContent = aspectName;
+    $("stOsd").textContent = osdText;
+    $("stErr").textContent = errText;
+
+    if (badCnt > 0) {
+      $("stCompat").textContent = "Incompatible FW";
+      $("stCompat").style.color = "var(--rose)";
+      log(`Incompatible firmware detected (${badCnt}/${BUNDLE.anchors.length} anchors failed). Update GH5S to official V2.5 first.`, "log-err");
+      return false;
+    }
+
+    if (patchedCnt > 0) {
+      $("stCompat").textContent = `GH5S V2.5 · Yi Peng Active (${patchedCnt}/${BUNDLE.anchors.length})`;
+      $("stCompat").style.color = "var(--cyan)";
+      log(`Verified GH5S V2.5 with Yi Peng already active (${patchedCnt} patched, ${stockCnt} stock anchors). Ready to hotswap or restore.`, "log-ok");
+    } else {
+      $("stCompat").textContent = `Stock GH5S V2.5 (${stockCnt}/${BUNDLE.anchors.length})`;
+      $("stCompat").style.color = "var(--green)";
+      log(`Verified Stock Panasonic DC-GH5S V2.5 (${stockCnt}/${BUNDLE.anchors.length} anchors matched). Ready to install!`, "log-ok");
+    }
+    return true;
+  }
+
+  // --- Core RAM Transaction Engine (Apply / Hotswap / Restore) ---
+  async function runRamTransaction(mode) {
+    if (!cam || !BUNDLE) return;
+    const isRestore = mode === "restore";
+    const tStart = performance.now();
+
+    const { map, passive, hooks } = isRestore
+      ? assembleAllForRestore(BUNDLE)
+      : assembleSelection(BUNDLE, getOptions());
+
+    const allowed = new Set(map.keys());
+    const stubAddr = BUNDLE.installer.stubAddr >>> 0;
+    const stubAtomic = b64ToBytes(BUNDLE.installer.stubB64);
+    const atomicCodeVa = BUNDLE.installer.atomicCodeVa >>> 0;
+    const atomicCode = b64ToBytes(BUNDLE.installer.atomicCodeB64);
+    const atomicTblVa = BUNDLE.installer.atomicTblVa >>> 0;
+    const [tblLo, tblHi] = BUNDLE.safety.filmMasterTbl;
+
+    // 1. Read current live RAM state (hooks + passive) via fast 1K op5C reads
+    setProgress(4, "Reading current camera RAM state…");
+    log(`Inspecting ${hooks.length} hook + ${passive.length} passive halfwords in live RAM…`);
+    const allAddrs = [...hooks.map((p) => p.addr), ...passive.map((p) => p.addr)];
+    const liveCached = await cam.readManyU16(allAddrs, (done, total) => {
+      setProgress(4 + Math.round((done / total) * 20), `Scanning RAM (${done}/${total} pages)…`);
+    });
+
+    // 2. Validate every hook before writing a single byte!
+    const knownHookVals = buildKnownHookValues(BUNDLE);
+    let stockHooks = 0, patchedHooks = 0, otherHooks = 0;
+    let dirtyPassive = 0;
+    for (const p of hooks) {
+      const cur = liveCached.get(p.addr);
+      const validSet = knownHookVals.get(p.addr);
+      if (cur === p.old) stockHooks++;
+      else if (cur === p.val || (validSet && validSet.has(cur))) patchedHooks++;
+      else if (p.addr >= tblLo && p.addr < tblHi) patchedHooks++; // film_sim master LUT entry update
+      else {
+        otherHooks++;
+        if (otherHooks <= 6) {
+          log(`  SAFETY MISMATCH @ ${hex(p.addr)}: live=${hex(cur, 4)}, stock=${hex(p.old, 4)}, target=${hex(p.val, 4)}`, "log-err");
+        }
+      }
+    }
+    if (otherHooks > 0) {
+      throw new Error(`SAFETY ABORT: ${otherHooks} live hook halfword(s) do not match GH5S V2.5 stock or Yi Peng. No bytes were written.`);
+    }
+
+    for (const p of passive) {
+      const cur = liveCached.get(p.addr);
+      const target = isRestore ? p.old : p.val;
+      if (cur !== target) dirtyPassive++;
+    }
+
+    const useHotswap = !isRestore && (patchedHooks > 0 || (dirtyPassive > 0 && passive.some((p) => liveCached.get(p.addr) !== p.old && liveCached.get(p.addr) !== p.val)));
+    log(
+      `RAM check OK: ${stockHooks} stock / ${patchedHooks} active hooks, ${dirtyPassive}/${passive.length} passive halfwords to update ` +
+      `(${isRestore ? "RESTORE" : useHotswap ? "HOTSWAP" : "APPLY"}).`,
+      "log-ok"
+    );
+
+    if (isRestore && patchedHooks === 0 && dirtyPassive === 0) {
+      setProgress(100, "Camera RAM is already 100% stock V2.5.");
+      log("Nothing to restore — camera RAM is already 100% stock V2.5.", "log-ok");
+      return;
+    }
+
+    // 3. Read & preserve the camera's own 20-byte op80 stub at 0x077BBBB8 (zero Panasonic bytes in JSON!)
+    setProgress(26, "Reading live postboot5 trampoline…");
+    let origStub = new Uint8Array(stubAtomic.length);
+    for (let off = 0; off < origStub.length; off += 2) {
+      const hw = await cam.readU16((stubAddr + off) >>> 0);
+      origStub[off] = hw & 0xFF;
+      origStub[off + 1] = (hw >>> 8) & 0xFF;
+    }
+    if (bytesEqual(origStub, stubAtomic)) {
+      const saved = sessionStorage.getItem(STUB_SESSION_KEY);
+      if (saved && saved.length === stubAtomic.length * 2) {
+        origStub = hexToBytes(saved);
+        log("Recovered original postboot5 trampoline from interrupted session.", "log-warn");
+      } else {
+        throw new Error("Previous interrupted transfer left temporary op80 stub active. Please pull the battery for 5 seconds and reconnect.");
+      }
+    } else {
+      sessionStorage.setItem(STUB_SESSION_KEY, bytesToHex(origStub));
+    }
+
+    // 4. Upload 252B dual-mode atomic op80 engine to 0x06AA2000
+    setProgress(30, "Uploading 252 B atomic cache-flush engine…");
+    for (let off = 0; off < atomicCode.length; off += 2) {
+      const hw = atomicCode[off] | (atomicCode[off + 1] << 8);
+      await cam.writeU16Both((atomicCodeVa + off) >>> 0, hw, null);
+    }
+
+    const stagePassive = async () => {
+      const t0 = performance.now();
+      const maxBlk = BUNDLE.installer.maxBlockBytes;
+      let idx = 0, sentBlocks = 0, sentHw = 0;
+      const nPas = passive.length;
+      while (idx < nPas) {
+        const p0 = passive[idx];
+        const tv0 = isRestore ? p0.old : p0.val;
+        if (liveCached.get(p0.addr) === tv0) {
+          idx++;
+          continue;
+        }
+        const blkAddr = p0.addr;
+        const buf = [tv0 & 0xFF, (tv0 >>> 8) & 0xFF];
+        let dirtyInBlk = 1, lastDirtyLen = 2, lastDirtyIdx = idx + 1;
+        let j = idx + 1;
+        while (j < nPas && buf.length < maxBlk) {
+          const pj = passive[j];
+          if (pj.addr !== ((blkAddr + buf.length) >>> 0)) break;
+          const tvj = isRestore ? pj.old : pj.val;
+          buf.push(tvj & 0xFF, (tvj >>> 8) & 0xFF);
+          j++;
+          if (liveCached.get(pj.addr) !== tvj) {
+            dirtyInBlk++;
+            lastDirtyLen = buf.length;
+            lastDirtyIdx = j;
+          }
+        }
+        const payload = new Uint8Array(buf.slice(0, lastDirtyLen));
+        await cam.writeBlockOp80(blkAddr, payload, allowed);
+        sentBlocks++;
+        sentHw += dirtyInBlk;
+        idx = lastDirtyIdx;
+        const frac = dirtyPassive > 0 ? Math.min(1, sentHw / dirtyPassive) : 1;
+        setProgress(36 + Math.round(frac * 40), `Staging passive data (${sentBlocks} blocks · ${Math.round(frac * 100)}%)…`);
+      }
+      const dt = ((performance.now() - t0) / 1000).toFixed(2);
+      log(`Staged ${sentHw}/${nPas} passive halfwords in ${sentBlocks} × 1 KiB blocks (${dt}s).`);
+    };
+
+    const execAtomicTable = async (tblBytes, label) => {
+      const maxBlk = BUNDLE.installer.maxBlockBytes;
+      for (let off = 0; off < tblBytes.length; off += maxBlk) {
+        await cam.writeBlockOp80((atomicTblVa + off) >>> 0, tblBytes.subarray(off, off + maxBlk), null);
+      }
+      await cam.execAtomic();
+      log(`[ATOMIC-OP80] ${label} + L1/L2/I-cache flush OK.`, "log-ok");
+    };
+
+    // 5. Activate temporary 20B trampoline in try/finally so it is ALWAYS restored
+    let stubActive = false;
+    try {
+      setProgress(34, "Activating temporary op80 trampoline…");
+      for (let off = 0; off < stubAtomic.length; off += 2) {
+        const hw = stubAtomic[off] | (stubAtomic[off + 1] << 8);
+        await cam.writeU16Both((stubAddr + off) >>> 0, hw, null);
+      }
+      stubActive = true;
+
+      if (isRestore) {
+        const activeHooks = hooks.filter((p) => liveCached.get(p.addr) !== p.old);
+        const restoreTbl = packHookTable(activeHooks, false);
+        await execAtomicTable(restoreTbl, `Unhook ${activeHooks.length} active hook halfwords`);
+        await sleep(80);
+        await stagePassive();
+        await execAtomicTable(new Uint8Array(4), "Flush restored caves & bitrates to DRAM");
+      } else if (useHotswap) {
+        const unhookTbl = packHookTable(hooks, false);
+        await execAtomicTable(unhookTbl, `Unhook ${hooks.length} live hook halfwords to stock`);
+        await sleep(80);
+        await stagePassive();
+        const hookTbl = packHookTable(hooks, true);
+        await execAtomicTable(hookTbl, `Re-install ${hooks.length} hook halfwords`);
+      } else {
+        await stagePassive();
+        const hookTbl = packHookTable(hooks, true);
+        await execAtomicTable(hookTbl, `Install ${hooks.length} hook halfwords`);
+      }
+    } finally {
+      if (stubActive) {
+        try {
+          setProgress(80, "Restoring original postboot5 trampoline…");
+          for (let off = 0; off < origStub.length; off += 2) {
+            const hw = origStub[off] | (origStub[off + 1] << 8);
+            await cam.writeU16Both((stubAddr + off) >>> 0, hw, null);
+          }
+          sessionStorage.removeItem(STUB_SESSION_KEY);
+          log("Original postboot5 op80 stub restored cleanly.", "log-dim");
+        } catch (cleanupErr) {
+          log(`Cleanup warning (pull battery 5s to reset): ${cleanupErr.message}`, "log-err");
+        }
+      }
+    }
+
+    // 6. Full readback verification (hooks cached == uncached, passive uncached DRAM)
+    setProgress(84, "Verifying 100% of hooks & DRAM readback…");
+    for (const p of hooks) {
+      const target = isRestore ? p.old : p.val;
+      const gc = await cam.readU16(p.addr);
+      const gu = await cam.readU16((p.addr | 0x80000000) >>> 0);
+      if (gc !== target || gu !== target) {
+        throw new Error(`Post-apply hook mismatch @ ${hex(p.addr)}: cached=${hex(gc, 4)} uncached=${hex(gu, 4)} exp=${hex(target, 4)}`);
+      }
+    }
+    const uncAddrs = passive.map((p) => (p.addr | 0x80000000) >>> 0);
+    const liveUnc = await cam.readManyU16(uncAddrs, (done, total) => {
+      setProgress(86 + Math.round((done / total) * 14), `Verifying uncached DRAM (${done}/${total} pages)…`);
+    });
+    for (const p of passive) {
+      const target = isRestore ? p.old : p.val;
+      const gu = liveUnc.get((p.addr | 0x80000000) >>> 0);
+      if (gu !== target) {
+        throw new Error(`Post-apply DRAM mismatch @ ${hex(p.addr)}: uncached=${hex(gu, 4)} != exp=${hex(target, 4)}`);
+      }
+    }
+
+    const totalSec = ((performance.now() - tStart) / 1000).toFixed(1);
+    setProgress(100, isRestore
+      ? `Restored 100% stock V2.5 in RAM (${totalSec}s).`
+      : `Yi Peng installed & verified 100% in RAM (${totalSec}s)! Unplug USB & press Fn4.`
+    );
+    log(
+      `VERIFIED 100% (${hooks.length}/${hooks.length} hooks cached==uncached, ` +
+      `${passive.length}/${passive.length} passive DRAM halfwords) in ${totalSec}s!`,
+      "log-ok"
+    );
+    await checkCompatibility();
+  }
+
+  // --- Event Handlers ---
+  async function withBusy(fn) {
+    if (busy) return;
+    busy = true;
+    refreshButtons();
+    try {
+      await fn();
+    } catch (err) {
+      log(`ERROR: ${err.message || err}`, "log-err");
+      setProgress(0, `Error: ${err.message || err}`);
+    } finally {
+      busy = false;
+      refreshButtons();
+    }
+  }
+
+  $("btnConnect").addEventListener("click", () => withBusy(async () => {
+    setConnState("busy", "Waiting for USB chooser…");
+    const dev = await navigator.usb.requestDevice({
+      filters: [{ vendorId: BUNDLE.usb.vid, productId: BUNDLE.usb.pid }],
+    });
+    const inst = new Gh5sUsb(dev);
+    try {
+      await inst.open();
+      cam = inst;
+      setConnState("ok", `Connected · ${dev.productName || "DC-GH5S"} (04DA:2370)`);
+      log(`Connected to ${dev.productName || "Panasonic DC-GH5S"} (04DA:2370).`, "log-ok");
+      await checkCompatibility();
+    } catch (err) {
+      await inst.close();
+      setConnState("err", "Connection failed");
+      throw err;
+    }
+  }));
+
+  $("btnCheck").addEventListener("click", () => withBusy(async () => {
+    await checkCompatibility();
+  }));
+
+  $("btnDisconnect").addEventListener("click", () => withBusy(async () => {
+    if (cam) {
+      await cam.close();
+      cam = null;
+    }
+    setConnState("", "Disconnected");
+    $("liveSummary").classList.add("hidden");
+    setProgress(0, "Disconnected.");
+    log("Disconnected from camera.", "log-dim");
+  }));
+
+  $("btnInstall").addEventListener("click", () => withBusy(async () => {
+    const ok = await checkCompatibility();
+    if (!ok) return;
+    await runRamTransaction("install");
+  }));
+
+  $("btnRestore").addEventListener("click", () => withBusy(async () => {
+    const ok = await checkCompatibility();
+    if (!ok) return;
+    await runRamTransaction("restore");
+  }));
+
+  $("btnClearLog").addEventListener("click", (e) => {
+    e.preventDefault();
+    $("log").textContent = "";
+  });
+
+  for (const id of ["optAspect", "optOpenGate", "opt1x1", "optPhotoRaw", "optLpcm", "optGh7", "optFilmSim", "optOsd", "selSd", "selLang"]) {
+    $(id).addEventListener("change", refreshButtons);
+  }
+
+  if ("usb" in navigator) {
+    navigator.usb.addEventListener("disconnect", (ev) => {
+      if (cam && cam.dev === ev.device) {
+        cam = null;
+        setConnState("", "USB cable unplugged");
+        $("liveSummary").classList.add("hidden");
+        log("Camera disconnected.", "log-dim");
+        refreshButtons();
+      }
+    });
+  }
+
+  // --- Bootstrap ---
+  async function init() {
+    if (!("usb" in navigator) || !window.isSecureContext) {
+      $("browserWarn").classList.remove("hidden");
+      log("WebUSB unavailable in this browser/context. Open this page via HTTPS in Chrome/Edge.", "log-warn");
+    }
+    try {
+      const resp = await fetch("./bundle_v25.json", { cache: "no-cache" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      BUNDLE = await resp.json();
+      $("bundleBadge").textContent = `Yi Peng ${BUNDLE.version} · V2.5`;
+      log(`Loaded ${BUNDLE.name} ${BUNDLE.version} bundle (${Object.keys(BUNDLE.modules).length} modules, ${Object.keys(BUNDLE.bitrates).length} SD profiles).`, "log-ok");
+    } catch (err) {
+      $("bundleBadge").textContent = "Bundle load error";
+      log(`Failed to load bundle_v25.json: ${err.message}`, "log-err");
+    }
+    refreshButtons();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

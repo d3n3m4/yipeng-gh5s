@@ -484,11 +484,106 @@ def test_modular_lut_and_wifi_suite() -> None:
     assert rep["ok"] is False and br.state["rec"] is False, f"Rejected REC must not flip state: {rep}"
 
 
+def test_webusb_bundle() -> None:
+    """Verify docs/bundle_v25.json freshness, safety bounds, and byte-exact parity with gh5s_patcher.py."""
+    import base64
+    import json
+    from gh5s_patcher import build_patchset, parse_args
+    from tools.export_webusb_bundle import FORBIDDEN_ADDRS, OUT_PATH, build_bundle
+
+    assert OUT_PATH.exists(), f"Missing {OUT_PATH}; run `python3 tools/export_webusb_bundle.py`"
+    raw_text = OUT_PATH.read_text(encoding="utf-8")
+    assert "/home/" not in raw_text, "Local path leaked into docs/bundle_v25.json!"
+    html_text = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    assert "/home/" not in html_text, "Local path leaked into docs/index.html!"
+
+    on_disk = json.loads(raw_text)
+    fresh = build_bundle()
+    assert on_disk == fresh, "docs/bundle_v25.json is stale — re-run `python3 tools/export_webusb_bundle.py`"
+
+    # Ensure zero forbidden flash-flag addresses and zero overlap with 0x06AA2000..0x06AA2FFF atomic staging zone
+    def _unpack_mod(mod: dict) -> dict[int, tuple[int, int]]:
+        out: dict[int, tuple[int, int]] = {}
+        for run in mod["passive"]:
+            base = run[0]
+            new_b = base64.b64decode(run[1])
+            old_b = base64.b64decode(run[2]) if len(run) > 2 else None
+            for off in range(0, len(new_b), 2):
+                a = base + off
+                assert a not in FORBIDDEN_ADDRS, f"Forbidden addr 0x{a:08x} in bundle"
+                assert not (0x06AA2000 <= a < 0x06AA3000), f"Atomic staging overlap @ 0x{a:08x}"
+                ov = struct.unpack_from("<H", old_b, off)[0] if old_b is not None else 0xFFFF
+                nv = struct.unpack_from("<H", new_b, off)[0]
+                out[a] = (ov, nv)
+        for a, ov, nv in mod.get("hooks", []):
+            assert a not in FORBIDDEN_ADDRS, f"Forbidden hook addr 0x{a:08x} in bundle"
+            assert not (0x06AA2000 <= a < 0x06AA3000), f"Atomic staging overlap @ 0x{a:08x}"
+            out[a] = (ov, nv)
+        return out
+
+    def _assemble_js_equiv(
+        *, aspect: bool, og: bool, sq: bool, photo: bool, lpcm: bool, gh7: bool, film: bool, osd: bool, sd: str, lang: str
+    ) -> dict[int, tuple[int, int]]:
+        m: dict[int, tuple[int, int]] = {}
+        if lpcm:
+            m.update(_unpack_mod(on_disk["modules"]["lpcm24_menu"]))
+        if aspect:
+            m.update(_unpack_mod(on_disk["modules"]["aspect_modes"]))
+            br = on_disk["bitrates"][sd]
+            cf = (
+                (1 if sq else 0)
+                | (4 if br["longg"] != 150 else 0)
+                | 8
+                | (32 if og else 0)
+                | ((br["longg"] & 0xFFF) << 8)
+                | ((br["alli"] & 0xFFF) << 20)
+            )
+            cfa = on_disk["config"]["configFlags"]
+            m[cfa] = (0xFFFF, cf & 0xFFFF)
+            m[cfa + 2] = (0xFFFF, (cf >> 16) & 0xFFFF)
+            m.update(_unpack_mod({"passive": br["passive"]}))
+        if gh7:
+            m.update(_unpack_mod(on_disk["modules"]["gh7_extras"]))
+        if photo:
+            key = "photo_full_raw_og" if aspect else "photo_full_raw_standalone"
+            m.update(_unpack_mod(on_disk["modules"][key]))
+        if film:
+            m.update(_unpack_mod(on_disk["modules"]["film_sim"]))
+        if osd:
+            m.update(_unpack_mod(on_disk["modules"]["osd_cinema"]))
+            la = on_disk["config"]["osdInitLang"]
+            m[la] = (0xFFFF, on_disk["config"]["langs"][lang])
+            m[la + 2] = (0xFFFF, 0)
+        return m
+
+    parity_cases = [
+        (
+            ["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--osd-cinema", "--osd-lang", "fr", "--sd-profile", "v60"],
+            dict(aspect=True, og=True, sq=True, photo=True, lpcm=True, gh7=True, film=True, osd=True, sd="v60", lang="fr"),
+        ),
+        (
+            ["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--osd-cinema", "--osd-lang", "en", "--sd-profile", "v30"],
+            dict(aspect=True, og=True, sq=True, photo=True, lpcm=True, gh7=True, film=True, osd=True, sd="v30", lang="en"),
+        ),
+        (
+            ["--photo-full-raw"],
+            dict(aspect=False, og=False, sq=False, photo=True, lpcm=False, gh7=False, film=False, osd=False, sd="v60", lang="en"),
+        ),
+    ]
+    for cli_argv, js_opts in parity_cases:
+        ps, _ = build_patchset(parse_args(cli_argv))
+        py_map = {p.addr: (p.old_u16, p.new_u16) for p in ps.patches}
+        js_map = _assemble_js_equiv(**js_opts)
+        assert py_map == js_map, f"WebUSB bundle mismatch for {cli_argv}: py={len(py_map)}, js={len(js_map)}"
+    print(f"[PASS] docs/bundle_v25.json ({len(raw_text):,} B, 100% byte-exact parity with gh5s_patcher.py) verified")
+
+
 def main() -> int:
     caves_only = "--caves-only" in sys.argv[1:]
     test_caves_disasm()
     test_bitrate_math_standalone()
     test_modular_lut_and_wifi_suite()
+    test_webusb_bundle()
     if caves_only:
         print("\nALL STANDALONE CAVE & MATH CHECKS PASSED 100%!")
         return 0
