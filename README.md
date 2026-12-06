@@ -14,25 +14,9 @@ If Yi Peng is useful to you, give the project a star. Choose **Watch → Custom 
 
 ---
 
-## Frame Markers
-
-The diagram shows how each delivery format fits inside the 1.47:1 Open Gate frame.
-
-![Delivery crops inside the GH5S Open Gate frame, to scale](assets/yipeng_frame_markers_open_gate.svg)
-
-*The 3:2 cut is shown for reference only: it removes under 2% of the height, so it needs no guide. 16:9, 2.39:1, 4:5 and 9:16 each have a guide in the Cinema Menu.*
-
-Compose a widescreen master and a vertical cut in the same take. With the Yi Peng Cinema Menu enabled, open **Fn4 → ASSIST → Cinema Guides** and select **2.39:1 + 9:16**. The horizontal guides frame the scope cut and the vertical guides frame the portrait cut. Both appear on the LCD and EVF while the camera records the full selected frame and keeps HDMI clean.
-
-![2.39:1 lines and 9:16 guides over the lantern-lighting frame](assets/yipeng_frame_markers.jpg)
-
-*2.39:1 + 9:16 over the cover frame, redrawn at the Cinema Menu positions on the 900 × 600 LCD canvas. The 9:16 guides stop short of the edges so they stay clear of the 2.39:1 lines; the vertical cut still uses the full height.*
-
-Other choices include 16:9, 4:5, XPan 65:24, 2.39:1 lines or matte, 1.85:1, vertical 9:16, the golden ratio, a thirds grid and a center cross.
-
 ## What's Unlocked
 
-* **Video framing.** Open Gate reads 4080 × 2768 pixels and records 3680 × 2496 in 10-bit 4:2:2. The 3:2, 4:3 and square modes give you other ways to frame in camera. The sensor diagram below shows exactly what each mode uses.
+* **Video framing.** Open Gate reads 4080 × 2768 pixels and records 3680 × 2496 in 10-bit 4:2:2. The 3:2, 4:3 and square modes give you other ways to frame in camera. The sensor diagram below shows exactly what each mode uses. Frame markers also work in Open Gate and 3:2, where Panasonic's firmware turns them off, so you can for example frame a 3:2 or 2.39:1 cut while recording Open Gate.
 * **RAW stills.** The 4:3 photo slot can capture an 11.3 MP, 4080 × 2768 `.RW2` file. The mechanical shutter records 14-bit RAW and the electronic shutter records 12-bit RAW.
 * **Cinema Menu.** Press **Fn4** for framing guides, a stereo audio meter and camera settings in five languages. Save a setup to your SD card to use it again on the next shoot.
 * **Color.** Choose from eight built-in film looks or load your own LUT from an SD card. The looks affect the rendered image and leave the RAW photo data intact.
