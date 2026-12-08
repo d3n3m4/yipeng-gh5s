@@ -42,15 +42,6 @@ from tools.ram_deployer import (
     read_u16,
     read_u32,
 )
-from tools.ypr2dng import (
-    CODEC_NOCMP_C7,
-    CODEC_NOCMP_U16,
-    CODEC_PANA_CMP_V4,
-    CODEC_PANA_CMP_V5,
-    YPR_FRM_FMT,
-    RawFrameMeta,
-    pack_ypr_header,
-)
 
 # ---------------------------------------------------------------------------
 # Verified GH5S V2.5 ROM / RAM / MMIO Addresses
@@ -441,6 +432,15 @@ def inspect_live_isp(r) -> dict[str, int]:
 
 def snap_live_bayer_ro(r, out_ypr: Path, stream: str = "auto") -> int:
     """Zero-write USB snapshot of the live uncached Bayer or CMP buffer into a `.YPR` container."""
+    from tools.ypr2dng import (
+        CODEC_NOCMP_C7,
+        CODEC_NOCMP_U16,
+        CODEC_PANA_CMP_V4,
+        CODEC_PANA_CMP_V5,
+        YPR_FRM_FMT,
+        RawFrameMeta,
+        pack_ypr_header,
+    )
     info = inspect_live_isp(r)
     use_cmp = (stream == "cmp") or (stream == "auto" and info["cmp_en"] and info["cmp_pa"] and info["cmp_bytes"] > 0)
     if use_cmp:
@@ -579,7 +579,8 @@ def run_dual_sd_benchmark(fw_dir: Path, total_mb: int = 64, chunk_kb: int = 2048
                 tot_bytes = (n_chunks * 2 if mode == 3 else n_chunks) * chunk_bytes
 
                 print(f"\n  -> Running Mode {mode}: {mode_names[mode]} ({tot_bytes / 1e6:.1f} MB)...", flush=True)
-                _write_u16_both(r, BENCH_CTRL_VA, BSTATE_ARMED, allowed=None)
+                ack = _send_16(r, _build_16_req(0x9C, BENCH_CTRL_UNC, BSTATE_ARMED))
+                assert ack[:5] == b"\x08\x00\xff\x01\x00", f"Arm write failed: {ack.hex()}"
 
                 t_arm = time.monotonic()
                 t_io_start: float | None = None

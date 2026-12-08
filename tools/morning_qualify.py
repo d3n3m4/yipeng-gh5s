@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         return _print_plan()
 
     if args.step == "step1-probe-ro":
-        rc = _run([py, "gh5s_patcher.py", "--ram-status"])
+        rc = _run([py, "gh5s_patcher.py", "--all", "--ram-status"])
         if rc != 0:
             return rc
         return _run([py, "tools/persistent_flasher.py", "--probe-ro"])

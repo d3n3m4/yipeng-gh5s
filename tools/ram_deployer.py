@@ -420,12 +420,14 @@ def dump_live_status(r) -> None:
         0x59504F53, 0x59503232, 0x59503330, 0x59503332, 0x59503333,
         0x59503334, 0x59503335, 0x59503336, 0x59503430, 0x59503432,
         0x59503434, 0x59503435, 0x59503436, 0x59503437, 0x59503438, 0x59503439, 0x59503441, 0x59503442,
+        0x59503530,
     )
     if osd_magic not in known_magics:
         osd_base = G_OSD_CTRL_BASE
         osd_magic = read_u32(r, osd_base)
     if osd_magic in known_magics:
         osd_ver = {
+            0x59503530: "v5.0",
             0x59503442: "v4.9",
             0x59503441: "v4.9-pre2",
             0x59503439: "v4.9-pre",
@@ -570,6 +572,12 @@ def run_ram_action(
                     continue
                 if 0x069C88A8 <= p.addr < 0x069C8A28:
                     continue  # film_sim master LUT table entry (e.g. b8=3 -> b8=15)
+                if p.module == "photo_full_raw" and 0x069B4C00 <= p.addr < 0x069B4E00:
+                    continue  # older photo_full_raw table W/H (e.g. 4080x2768 -> 4128x2752)
+                if p.module in ("open_gate", "photo_full_raw", "lpcm24_menu", "osd_cinema") and (
+                    (p.new_u16 & 0x8000) == 0x8000 and (cur & 0x8000) == 0x8000
+                ):
+                    continue  # older Thumb-2 BL/B.W hw2 targeting a slightly shifted cave offset
                 bad_hooks.append((p, cur))
             if bad_hooks:
                 detail = ", ".join(f"0x{p.addr:08x}(live=0x{c:04x})" for p, c in bad_hooks[:6])
@@ -665,8 +673,14 @@ def run_ram_action(
                     f"cached=0x{gc:04x}, uncached=0x{gu:04x}, exp=0x{target_val:04x}"
                 )
         # Verify 100% of ALL passive caves/data landed identically in uncached DRAM via fast 1 KiB block reads!
-        live_uncached = read_many_u16(r, [p.addr | 0x80000000 for p in passive])
-        for p in passive:
+        # Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7, OsdHist 0x06AC7C00..0x06AC7DFF)
+        # which Yi Peng Cinema OS initializes on the very first 60Hz VSync flip after hooks are enabled.
+        verify_passive = [
+            p for p in passive
+            if not (apply_mode and ((0x06AA5F00 <= p.addr < 0x06AA5FF8) or (0x06AC7C00 <= p.addr < 0x06AC7E00)))
+        ]
+        live_uncached = read_many_u16(r, [p.addr | 0x80000000 for p in verify_passive])
+        for p in verify_passive:
             target_val = p.new_u16 if apply_mode else p.old_u16
             gu = live_uncached[p.addr | 0x80000000]
             if gu != target_val:

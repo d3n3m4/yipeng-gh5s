@@ -59,7 +59,8 @@
 #define ADDR_VOU0_PIC_PLANE3    0x082D474Cu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=3) */
 #define ADDR_DRIVE_STATE_W      0x08361B50u  /* u32: [0x08361B20+0x30] bits[7:4] = Drive Dial (0=Burst,2=Single) */
 #define ADDR_PLAYBACK_SUBSTATE  0x08361BDBu  /* u8:  2 while in Playback mode */
-#define ADDR_EXP_MODE           0x0836FFD8u  /* u8:  11,16,17,18,68,75 = Creative Video / VFR (ROM 0x062C629C) */
+#define ADDR_IS_CREATIVE_VIDEO  0x081ACE10u  /* ROM 0x061F76BA: ([+1] | [+2]) != 0 ONLY in Creative Video / VFR */
+#define ADDR_EXP_MODE           0x0836FFD8u  /* u8:  exposure sub-mode (11=P,16=A,17=S,18=M, shared Photo/Video) */
 #define ADDR_PHOTO_STYLE_UI     0x08370014u  /* u8:  [0x0836FB40+0x4D4] live shooting UI Photo Style ID */
 #define ADDR_ISP_CONTRAST       0x08370015u  /* u8:  [+0x4D5] param #0: 0..10 (5 = 0 neutral) */
 #define ADDR_ISP_SHARPNESS      0x08370016u  /* u8:  [+0x4D6] param #1: 0..10 (5 = 0 neutral) */
@@ -601,8 +602,10 @@ static uint32_t calc_crc32(const uint8_t *data, uint32_t len) {
  *   - Creative Video / VFR dial modes at 0x0836FFD8: 11, 16, 17, 18, 68, 75.
  * ------------------------------------------------------------------------- */
 static inline int is_creative_video_mode(void) {
-    uint8_t m = *(volatile uint8_t *)ADDR_EXP_MODE;
-    return (m == 11u || m == 16u || m == 17u || m == 18u || m == 68u || m == 75u);
+    /* Exact Panasonic ROM FN_IS_CREATIVE_VIDEO (0x061F76BA):
+     * 1 ONLY in Creative Video M / VFR mode, 0 in ALL Still Photo modes (P/A/S/M/iA). */
+    return (*(volatile uint8_t *)(ADDR_IS_CREATIVE_VIDEO + 1u) != 0u)
+        || (*(volatile uint8_t *)(ADDR_IS_CREATIVE_VIDEO + 2u) != 0u);
 }
 
 static inline int is_any_shooting_screen(uint16_t scr) {
@@ -1157,50 +1160,25 @@ static const char *get_hires_label(uint8_t mode) {
 }
 
 static void sync_hires_drive_mode(uint8_t mode) {
-    volatile OsdHist *hh = get_hist();
-    if (mode != HIRES_OFF && mode < HIRES_COUNT) {
-        if (is_creative_video_mode()) return;
-        uint32_t cur_d = (*(volatile uint32_t *)ADDR_DRIVE_STATE_W >> 4) & 0xFu;
-        uint8_t  cur_r = *(volatile uint8_t *)ADDR_RAM_BURST_RATE;
-        if (!hh->sr_drive_overridden) {
-            if (cur_d != 0u || cur_r != 7u) {
-                hh->sr_saved_drive      = (uint8_t)cur_d;
-                hh->sr_saved_rate       = cur_r;
-                hh->sr_drive_overridden = 1u;
-                ((void (*)(uint32_t, uint32_t))FN_SIM_DRIVE_DIAL)(0u, 0u);
-            }
-        } else if (cur_d != 0u) {
-            ((void (*)(uint32_t, uint32_t))FN_SIM_DRIVE_DIAL)(0u, 0u);
-        }
-    } else if (hh->sr_drive_overridden) {
-        uint8_t orig_d = hh->sr_saved_drive;
-        uint8_t orig_r = hh->sr_saved_rate;
-        hh->sr_drive_overridden = 0u;
-        ((void (*)(uint32_t, uint32_t))FN_SIM_DRIVE_DIAL)(orig_d, 0u);
-        if (orig_r >= 1u && orig_r <= 7u) {
-            ((void (*)(uint32_t))FN_SET_BURST_RATE)(orig_r);
-        }
-    }
+    /* Discrete 30ms shutter taps work natively in [S] Single without touching Drive Dial or burst_rate! */
+    (void)mode;
+}
+
+static uint32_t hires_shots_taken(volatile OsdHist *hh) {
+    uint16_t cur_seq = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
+    return (cur_seq >= hh->sr_start_seq)
+         ? (uint32_t)(cur_seq - hh->sr_start_seq)
+         : (uint32_t)(255u + (uint32_t)cur_seq - (uint32_t)hh->sr_start_seq);
 }
 
 static void stop_hires_burst_now(volatile OsdHist *hh) {
-    if (hh->sr_state == 2u) {
-        if (hh->sr_phys_held) {
-            hh->sr_state        = 3u;
-            hh->sr_release_sent = 1u;
-            hh->sr_timer        = 200u; /* 2.0s max finger-hold cooldown */
-        } else {
-            hh->sr_state        = 0u;
-            hh->sr_release_sent = 0u;
-            hh->sr_timer        = 0u;
-        }
-        ((void (*)(void))FN_REMOTE_SHTR_STOP)();
-    } else if (hh->sr_state == 1u) {
-        hh->sr_state        = 0u;
+    uint32_t shtr_mask = (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
+    if (hh->sr_state == 1u || hh->sr_state == 2u) {
+        hh->sr_state        = 3u;
         hh->sr_release_sent = 0u;
-        hh->sr_timer        = 0u;
-        ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_HALF, 2u);
-    } else {
+        hh->sr_timer        = 100u; /* 1.00s mandatory cooldown */
+        ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(shtr_mask, 2u);
+    } else if (hh->sr_state != 3u) {
         hh->sr_state        = 0u;
         hh->sr_release_sent = 0u;
         hh->sr_timer        = 0u;
@@ -1227,7 +1205,10 @@ static const char *get_aspect_label(int compact) {
             }
             return compact ? "4:3 RAW" : "4:3 RAW 3680\x87" "2760";
         }
-        if (ar == 0x0200u) return compact ? "3:2 RAW"  : "3:2 RAW 3840\x87" "2560";
+        if (ar == 0x0200u) {
+            if (has_p_og && pw == 4128u && ph == 2752u) return compact ? "3:2 OG" : "3:2 OG 4128\x87" "2752";
+            return compact ? "3:2 RAW" : "3:2 RAW 3840\x87" "2560";
+        }
         if (ar == 0x0300u) return compact ? "16:9 RAW" : "16:9 RAW 4016\x87" "2256";
         if (ar == 0x0400u) return compact ? "1:1 RAW"  : "1:1 RAW 2752\x87" "2752";
         return "RAW Auto";
@@ -3885,9 +3866,12 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
     switch (item_id) {
         /* --- TAB 1: SENSOR --- */
         case ITEM_SENSOR_FMT: {
-            static const uint16_t AR_VID[4] = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
-            static const uint16_t AR_PHO[4] = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
-            const uint16_t *ring = is_creative_video_mode() ? AR_VID : AR_PHO;
+            uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+            int wide_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
+            static const uint16_t AR_VID[4]      = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
+            static const uint16_t AR_PHO[4]      = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
+            static const uint16_t AR_PHO_WIDE[4] = { 0x0200u, 0x0100u, 0x0300u, 0x0400u };
+            const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_og ? AR_PHO_WIDE : AR_PHO);
             int idx = wrap_ring(get_aspect_ring_idx(), delta, 4);
             set_sensor_aspect_ratio(ring[idx]);
             get_hist()->og_pair_active = (idx == 0) ? 1u : 0u;
@@ -4208,10 +4192,13 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
     uint32_t item_id = flat_item_id(tab, row);
 
     switch (item_id) {
-        case ITEM_SENSOR_FMT:
-            set_sensor_aspect_ratio(is_creative_video_mode() ? 0x0300u : 0x0100u);
+        case ITEM_SENSOR_FMT: {
+            uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+            uint16_t photo_og = ((cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u)) ? 0x0200u : 0x0100u;
+            set_sensor_aspect_ratio(is_creative_video_mode() ? 0x0300u : photo_og);
             get_hist()->og_pair_active = 1u;
             break;
+        }
         case ITEM_HIRES_BURST:
             c->hires_burst_mode = HIRES_OFF;
             sync_hires_drive_mode(HIRES_OFF);
@@ -4409,33 +4396,35 @@ int osd_key_hook_impl(UiMsg *msg) {
         }
         if (hh->sr_state != 0u) {
             if (hh->sr_state == 1u) {
-                /* 100ms anti-click-shock settle while preserving S1 half-press AF/AE lock */
-                *(volatile uint32_t *)ADDR_HELD_KEYS_W0 |= KEY_SHUTTER_HALF;
+                /* WAIT_NEXT_TAP: wait for previous exposure to finish (max 350ms), then fire 30ms tap */
                 if (hh->sr_timer > 0u) hh->sr_timer--;
-                if (hh->sr_timer == 0u) {
-                    hh->sr_start_seq = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
-                    hh->sr_state     = 2u;
-                    hh->sr_timer     = 450u; /* 4.5s hard safety watchdog */
-                    ((void (*)(void))FN_REMOTE_SHTR_START)();
+                uint32_t taken = hires_shots_taken(hh);
+                if (taken >= (uint32_t)hh->sr_target || hh->sr_drive_overridden >= hh->sr_target) {
+                    stop_hires_burst_now(hh);
+                } else if ((taken >= (uint32_t)hh->sr_drive_overridden && hh->sr_timer <= 25u) || hh->sr_timer == 0u) {
+                    hh->sr_drive_overridden++;
+                    hh->sr_state = 2u;
+                    hh->sr_timer = 3u; /* 30ms momentary tap ON */
+                    ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL, 0u);
                 }
             } else if (hh->sr_state == 2u) {
-                uint16_t cur_seq = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
-                uint32_t taken = (cur_seq >= hh->sr_start_seq)
-                               ? (uint32_t)(cur_seq - hh->sr_start_seq)
-                               : (uint32_t)(255u + (uint32_t)cur_seq - (uint32_t)hh->sr_start_seq);
-                if (taken >= (uint32_t)hh->sr_target || hh->sr_timer == 0u) {
-                    stop_hires_burst_now(hh);
-                } else {
-                    hh->sr_timer--;
-                    *(volatile uint32_t *)ADDR_HELD_KEYS_W0 |= (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
-                    if ((c->tick_cnt & 3u) == 0u) {
-                        ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL, 3u);
+                /* TAP_HOLD: unconditionally release S1+S2 after 30ms — impossible to latch! */
+                if (hh->sr_timer > 0u) hh->sr_timer--;
+                if (hh->sr_timer == 0u) {
+                    ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL | KEY_SHUTTER_HALF, 2u);
+                    if (hh->sr_drive_overridden >= hh->sr_target) {
+                        hh->sr_state = 3u;
+                        hh->sr_timer = 100u; /* 1.00s cooldown */
+                    } else {
+                        hh->sr_state = 1u;
+                        hh->sr_timer = 35u;  /* wait up to 350ms for next shot */
                     }
                 }
             } else if (hh->sr_state == 3u) {
                 if (hh->sr_timer > 0u) hh->sr_timer--;
-                if (!hh->sr_phys_held || hh->sr_timer == 0u) {
-                    hh->sr_state = 0u;
+                if (hh->sr_timer == 0u) {
+                    hh->sr_state        = 0u;
+                    hh->sr_phys_held    = 0u;
                     hh->sr_release_sent = 0u;
                 }
             }
@@ -4482,20 +4471,27 @@ int osd_key_hook_impl(UiMsg *msg) {
                 if (has_both_og) {
                     uint8_t cur_vid = is_creative_video_mode() ? 1u : 0u;
                     uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+                    int wide_og = ((cfg & (1u << 6)) != 0u);
+                    int is_cur_og = cur_vid ? (ar == 0x0300u)
+                                            : (ar == 0x0100u || (wide_og && ar == 0x0200u));
                     if (!hh->mode_init) {
                         hh->mode_init = 1u;
                         hh->last_is_vid = cur_vid;
-                        hh->og_pair_active = ((cur_vid && ar == 0x0300u) || (!cur_vid && ar == 0x0100u)) ? 1u : 0u;
+                        hh->og_pair_active = is_cur_og ? 1u : 0u;
                     } else if (cur_vid != hh->last_is_vid) {
                         hh->last_is_vid = cur_vid;
-                        if (!cur_vid && ar == 0x0300u) {
-                            /* Video Open Gate (16:9 slot) -> Photo Open Gate (4:3 4080x2768 RAW slot)! */
+                        if (!cur_vid && (hh->og_pair_active || ar == 0x0300u)) {
+                            /* Video Open Gate (16:9 slot) -> Photo Full Open Gate (3:2 slot if wide_og, else 4:3 slot)! */
                             hh->og_pair_active = 1u;
-                            set_sensor_aspect_ratio(0x0100u);
-                        } else if (cur_vid && ar == 0x0100u && hh->og_pair_active) {
-                            /* Photo Open Gate (4:3 slot) -> Video Open Gate (16:9 3680x2496 slot)! */
+                            set_sensor_aspect_ratio(wide_og ? 0x0200u : 0x0100u);
+                        } else if (cur_vid && (hh->og_pair_active || ar == 0x0100u || (wide_og && ar == 0x0200u))) {
+                            /* Photo Full Open Gate (3:2 or 4:3 slot) -> Video Full Open Gate (16:9 slot)! */
+                            hh->og_pair_active = 1u;
                             set_sensor_aspect_ratio(0x0300u);
                         }
+                    } else {
+                        /* Continuously track whether user is currently shooting in Open Gate */
+                        hh->og_pair_active = is_cur_og ? 1u : 0u;
                     }
                 }
                 if (c->hires_burst_mode != HIRES_OFF && hh->sr_state == 0u && !is_creative_video_mode()) {
@@ -4593,41 +4589,16 @@ int osd_key_hook_impl(UiMsg *msg) {
             uint8_t hr_n = hires_target_frames(c->hires_burst_mode);
             uint32_t shtr_mask = (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
             if (hh->sr_state != 0u) {
-                if (w0_press & (KEY_CENTER | KEY_PLAY | KEY_MOVIE | trig)) {
-                    hh->sr_phys_held = 0u;
+                if (hh->sr_state != 3u && (w0_press & ~shtr_mask) != 0u) {
+                    /* Any non-shutter button immediately aborts the remaining High-Res taps */
                     stop_hires_burst_now(hh);
                     ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
                     return 1;
                 }
-                if (hh->sr_state == 1u) {
+                if (hh->sr_state == 3u) {
+                    /* Cooldown: let releases pass, ignore any queued synthetic shutter press */
                     if (w0_rel & shtr_mask) {
-                        hh->sr_phys_held = 0u;
-                        *(volatile uint32_t *)ADDR_HELD_KEYS_W0 |= KEY_SHUTTER_HALF;
-                    }
-                    if ((w0_step & shtr_mask) || (w0_rel & shtr_mask)) {
-                        ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
-                        return 1;
-                    }
-                } else if (hh->sr_state == 2u) {
-                    if (w0_rel & shtr_mask) {
-                        hh->sr_phys_held = 0u;
-                        *(volatile uint32_t *)ADDR_HELD_KEYS_W0 |= shtr_mask;
-                        msg->payload[3] &= ~shtr_mask;
-                        if ((msg->payload[1] | msg->payload[2] | msg->payload[3] | w1_dials | w2_joy) == 0u) {
-                            ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
-                            return 1;
-                        }
-                    }
-                } else if (hh->sr_state == 3u) {
-                    if ((w0_rel & shtr_mask) && hh->sr_release_sent) {
-                        hh->sr_release_sent = 0u;
                         return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
-                    }
-                    if (w0_rel & shtr_mask) {
-                        hh->sr_phys_held = 0u;
-                        hh->sr_state = 0u;
-                        ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
-                        return 1;
                     }
                     if (w0_step & shtr_mask) {
                         ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
@@ -4637,23 +4608,15 @@ int osd_key_hook_impl(UiMsg *msg) {
             } else if (hr_n != 0u && !(c->flags & FLAG_MENU_OPEN) && is_lv
                        && !is_creative_video_mode() && *(volatile uint8_t *)ADDR_IS_MOVIE_REC == 0u
                        && (w0_press & KEY_SHUTTER_FULL) != 0u) {
-                if (((*(volatile uint32_t *)ADDR_DRIVE_STATE_W >> 4) & 0xFu) != 0u) {
-                    sync_hires_drive_mode(c->hires_burst_mode);
-                }
-                hh->sr_target       = hr_n;
-                hh->sr_phys_held    = 1u;
-                hh->sr_release_sent = 0u;
-                hh->sr_timer        = 10u; /* 100ms anti-click-shock settle */
-                hh->sr_state        = 1u;
-                *(volatile uint32_t *)ADDR_HELD_KEYS_W0 |= KEY_SHUTTER_HALF;
-                if (w0_press & KEY_SHUTTER_HALF) {
-                    msg->payload[0] &= ~KEY_SHUTTER_FULL;
-                    msg->payload[1] &= ~KEY_SHUTTER_FULL;
-                    msg->payload[2] &= ~KEY_SHUTTER_FULL;
-                    return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
-                }
-                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
-                return 1;
+                /* Let Shot #1 fire 100% natively (zero Drive Dial change, zero LiveView crop jump!)
+                 * and schedule exactly (hr_n - 1) discrete 30ms shutter taps. */
+                hh->sr_start_seq        = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
+                hh->sr_target           = hr_n;
+                hh->sr_drive_overridden = 1u;   /* shots_fired = 1 */
+                hh->sr_phys_held        = 0u;
+                hh->sr_release_sent     = 0u;
+                hh->sr_timer            = 35u;  /* 350ms settle after Shot #1 before tap #2 */
+                hh->sr_state            = 1u;   /* WAIT_NEXT_TAP */
             }
         }
 
