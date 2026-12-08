@@ -3080,11 +3080,368 @@ static void draw_audio_tab_vu(const Canvas *cv, volatile OsdCtrl *c, const UiStr
     }
 }
 
-/* Full-Body XL [DISP] Technical Help Sheet (876x486px @ y=64..550 — zero sliced tabs, zero double footer!) */
-static void draw_disp_info_card(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab, uint32_t row, const UiStrings *s) {
+/* Dynamic per-value explanation for the [DISP] Active-Option Spotlight Card (FR + EN).
+ * Compact indexed tables keep Thumb-2 code & .rodata well under the 131,040 B postboot3 ceiling
+ * while updating LIVE on every LEFT/RIGHT click! */
+static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c, const ItemView *iv, int fr) {
+    if (iv->widget == WIDGET_LOCKED) {
+        return fr ? "Verrouill" G_e_ac " par le profil couleur actif (V-Log L / HLG)."
+                  : "Locked by active Picture Profile (V-Log L / HLG).";
+    }
+    switch (item_id) {
+        case ITEM_SENSOR_FMT: {
+            uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+            uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+            int wide = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
+            if (!is_creative_video_mode()) {
+                if (ar == 0x0100u || (wide && ar == 0x0200u))
+                    return fr ? "RAW 14-bit 4128" G_mul "2752 (11,36 MP) + pont auto Vid" G_e_ac "o OG."
+                              : "14-bit RAW 4128" G_mul "2752 (11.36 MP) + auto Video OG bridge.";
+                if (ar == 0x0200u) return fr ? "Photo 3:2 classique (3840" G_mul "2560, cercle MFT)."
+                                             : "Standard 3:2 still (3840" G_mul "2560, MFT circle).";
+                if (ar == 0x0300u) return fr ? "Photo 16:9 (4016" G_mul "2256) : cadrage vid" G_e_ac "o direct."
+                                             : "Widescreen 16:9 still (4016" G_mul "2256) for video framing.";
+                return fr ? "Photo carr" G_e_ac "e native 1:1 (2752" G_mul "2752, 7,6 MP)."
+                          : "Native 1:1 square still (2752" G_mul "2752, 7.6 MP).";
+            }
+            if (ar == 0x0300u) {
+                return wide
+                    ? (fr ? "Plein capteur 4128" G_mul "2752 -> 3744" G_mul "2496 (10b 4:2:2). Champ max !"
+                          : "Full-width 4128" G_mul "2752 -> 3744" G_mul "2496 (10b 4:2:2). Max FOV!")
+                    : (fr ? "Plein capteur 4080" G_mul "2768 -> 3680" G_mul "2496 (99,2% capteur)."
+                          : "Full-sensor 4080" G_mul "2768 -> 3680" G_mul "2496 (99.2% sensor).");
+            }
+            if (ar == 0x0200u) return fr ? "3:2 classique 3840" G_mul "2560 -> 3744" G_mul "2496 (z" G_e_ac "ro vignettage MFT)."
+                                         : "Classic 3:2 3840" G_mul "2560 -> 3744" G_mul "2496 (tight MFT lenses).";
+            if (ar == 0x0100u) return fr ? "4:3 anamorphique (3328" G_mul "2496) : ratio natif anamo 2x."
+                                         : "4:3 Anamorphic (3328" G_mul "2496): native 2x anamorphic ratio.";
+            return fr ? "Carr" G_e_ac " 1:1 natif (2496" G_mul "2496) : 16:9 + 9:16 ou format carr" G_e_ac "."
+                      : "Native 1:1 square (2496" G_mul "2496): square or dual 16:9+9:16.";
+        }
+        case ITEM_HIRES_BURST: {
+            static const char *const T[4][2] = {
+                { "Off: normal single shutter capture.",
+                  "D" G_e_ac "sactiv" G_e_ac " : d" G_e_ac "clenchement photo normal." },
+                { "1 tap in [S] = 6 RAWs (~1.5s) -> 25.6 MP handheld.",
+                  "1 clic [S] = 6 RAW (~1,5s) -> 25,6 MP main lev" G_e_ac "e." },
+                { "1 tap in [S] = 8 RAWs (~2s) -> 45.4 MP (2x) detail.",
+                  "1 clic [S] = 8 RAW (~2s) -> 45,4 MP (2x) d" G_e_ac "tail max." },
+                { "1 tap in [S] = 12 RAWs (~3s) -> -10 dB low-light NR.",
+                  "1 clic [S] = 12 RAW (~3s) -> -10 dB bruit de nuit." }
+            };
+            uint32_t m = c->hires_burst_mode;
+            return T[m < 4u ? m : 0u][fr];
+        }
+        case ITEM_ISP_ORGANIC: {
+            static const char *const T[3][2] = {
+                { "Stock ISP: digital sharpening active (even in V-Log L).",
+                  "ISP d'origine : accentuation num" G_e_ac "rique active (+ NR)." },
+                { "Cuts all 6 sharpening filters (-35% halos), keeps NR. Best!",
+                  "Coupe la nettet" G_e_ac " (-35% halos), garde le NR. Top en V-Log !" },
+                { "Cuts sharpening + forced NR: raw cinema grain for grading.",
+                  "Coupe nettet" G_e_ac " + NR forc" G_e_ac " : grain capteur pur (post-prod)." }
+            };
+            uint32_t m = *(volatile uint32_t *)ADDR_G_ISP_ORGANIC_UNC;
+            return T[m < 3u ? m : 0u][fr];
+        }
+        case ITEM_DUAL_ISO: {
+            static const char *const T[3][2] = {
+                { "Auto switches between Low and High native ISO circuits.",
+                  "Bascule auto entre circuit bas et haut selon l'ISO." },
+                { "Locks Low circuit (ISO 400 V-Log / 160 Std): max daylight.",
+                  "Circuit bas forc" G_e_ac " (ISO 400 V-Log / 160) : dynamique jour max." },
+                { "Locks High circuit (ISO 2500 V-Log / 800 Std): clean night!",
+                  "Circuit haut natif (ISO 2500 V-Log / 800) : nuit ultra-propre !" }
+            };
+            uint32_t v = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
+            return T[v < 3u ? v : 0u][fr];
+        }
+        case ITEM_SS_GAIN: {
+            static const char *const T[4][2] = {
+                { "Standard photo readout: shutter in seconds + ISO.",
+                  "Affichage photo classique : vitesse (1/50s) + ISO." },
+                { "Cinema 180" G_deg " shutter angle (auto motion blur) + ISO.",
+                  "Angle 180" G_deg " cin" G_e_ac " (flou mouvement constant) + ISO." },
+                { "Shutter speed in seconds + broadcast gain in dB.",
+                  "Vitesse en secondes + gain broadcast en dB." },
+                { "Cinema 180" G_deg " shutter angle + broadcast gain in dB.",
+                  "Angle 180" G_deg " cin" G_e_ac " + gain broadcast en dB." }
+            };
+            uint32_t v = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
+            return T[v < 4u ? v : 0u][fr];
+        }
+        case ITEM_LUMINANCE: {
+            static const char *const T[3][2] = {
+                { "Legal video 16-235 (64-940): universal Rec.709 standard.",
+                  "Plage vid" G_e_ac "o 16-235 (64-940) : standard universel Rec.709." },
+                { "Full 0-255 range: widest code values (check NLE levels).",
+                  "Plage compl" G_e_gr "te 0-255 : amplitude max (v" G_e_ac "rifier montage)." },
+                { "16-255 (64-1023): keeps super-whites & true video black.",
+                  "Plage 16-255 (64-1023) : garde super-blancs sans d" G_e_ac "laver." }
+            };
+            uint32_t v = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
+            return T[v < 3u ? v : 0u][fr];
+        }
+        case ITEM_SILENT:
+            return (*(volatile uint8_t *)ADDR_EEP_SILENT_MODE)
+                ? (fr ? "Obturateur " G_e_ac "lectronique 100% muet, z" G_e_ac "ro vibration ni bip."
+                      : "100% silent electronic shutter, zero shake or beeps.")
+                : (fr ? "Obturateur m" G_e_ac "canique : z" G_e_ac "ro banding, 14-bit plein & flash."
+                      : "Mechanical shutter: zero banding, full 14-bit & flash.");
+        case ITEM_STEALTH_REC:
+            return (c->flags & FLAG_STEALTH_REC)
+                ? (fr ? "Noircit le LCD d" G_e_gr "s REC (discret / batterie). HDMI intact !"
+                      : "Blacks out LCD during REC (stealth/battery). HDMI intact!")
+                : (fr ? "Affichage LCD normal actif pendant l'enregistrement."
+                      : "Normal LCD display stays active during recording.");
+        case ITEM_FILM_STYLE: {
+            uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+            if (st == 13u) return fr ? "V-Log L 12 stops : courbe plate pour " G_e_ac "talonnage (+1 EV)."
+                                     : "12-stop V-Log L flat log curve for grading (ETTR +1 EV).";
+            if (st == 15u) return fr ? "HLG HDR (Rec.2020) : grande dynamique pour HDR ou SDR."
+                                     : "HLG HDR (Rec.2020): wide dynamic range for HDR or SDR.";
+            if (st == 11u) return fr ? "Cin" G_e_ac "-D : dynamique " G_e_ac "tendue douce, sans LUT obligatoire."
+                                     : "Cine-D: wide dynamic range & soft highlights, no LUT needed.";
+            if (st == 12u) return fr ? "Cin" G_e_ac "-V : contraste cin" G_e_ac "ma pr" G_e_cf "t " G_a_gr " diffuser directement."
+                                     : "Cine-V: punchy filmic contrast ready straight out of camera.";
+            if (st == 6u)  return fr ? "LUT 3D 9" G_mul "9" G_mul "9 mat" G_e_ac "rielle Venus Engine (rendu pellicule !)."
+                                     : "Hardware 9" G_mul "9" G_mul "9 Venus 3D LUT (baked film emulation!).";
+            if (st == 4u || st == 14u) return fr ? "Noir & Blanc mat" G_e_ac "riel contrast" G_e_ac " directement en bo" G_i_cf "tier."
+                                                 : "Hardware monochrome look with rich tonal contrast.";
+            return fr ? "Profil couleur Panasonic natif (SET = aper" G_c_cd "u nu 86%)."
+                      : "Native Panasonic color profile (SET = 86% naked preview).";
+        }
+        case ITEM_WB_MODE: {
+            uint8_t wb = *(volatile uint8_t *)ADDR_WB_MODE;
+            if (wb == 0u || wb == 19u || wb == 20u)
+                return fr ? "Balance auto (AWB) : rapide mais peut d" G_e_ac "river en vid" G_e_ac "o."
+                          : "Auto White Balance: fast, may shift during video clips.";
+            if (wb >= 10u && wb <= 13u)
+                return fr ? "Kelvin fixe (K1..K4) : couleurs 100% stables entre plans !"
+                          : "Locked Kelvin (K1..K4): 100% consistent color across cuts!";
+            return fr ? "Pr" G_e_ac "r" G_e_ac "glage fixe (Soleil/Nuage/Tungst" G_e_gr "ne) : z" G_e_ac "ro d" G_e_ac "rive."
+                      : "Fixed preset (Daylight/Shade/Tungsten): zero color drift.";
+        }
+        case ITEM_VLOG_ASSIST:
+            return (*(volatile uint8_t *)ADDR_EEP_VLOG_ASSIST)
+                ? (fr ? "Affiche une LUT Rec.709 " G_a_gr " l'" G_e_ac "cran sans alt" G_e_ac "rer le V-Log L."
+                      : "Previews Rec.709 LUT on screen without altering V-Log L.")
+                : (fr ? "Affiche le V-Log L brut plat (sans LUT de pr" G_e_ac "visualisation)."
+                      : "Shows raw flat V-Log L image without preview LUT.");
+        case ITEM_FALSE_COLOR: {
+            static const char *const T[4][2] = {
+                { "False Color off: normal full-color LiveView.",
+                  "False Color coup" G_e_ac " : LiveView couleur normal." },
+                { "V-Log L: Pink=skin (42-55%), Green=18%, Red=clip >80%.",
+                  "V-Log L : Rose=peau (42-55%), Vert=18%, Rouge=clip >80%." },
+                { "Rec.709: Pink=skin (60-70%), Green=42%, Red=clip >95%.",
+                  "Rec.709 : Rose=peau (60-70%), Vert=42%, Rouge=clip >95%." },
+                { "Pure B&W viewfinder (records color) to judge contrast.",
+                  "Viseur N&B pur (enregistre en couleur) pour le contraste." }
+            };
+            uint32_t fc = c->false_color_mode;
+            return T[fc < 4u ? fc : 0u][fr];
+        }
+        case ITEM_WAVEFORM: {
+            static const char *const T[4][2] = {
+                { "Luma Waveform & Spotmeter disabled.",
+                  "Oscilloscope Luma & Spotm" G_e_gr "tre d" G_e_ac "sactiv" G_e_ac "s." },
+                { "60 fps Luma Waveform bottom-right: monitor blacks & clip.",
+                  "Oscillo Luma 60 fps bas-droite : surveille noirs & clip." },
+                { "60 fps Luma Waveform bottom-left: keeps right side clear.",
+                  "Oscillo Luma 60 fps bas-gauche : laisse la droite libre." },
+                { "Center IRE Spotmeter: exact luminance % under crosshair.",
+                  "Spotm" G_e_gr "tre IRE central : % luminance exact sous la croix." }
+            };
+            uint32_t wf = c->waveform_mode;
+            return T[wf < 4u ? wf : 0u][fr];
+        }
+        case ITEM_CROPMASK: {
+            uint32_t m = c->cropmask;
+            if (m == MASK_OFF) return fr ? "Aucun guide de cadrage superpos" G_e_ac " sur le LiveView."
+                                         : "No frame guide overlay on LiveView.";
+            if (m == MASK_ANA_20X || m == MASK_ANA_15X || m == MASK_ANA_133X)
+                return fr ? "Cadre 2.39:1 calcul" G_e_ac " pour ton objectif anamorphique."
+                          : "2.39:1 target frame for your anamorphic squeeze ratio.";
+            if (m == MASK_9_16_VERT || m == MASK_4_5_VERT)
+                return fr ? "Cadrage vertical (Reels/Portrait) dans ton Open Gate !"
+                          : "Vertical social crop inside your horizontal Open Gate!";
+            if (m == MASK_239_PLUS_9_16)
+                return fr ? "Double guide simultan" G_e_ac " 2.39:1 Scope + 9:16 vertical !"
+                          : "Dual simultaneous 2.39:1 Scope + 9:16 vertical guides!";
+            return fr ? "Guide sur LCD/EVF uniquement (jamais grav" G_e_ac " dans le fichier)."
+                      : "LCD/EVF guide only (never burned into files or HDMI).";
+        }
+        case ITEM_AF_MODE: {
+            uint8_t af = *(volatile uint8_t *)ADDR_AF_MODE;
+            if (af == 1u) return fr ? "AFS : verrouille la MAP sur sujet fixe (top photo & High-Res)."
+                                    : "AFS: single focus lock for static subjects & High-Res.";
+            if (af == 5u) return fr ? "AFF : verrouille puis suit si le sujet se met " G_a_gr " bouger."
+                                    : "AFF: locks focus then tracks if subject moves.";
+            if (af == 8u) return fr ? "AFC : suivi autofocus continu en mouvement."
+                                    : "AFC: continuous autofocus tracking for motion.";
+            return fr ? "Mise au point manuelle pure (MF) — id" G_e_ac "al avec Peaking."
+                      : "Pure Manual Focus (MF) — pair with Focus Peaking.";
+        }
+        case ITEM_PEAKING: {
+            static const char *const T[3][2] = {
+                { "Focus Peaking disabled.", "Focus Peaking d" G_e_ac "sactiv" G_e_ac "." },
+                { "Peaking LOW: thin precise outline for wide-open lenses.",
+                  "Peaking BAS : trait fin et pr" G_e_ac "cis (grande ouverture)." },
+                { "Peaking HIGH: strong highlight, legible in bright sun.",
+                  "Peaking HAUT : surlignage fort, lisible en plein soleil." }
+            };
+            uint32_t p = *(volatile uint8_t *)ADDR_EEP_PEAK_LVL;
+            return T[p < 3u ? p : 0u][fr];
+        }
+        case ITEM_ZEBRA: {
+            static const char *const T[3][2] = {
+                { "Zebra stripes disabled.", "Motif Zebra d" G_e_ac "sactiv" G_e_ac "." },
+                { "Zebra 1 active: stripes areas above threshold 1.",
+                  "Zebra 1 actif : hachure au-dessus du seuil 1 (peau/hauts)." },
+                { "Zebra 2 active: highlight clipping alert on threshold 2.",
+                  "Zebra 2 actif : alerte d'" G_e_ac "cr" G_e_cf "tage (clipping) seuil 2." }
+            };
+            uint32_t z = *(volatile uint8_t *)ADDR_EEP_ZEBRA;
+            return T[z < 3u ? z : 0u][fr];
+        }
+        case ITEM_LPCM: {
+            static const char *const T[4][2] = {
+                { "Stock Panasonic 16-bit audio.", "Audio standard 16-bit Panasonic." },
+                { "Uncompressed 48 kHz / 16-bit LPCM.", "LPCM 48 kHz / 16-bit non compress" G_e_ac "." },
+                { "Native 48k/24-bit LPCM on int. & 3.5mm mic (no XLR1!).",
+                  "LPCM 48k/24-bit natif micro interne & 3,5mm (sans XLR1 !)." },
+                { "96 kHz / 24-bit LPCM (requires physical DMW-XLR1).",
+                  "LPCM 96 kHz / 24-bit (n" G_e_ac "cessite le module DMW-XLR1)." }
+            };
+            uint32_t x = *(volatile uint8_t *)ADDR_EEP_XLR_SETTING;
+            return T[x < 4u ? x : 0u][fr];
+        }
+        case ITEM_AUDIO_MON:
+            return (*(volatile uint8_t *)ADDR_EEP_AUDIO_MON == 2u)
+                ? (fr ? "Son enregistr" G_e_ac " : retour casque fid" G_e_gr "le au fichier (l" G_e_ac "g" G_e_gr "re latence)."
+                      : "Recorded sound: post-codec audio (slight delay, true file).")
+                : (fr ? "Temps r" G_e_ac "el : retour casque z" G_e_ac "ro latence direct pr" G_e_ac "ampli."
+                      : "Real-time: zero-latency headphone feed from mic preamp.");
+        case ITEM_LV_OVERLAYS: {
+            static const char *const T[3][2] = {
+                { "Q.MENU opens Yi Peng OS (Delete stays stock).",
+                  "Q.MENU ouvre Yi Peng OS (Corbeille reste d'origine)." },
+                { "Delete / Fn4 opens Yi Peng OS (Q.MENU stays stock).",
+                  "Corbeille / Fn4 ouvre Yi Peng OS (Q.MENU reste d'origine)." },
+                { "Both Q.MENU and Delete/Fn4 open Yi Peng OS.",
+                  "Q.MENU et Corbeille/Fn4 ouvrent tous les deux Yi Peng OS." }
+            };
+            uint32_t tm = c->trig_mode;
+            return T[tm < 3u ? tm : 0u][fr];
+        }
+        case ITEM_USER_MODE:
+            return (c->flags & FLAG_USER_PERSO)
+                ? (fr ? "Profil PERSO : raccourcis rapides & r" G_e_ac "glages sauvegard" G_e_ac "s sur SD."
+                      : "PERSONAL profile: solo shortcuts & prefs saved on SD.")
+                : (fr ? "Profil PUBLIC : comportement standard et neutre."
+                      : "PUBLIC profile: neutral universal workflow.");
+        case ITEM_CONST_PREV:
+            return iv->step_idx
+                ? (fr ? "Pr" G_e_ac "visualise l'effet r" G_e_ac "el de la vitesse & ouverture en M."
+                      : "Previews true shutter speed & aperture blur in M mode.")
+                : (fr ? "Aper" G_c_cd "u standard : " G_e_ac "cran toujours lumineux pour cadrer facilement."
+                      : "Standard bright LiveView for easy framing in dark scenes.");
+        case ITEM_LV_BOOST: {
+            static const char *const T[3][2] = {
+                { "Normal LiveView brightness.", "Luminosit" G_e_ac " LiveView normale." },
+                { "Mode 1: smooth night boost (~30 fps) for dark scenes.",
+                  "Mode 1 : boost nuit fluide (~30 fps) pour cadrer dans le noir." },
+                { "Mode 2: maximum night gain (15 fps) for astro / starlight.",
+                  "Mode 2 : gain nuit maximal (15 fps) pour astro & tr" G_e_gr "s basse lumi" G_e_gr "re." }
+            };
+            uint32_t b = (uint32_t)iv->step_idx;
+            return T[b < 3u ? b : 0u][fr];
+        }
+        case ITEM_MIC_LIMITER:
+            return iv->step_idx
+                ? (fr ? "Limiteur actif : prot" G_e_gr "ge automatiquement contre la saturation."
+                      : "Limiter ON: prevents sudden audio clipping on loud peaks.")
+                : (fr ? "Limiteur coup" G_e_ac " : dynamique micro brute non compress" G_e_ac "e."
+                      : "Limiter OFF: full uncompressed mic dynamic range.");
+        case ITEM_WIND_CUT: {
+            static const char *const T[4][2] = {
+                { "Wind filter off: full bass response preserved.",
+                  "Filtre vent coup" G_e_ac " : bande passante grave 100% pr" G_e_ac "serv" G_e_ac "e." },
+                { "LOW: gentle sub-bass cut for light breeze.",
+                  "BAS : coupe-bas doux pour l" G_e_ac "g" G_e_gr "re brise." },
+                { "STD: balanced wind rumble reduction outdoors.",
+                  "STD : r" G_e_ac "duction " G_e_ac "quilibr" G_e_ac "e du bruit de vent en ext" G_e_ac "rieur." },
+                { "HIGH: strong wind cut (thins out low voices).",
+                  "HAUT : coupure vent forte (all" G_e_gr "ge les voix graves)." }
+            };
+            uint32_t w = (uint32_t)iv->step_idx;
+            return T[w < 4u ? w : 0u][fr];
+        }
+        case ITEM_HUD_MODE: {
+            static const char *const T[5][2] = {
+                { "100% stock Panasonic LiveView (zero Yi Peng HUD bars).",
+                  "LiveView 100% Panasonic d'origine (z" G_e_ac "ro barre HUD Yi Peng)." },
+                { "Cinema top bar (format/codec/ISO) + stock bottom expo bar.",
+                  "Bandeau cin" G_e_ac " haut (format/ISO) + barre d'expo bas Panasonic." },
+                { "Full cinema HUD: top info bar + bottom 16-step studio VU.",
+                  "HUD cin" G_e_ac " complet : bandeau haut + VU-m" G_e_gr "tre studio 16 segments." },
+                { "Bottom 16-step stereo audio VU meter only.",
+                  "VU-m" G_e_gr "tre audio st" G_e_ac "r" G_e_ac "o 16 segments en bas uniquement." },
+                { "Compact 28px OLED EVF top ribbon (uncluttered eyepiece).",
+                  "Ruban EVF fin 28px en haut (viseur " G_e_ac "pur" G_e_ac ")." }
+            };
+            uint32_t p = (uint32_t)iv->step_idx;
+            return T[p < 5u ? p : 0u][fr];
+        }
+        case ITEM_SD_LUT:
+            return fr ? "Choisissez le slot LUT1..4 (GAUCHE/DROITE) puis SET pour charger."
+                      : "Pick LUT1..4 slot (LEFT/RIGHT) then press SET to load from SD.";
+        case ITEM_SD_CFG:
+            return fr ? "Appuyez sur SET pour sauver/recharger vos r" G_e_ac "glages dans YIPENG.CFG."
+                      : "Press SET to save or reload your Yi Peng settings on SD card.";
+        case ITEM_WIFI_AP:
+            return is_wifi_active()
+                ? (fr ? "Wi-Fi actif : connexion t" G_e_ac "l" G_e_ac "phone/PC ouverte (SET pour couper)."
+                      : "Wi-Fi active: phone/PC remote link open (SET to toggle).")
+                : (fr ? "Wi-Fi coup" G_e_ac " : appuyez sur SET pour lancer le point d'acc" G_e_gr "s."
+                      : "Wi-Fi off: press SET to launch the camera access point.");
+        case ITEM_LANG:
+            return fr ? "Change instantan" G_e_ac "ment la langue de tous les menus & aides Yi Peng."
+                      : "Instantly switches language across all Yi Peng menus & help cards.";
+        default:
+            break;
+    }
+    if (iv->widget == WIDGET_BIP || iv->widget == WIDGET_LIN) {
+        if (item_id == ITEM_MIC_GAIN)
+            return fr ? "Pr" G_e_ac "ampli micro (-12 " G_a_gr " +6 dB). Visez -12/-6 dB au VU-m" G_e_gr "tre !"
+                      : "Mic preamp (-12 to +6 dB). Aim for -12 to -6 dB peaks!";
+        if (item_id == ITEM_HP_VOL)
+            return fr ? "Volume casque seul (ne change jamais le niveau enregistr" G_e_ac ")."
+                      : "Headphone volume only (never affects recorded level).";
+        if (iv->step_idx == iv->zero_idx)
+            return fr ? "Valeur neutre (0) : r" G_e_ac "glage usine du profil actif."
+                      : "Neutral (0): factory baseline of active profile.";
+        return (iv->step_idx > iv->zero_idx)
+            ? (fr ? "Augment" G_e_ac " (+) : renforce cet effet (SET = aper" G_c_cd "u 86%)."
+                  : "Boosted (+): strengthens effect (SET = 86% preview).")
+            : (fr ? "R" G_e_ac "duit (-) : adoucit pour un rendu organique (SET = aper" G_c_cd "u)."
+                  : "Reduced (-): softens for gentler look (SET = 86% preview).");
+    }
+    return 0;
+}
+
+/* Full-Body XL [DISP] Spotlight Help Card (876x486px @ y=64..550):
+ *   1. Header + Live-adjustable value selector (y=64..155)
+ *   2. Active-Option Spotlight Hero Card (y=168..304) — updates LIVE on every LEFT/RIGHT click!
+ *   3. Overview / Context Card (y=316..428)
+ *   4. Tip & Shortcut Bar (y=440..536)
+ */
+static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab, uint32_t row, const UiStrings *s) {
     uint32_t acc     = TAB_ACCENTS[tab];
     uint32_t item_id = flat_item_id(tab, row);
     const ItemText *it = &s->items[item_id];
+    int is_fr = (get_lang_idx(c) == LANG_FR);
 
     char vtmp[28];
     ItemView iv;
@@ -3111,27 +3468,72 @@ static void draw_disp_info_card(const Canvas *cv, volatile OsdCtrl *c, uint32_t 
     /* Live-adjustable XL 348px Option 1 Value Box aligned to card grid (x = 528..876!) */
     draw_value_box(cv, 528, cy + 19, 348, 56, iv.val_str, 1, locked, is_mod, acc);
 
-    /* 4 Crisp Square Technical Cards (85px tall, 8px gap, 26px Noto Sans Medium word-wrapped!) */
-    uint32_t tip_bg = blend_u8(acc, COL_CARD_BG, 34u);
-    uint32_t tip_bd = blend_u8(acc, COL_BORDER, 110u);
+    /* Split static it->info into up to 4 lines (line 0 = overview, line 1/2 = extra detail, last = tip) */
+    const char *ln_ptr[4] = { 0, 0, 0, 0 };
+    int32_t     ln_len[4] = { 0, 0, 0, 0 };
+    int         ln_cnt    = 0;
     const char *p = it->info;
-    int32_t by = cy + 104;
-    int line_no = 0;
-    while (*p && line_no < 4) {
+    while (*p && ln_cnt < 4) {
         const char *eol = p;
-        int32_t n = 0;
-        while (*eol && *eol != '\n') { eol++; n++; }
-        int is_tip = (line_no == 3);
-        uint32_t bbg = is_tip ? tip_bg : COL_VAL_BOX;
-        uint32_t bbd = is_tip ? tip_bd : COL_BORDER;
-        fill_rect(cv, cx + 18, by, cw - 36, 85, bbg);
-        draw_box(cv, cx + 18, by, cw - 36, 85, 1, bbd);
-        fill_rect(cv, cx + 18, by, is_tip ? 5 : 4, 85, is_tip ? acc : COL_STEEL);
-        draw_text_wrap2(cv, &FONT_MD, cx + 36, by + 42, cw - 72, 32, p, n,
-                        is_tip ? COL_WHITE : COL_TEXT, bbg);
-        by += 93;
-        line_no++;
+        while (*eol && *eol != '\n') eol++;
+        ln_ptr[ln_cnt] = p;
+        ln_len[ln_cnt] = (int32_t)(eol - p);
+        ln_cnt++;
         p = (*eol == '\n') ? (eol + 1) : eol;
+    }
+
+    /* --- HERO BLOCK 1: ACTIVE-OPTION SPOTLIGHT CARD (y = 168..304, 136px tall!) --- */
+    const char *dyn = get_active_option_help(item_id, c, &iv, is_fr);
+    int32_t sy = cy + 104;
+    int32_t sh = 136;
+    uint32_t hero_bg = blend_u8(acc, COL_CARD_BG, 46u);
+    uint32_t hero_bd = blend_u8(acc, COL_WHITE, 195u);
+    fill_rect(cv, cx + 18, sy, cw - 36, sh, hero_bg);
+    draw_box(cv, cx + 18, sy, cw - 36, sh, 2, hero_bd);
+    fill_rect(cv, cx + 18, sy, 6, sh, acc);
+
+    /* Active pill badge top-left: [ ACTIF : <VALUE> ] */
+    char badge[44];
+    int bp = 0;
+    const char *b_pfx = is_fr ? "ACTIF : " : "ACTIVE: ";
+    for (int i = 0; b_pfx[i]; i++) badge[bp++] = b_pfx[i];
+    for (int i = 0; iv.val_str && iv.val_str[i] && bp < 42; i++) badge[bp++] = iv.val_str[i];
+    badge[bp] = '\0';
+    int32_t bw = text_w(&FONT_SM, badge) + 20;
+    if (bw > cw - 80) bw = cw - 80;
+    fill_rect(cv, cx + 34, sy + 12, bw, 26, acc);
+    draw_text_clip(cv, &FONT_SM, cx + 44, sy + 25, cx + 34 + bw - 8, badge, COL_BG_PURE, acc);
+
+    const char *hero_txt = dyn ? dyn : (ln_cnt > 0 ? ln_ptr[0] : "");
+    int32_t hero_len = dyn ? str_len(dyn) : (ln_cnt > 0 ? ln_len[0] : 0);
+    draw_text_wrap2(cv, &FONT_MD, cx + 36, sy + 88, cw - 72, 34, hero_txt, hero_len, COL_WHITE, hero_bg);
+
+    /* --- BLOCK 2: OVERVIEW / PRINCIPLE CARD (y = 316..428, 112px tall) --- */
+    int32_t oy = sy + sh + 12;
+    int32_t oh = 112;
+    fill_rect(cv, cx + 18, oy, cw - 36, oh, COL_VAL_BOX);
+    draw_box(cv, cx + 18, oy, cw - 36, oh, 1, COL_BORDER);
+    fill_rect(cv, cx + 18, oy, 4, oh, COL_STEEL);
+    draw_text(cv, &FONT_SM, cx + 36, oy + 20, is_fr ? "PRINCIPE" : "OVERVIEW", COL_MUTED, COL_VAL_BOX);
+    int ov_idx = (dyn != 0 || ln_cnt <= 1) ? 0 : 1;
+    if (ov_idx < ln_cnt) {
+        draw_text_wrap2(cv, &FONT_MD, cx + 36, oy + 70, cw - 72, 32,
+                        ln_ptr[ov_idx], ln_len[ov_idx], COL_TEXT, COL_VAL_BOX);
+    }
+
+    /* --- BLOCK 3: TIP / SHORTCUT BAR (y = 440..536, 96px tall) --- */
+    int32_t ty = oy + oh + 12;
+    int32_t th = 96;
+    uint32_t tip_bg = COL_HDR_BG;
+    uint32_t tip_bd = blend_u8(acc, COL_BORDER, 90u);
+    fill_rect(cv, cx + 18, ty, cw - 36, th, tip_bg);
+    draw_box(cv, cx + 18, ty, cw - 36, th, 1, tip_bd);
+    fill_rect(cv, cx + 18, ty, 5, th, acc);
+    draw_text(cv, &FONT_SM, cx + 36, ty + 18, is_fr ? "ASTUCE / RACCOURCI" : "TIP / SHORTCUT", acc, tip_bg);
+    int tip_idx = (ln_cnt >= 2) ? (ln_cnt - 1) : 0;
+    if (tip_idx < ln_cnt) {
+        draw_text_wrap2(cv, &FONT_SM, cx + 36, ty + 62, cw - 72, 26,
+                        ln_ptr[tip_idx], ln_len[tip_idx], COL_TEXT, tip_bg);
     }
 }
 

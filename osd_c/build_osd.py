@@ -43,6 +43,10 @@ def build() -> Path:
         "-fno-builtin",
         "-fno-pie",
         "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-ffunction-sections",
+        "-fdata-sections",
         "-Wall", "-Wextra",
         "-c", str(SRC),
         "-o", str(OBJ),
@@ -77,7 +81,7 @@ def build() -> Path:
     ])
     for sym in ("osd_gfx_entry", "osd_key_hook_impl", "osd_flip_entry", "osd_param_entry", "osd_flip2_entry"):
         assert sym in dis, f"Missing {sym} in entry table:\n{dis}"
-    assert len(raw) <= 0x21C00, f"Binary too large: {len(raw)} bytes > 0x21C00 (reserved 0x06AC7C00..0x06AC7FFF for OsdHist)"
+    assert len(raw) <= 0x1FFE0, f"Binary too large: {len(raw)} bytes > 0x1FFE0 (131,040 B postboot3 Always-On ceiling)"
 
     print(f"[OK] Built {BIN.name}: {len(raw)} bytes (0x06AA6000..0x{0x06AA6000 + len(raw):08x})")
     for line in dis.splitlines():
