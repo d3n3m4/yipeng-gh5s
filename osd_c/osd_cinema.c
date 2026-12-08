@@ -59,7 +59,8 @@
 #define ADDR_VOU0_PIC_PLANE3    0x082D474Cu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=3) */
 #define ADDR_DRIVE_STATE_W      0x08361B50u  /* u32: [0x08361B20+0x30] bits[7:4] = Drive Dial (0=Burst,2=Single) */
 #define ADDR_PLAYBACK_SUBSTATE  0x08361BDBu  /* u8:  2 while in Playback mode */
-#define ADDR_IS_CREATIVE_VIDEO  0x081ACE10u  /* ROM 0x061F76BA: ([+1] | [+2]) != 0 ONLY in Creative Video / VFR */
+#define ADDR_IS_CREATIVE_VIDEO  0x081ACE10u  /* ROM 0x061F76BA: ([+1] | [+2]) != 0 in Video/RecArea mode */
+#define ADDR_PIPE_MODE          0x0861E78Cu  /* u8:  [0x0861E684+0x108] == 2 ONLY in Movie LiveView pipeline */
 #define ADDR_EXP_MODE           0x0836FFD8u  /* u8:  exposure sub-mode (11=P,16=A,17=S,18=M, shared Photo/Video) */
 #define ADDR_PHOTO_STYLE_UI     0x08370014u  /* u8:  [0x0836FB40+0x4D4] live shooting UI Photo Style ID */
 #define ADDR_ISP_CONTRAST       0x08370015u  /* u8:  [+0x4D5] param #0: 0..10 (5 = 0 neutral) */
@@ -427,6 +428,7 @@ typedef struct {
     uint8_t  mode_init;              /* 1 once Video/Photo Open Gate auto-bridge initialized */
     uint8_t  last_is_vid;            /* previous is_creative_video_mode() state */
     uint8_t  og_pair_active;         /* 1 when Open Gate should seamlessly follow Video <-> Photo */
+    uint8_t  og_sw_cnt;              /* debounce ticks before firing Video <-> Photo OG bridge */
     uint8_t  gfx1_hidden;            /* 1 while VOU0 GFX1 (AF/MF reticle) & Zebra/Peaking hidden */
     uint8_t  sr_state;               /* 0=idle, 1=settle(100ms), 2=capturing, 3=wait_finger_up */
     uint8_t  sr_target;              /* target RAW frames (6, 8, or 12) */
@@ -602,9 +604,10 @@ static uint32_t calc_crc32(const uint8_t *data, uint32_t len) {
  *   - Creative Video / VFR dial modes at 0x0836FFD8: 11, 16, 17, 18, 68, 75.
  * ------------------------------------------------------------------------- */
 static inline int is_creative_video_mode(void) {
-    /* Exact Panasonic ROM FN_IS_CREATIVE_VIDEO (0x061F76BA):
-     * 1 ONLY in Creative Video M / VFR mode, 0 in ALL Still Photo modes (P/A/S/M/iA). */
-    return (*(volatile uint8_t *)(ADDR_IS_CREATIVE_VIDEO + 1u) != 0u)
+    /* Exact match with patches/open_gate.py is_video_mode() & patches/photo_full_raw.py:
+     * [0x0861E78C] == 2 in Creative Video / Movie LiveView pipeline, 0/1 in Still Photo modes. */
+    return (*(volatile uint8_t *)ADDR_PIPE_MODE == 2u)
+        || (*(volatile uint8_t *)(ADDR_IS_CREATIVE_VIDEO + 1u) != 0u)
         || (*(volatile uint8_t *)(ADDR_IS_CREATIVE_VIDEO + 2u) != 0u);
 }
 
@@ -1391,9 +1394,12 @@ static int get_film_ring_idx(volatile OsdCtrl *c) {
 }
 
 static int get_aspect_ring_idx(void) {
-    static const uint16_t AR_VID[4] = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
-    static const uint16_t AR_PHO[4] = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
-    const uint16_t *ring = is_creative_video_mode() ? AR_VID : AR_PHO;
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    int wide_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
+    static const uint16_t AR_VID[4]      = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
+    static const uint16_t AR_PHO[4]      = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
+    static const uint16_t AR_PHO_WIDE[4] = { 0x0200u, 0x0100u, 0x0300u, 0x0400u };
+    const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_og ? AR_PHO_WIDE : AR_PHO);
     uint16_t cur = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
     for (int i = 0; i < 4; i++) if (ring[i] == cur) return i;
     return 0;
@@ -4880,19 +4886,26 @@ int osd_key_hook_impl(UiMsg *msg) {
                         hh->mode_init = 1u;
                         hh->last_is_vid = cur_vid;
                         hh->og_pair_active = is_cur_og ? 1u : 0u;
+                        hh->og_sw_cnt = 0u;
                     } else if (cur_vid != hh->last_is_vid) {
-                        hh->last_is_vid = cur_vid;
-                        if (!cur_vid && (hh->og_pair_active || ar == 0x0300u)) {
-                            /* Video Open Gate (16:9 slot) -> Photo Full Open Gate (3:2 slot if wide_og, else 4:3 slot)! */
-                            hh->og_pair_active = 1u;
-                            set_sensor_aspect_ratio(wide_og ? 0x0200u : 0x0100u);
-                        } else if (cur_vid && (hh->og_pair_active || ar == 0x0100u || (wide_og && ar == 0x0200u))) {
-                            /* Photo Full Open Gate (3:2 or 4:3 slot) -> Video Full Open Gate (16:9 slot)! */
-                            hh->og_pair_active = 1u;
-                            set_sensor_aspect_ratio(0x0300u);
+                        /* Wait 4 ticks (~160ms) on clean LiveView so Panasonic's mode-switch
+                         * finishes before we switch the EEPROM/RAM aspect slot cleanly. */
+                        if (++hh->og_sw_cnt >= 4u) {
+                            hh->og_sw_cnt = 0u;
+                            hh->last_is_vid = cur_vid;
+                            if (!cur_vid && (hh->og_pair_active || ar == 0x0300u)) {
+                                /* Video Open Gate (16:9 slot) -> Photo Full Open Gate (3:2 slot if wide_og, else 4:3)! */
+                                hh->og_pair_active = 1u;
+                                set_sensor_aspect_ratio(wide_og ? 0x0200u : 0x0100u);
+                            } else if (cur_vid && (hh->og_pair_active || ar == 0x0100u || (wide_og && ar == 0x0200u))) {
+                                /* Photo Full Open Gate (3:2 or 4:3 slot) -> Video Full Open Gate (16:9 slot)! */
+                                hh->og_pair_active = 1u;
+                                set_sensor_aspect_ratio(0x0300u);
+                            }
                         }
                     } else {
                         /* Continuously track whether user is currently shooting in Open Gate */
+                        hh->og_sw_cnt = 0u;
                         hh->og_pair_active = is_cur_og ? 1u : 0u;
                     }
                 }
