@@ -22,6 +22,9 @@ Features:
   --lpcm24-menu       Unlock native 16-bit / 24-bit LPCM menu toggle (XLR Mic Adaptor Setting)
                       for internal & 3.5mm mics without DMW-XLR1 (preserves real XLR1 & 16-bit Wind Cut).
   --gh7-extras        Unlock Video Guide Line / Aspect Marker inside 3:2, Open Gate & 4:3 Anamorphic.
+  --organic-isp [M]   Live Venus Engine hardware digital sharpness & forced NR bypass:
+                      organic (default: 0-sharpness, S1H / OLPF roll-off), pure (0-sharpness + 0-NR,
+                      Raw264 grain), or stock (install hook for live Yi Peng OS switching).
   --photo-full-raw [RES]
                       Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP,
                       99.3% active sensor]; optional: 4080x2760 [11.26 MP], 4000x2760 [11.04 MP]).
@@ -57,12 +60,14 @@ from patches.bitrates import (
 from patches.common import PatchSet, load_decrypted_v25
 from patches.film_sim import FILM_SIM_SLOTS, apply_film_sim
 from patches.gh7_extras import apply_gh7_extras
+from patches.isp_organic import ISP_ORGANIC_MODES, apply_isp_organic
 from patches.lpcm24_menu import apply_lpcm24_menu
 from patches.open_gate import apply_open_gate
 from patches.osd_cinema import apply_osd_cinema
 from patches.photo_full_raw import (
     DEFAULT_PHOTO_FULL_RAW_PROFILE,
     PHOTO_FULL_RAW_PROFILES,
+    WIDE_3X2_OG_PROFILE,
     apply_photo_full_raw,
 )
 from patches.playback_fix import apply_playback_fix
@@ -106,7 +111,8 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
             ps,
             dual_aspect=not args.fixed_3x2,
             enable_1x1=args.enable_1x1,
-            enable_full_og=args.enable_open_gate,
+            enable_full_og=args.enable_open_gate or args.wide_open_gate,
+            wide_open_gate=args.wide_open_gate,
             allow_2997p=args.allow_2997p,
             longg_bitrate=longg_mbps,
             alli_bitrate=alli_mbps,
@@ -127,20 +133,31 @@ def build_patchset(args: argparse.Namespace) -> tuple[PatchSet, tuple[int, int] 
 
     if args.gh7_extras:
         apply_gh7_extras(ps)
-    if args.photo_full_raw is not None:
+    if args.photo_full_raw is not None or args.photo_3x2_og:
+        eff_photo_prof = args.photo_full_raw
+        if eff_photo_prof is None:
+            eff_photo_prof = WIDE_3X2_OG_PROFILE if (args.wide_open_gate or args.photo_3x2_og) else DEFAULT_PHOTO_FULL_RAW_PROFILE
+        elif args.wide_open_gate and eff_photo_prof == DEFAULT_PHOTO_FULL_RAW_PROFILE and not getattr(args, "_explicit_photo_prof", False):
+            eff_photo_prof = WIDE_3X2_OG_PROFILE
+        args.photo_full_raw = eff_photo_prof
         apply_photo_full_raw(
             ps,
-            profile=args.photo_full_raw,
+            profile=eff_photo_prof,
             hook_isp_crop=not args.aspect_modes,
+            widen_3x2_slot=args.photo_3x2_og,
         )
     if args.film_sim:
         apply_film_sim(ps)
+    if args.organic_isp is not None:
+        apply_isp_organic(ps, mode=args.organic_isp)
+    elif args.osd_cinema:
+        apply_isp_organic(ps, mode="stock")
     if args.osd_cinema:
         apply_osd_cinema(ps, enable_key_hook=not args.osd_no_key_hook, lang=args.osd_lang)
 
     if not ps.patches:
         raise SystemExit(
-            "No patches generated. Pass --all, or combine --aspect-modes / --lpcm24-menu / --gh7-extras / --photo-full-raw / --sd-profile."
+            "No patches generated. Pass --all, or combine --aspect-modes / --lpcm24-menu / --gh7-extras / --photo-full-raw / --organic-isp / --sd-profile."
         )
     return ps, resolved_br
 
@@ -155,7 +172,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     feat.add_argument("--fixed-3x2", action="store_true", help="Use fixed 3:2 (3744x2496) instead of Aspect Ratio menu switching")
     feat.add_argument("--no-video-menu-aspect", action="store_true", help="Do not add Aspect Ratio directly into the Motion Picture menu tab")
     feat.add_argument("--enable-1x1", action="store_true", help="Enable 1:1 Square (2496x2496) when Aspect Ratio == 1:1")
-    feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.2%% of the sensor (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
+    feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.2%% of 4096x2778 (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
+    feat.add_argument("--wide-open-gate", action="store_true", help="Full-Width 3:2 Open Gate across 4176-col IMX294 bus: 4128x2752 -> 3744x2496 3:2 10-bit 4:2:2 video (+ 4128x2752 11.36 MP 3:2 RAW when paired with --photo-full-raw)")
+    feat.add_argument("--photo-3x2-og", action="store_true", help="Also override Still Photo 3:2 slot (3840x2560) to Full-Width 3:2 Open Gate RAW (4128x2752, 11.36 MP)")
     feat.add_argument("--allow-2997p", action="store_true", help="[Experimental] Enable 3744x2496 on 29.97p (exceeds H.264 L5.1)")
     feat.add_argument("--lpcm24-menu", action="store_true", help="Native 16-bit / 24-bit LPCM toggle via unlocked XLR Mic Adaptor menu")
     feat.add_argument("--gh7-extras", action="store_true", help="Unlock Video Guide Line / Aspect Marker in 3:2, Open Gate & Anamorphic")
@@ -174,9 +193,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="In-camera 9x9x9 HW 3D LUT Film Bank (Portra 400, Fuji Classic Chrome / Eterna / Classic Neg / Nostalgic Neg, Kodachrome 64, CineStill 800T, Kodak 2383 + SD .YP3 slot)",
     )
     feat.add_argument(
+        "--organic-isp",
+        nargs="?",
+        const="organic",
+        default=None,
+        choices=tuple(ISP_ORGANIC_MODES.keys()),
+        metavar="MODE",
+        help="Venus Engine hardware digital sharpness & forced NR bypass: organic (default: 0-sharpness, S1H/OLPF look), pure (0-sharpness + 0-NR, Raw264 grain), or stock (live-switchable in Yi Peng OS)",
+    )
+    feat.add_argument(
         "--osd-cinema",
         action="store_true",
-        help="Yi Peng OS v4.9: 5-Tab 30-Control Cinema Menu (EN/FR/ES/DE/IT) + Live ISP Photo Style/Tone + 10 Guides + SD .YP3/CFG + Wi-Fi Studio (clean HDMI)",
+        help="Yi Peng OS v5.0: 5-Tab 36-Control Cinema Menu (EN/FR/ES/DE/IT) + 1-Press High-Res Burst + Live ISP Organic Bypass + YUV Scopes + 15 Guides + SD .YP3/CFG (clean HDMI)",
     )
     feat.add_argument(
         "--osd-lang",
@@ -248,6 +276,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--version-hex", default="0x0260", help="UPD version u16 hex (default: 0x0260 = V2.6)")
 
     args = ap.parse_args(argv)
+    args._explicit_photo_prof = any(
+        (a.startswith("--photo-full-raw=") or (a == "--photo-full-raw" and i + 1 < len(argv or sys.argv[1:]) and not (argv or sys.argv[1:])[i + 1].startswith("-")))
+        for i, a in enumerate(argv if argv is not None else sys.argv[1:])
+    )
     if args.legacy_open_gate:
         print(
             "WARNING: --open-gate is deprecated, renamed --aspect-modes (dynamic 3:2 / 4:3). "
@@ -256,8 +288,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             file=sys.stderr,
         )
         args.aspect_modes = True
-    if args.enable_open_gate and not (args.aspect_modes or args.all):
-        ap.error("--enable-open-gate requires --aspect-modes (or --all)")
+    if (args.enable_open_gate or args.wide_open_gate) and not (args.aspect_modes or args.all):
+        ap.error("--enable-open-gate / --wide-open-gate requires --aspect-modes (or --all)")
     if args.all:
         args.aspect_modes = True
         args.lpcm24_menu = True
@@ -281,7 +313,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  BITRATES ({prof:7s}): LongGOP={lg}M ({lg/8:.1f} MB/s), ALL-I={ai}M ({ai/8:.1f} MB/s) [{scope}]")
     if args.photo_full_raw is not None:
         pw, ph = PHOTO_FULL_RAW_PROFILES[args.photo_full_raw]
-        print(f"  PHOTO FULL RAW  : 4:3 slot -> {pw}x{ph} ({pw*ph/1e6:.2f} MP, Video 4K/A 4:3 preserved)")
+        s32 = " + 3:2 slot -> 4128x2752 (11.36 MP)" if args.photo_3x2_og else ""
+        print(f"  PHOTO FULL RAW  : 4:3 slot -> {pw}x{ph} ({pw*ph/1e6:.2f} MP, Video 4K/A 4:3 preserved){s32}")
 
     if args.build_upd is not None:
         from tools.upd_builder import build_and_verify_upd

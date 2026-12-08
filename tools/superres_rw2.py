@@ -32,18 +32,36 @@ import numpy as np
 from PIL import Image
 
 
-def decode_rw2_linear16(rw2_path: Path, tmp_dir: Path) -> np.ndarray:
-    """Decode a GH5S .RW2 file to float32 linear [0..1] RGB (H, W, 3) via LibRaw `dcraw_emu`."""
-    out_tiff = tmp_dir / f"{rw2_path.stem}.tiff"
-    # -4: linear 16-bit, -T: TIFF, -w: camera WB, -o 1: sRGB gamut, -q 3: AHD demosaic, -H 0: clip highlights cleanly
-    cmd = ["dcraw_emu", "-4", "-T", "-w", "-o", "1", "-q", "3", "-Z", str(out_tiff), str(rw2_path)]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # PIL reads 16-bit RGB TIFF? Check mode; fallback to raw TIFF parsing via numpy if needed.
-    # Actually PIL supports 16-bit grayscale, NOT 16-bit RGB directly -> decode to 16-bit PPM (-4 -w -o 1 -q 3)!
-    return _read_ppm16(rw2_path, tmp_dir)
+def parse_rw2_active_crop(rw2_path: Path) -> tuple[int, int, int, int, int, int, int | None] | None:
+    """
+    Read Panasonic `.RW2` IFD0 tags `0x0002..0x0007` (+ `0x0017` ISO) so Full-Sensor
+    (`4080x2768`, `SensorWidth=4104`) and Full-Width `3:2` Open Gate (`4128x2752` / `4144x2768`,
+    `SensorWidth=4176`) `.RW2` frames are cropped to their exact active photosensitive bounds
+    with zero right-edge 72-pixel DMA alignment padding.
+    """
+    import struct
+
+    hdr = rw2_path.read_bytes()[:65536]
+    if len(hdr) < 16 or hdr[:4] != b"IIU\x00":
+        return None
+    ifd = struct.unpack_from("<I", hdr, 4)[0]
+    if ifd + 2 > len(hdr):
+        return None
+    n = struct.unpack_from("<H", hdr, ifd)[0]
+    tags: dict[int, int] = {}
+    for k in range(n):
+        off = ifd + 2 + 12 * k
+        if off + 12 > len(hdr):
+            break
+        tag, typ, _cnt, val = struct.unpack_from("<HHII", hdr, off)
+        if tag in (2, 3, 4, 5, 6, 7, 0x17):
+            tags[tag] = (val & 0xFFFF) if typ == 3 else val
+    if not all(t in tags for t in (2, 3, 4, 5, 6, 7)):
+        return None
+    return tags[2], tags[3], tags[4], tags[5], tags[6], tags[7], tags.get(0x17)
 
 
-def _read_ppm16(rw2_path: Path, tmp_dir: Path) -> np.ndarray:
+def _read_ppm16(rw2_path: Path, tmp_dir: Path, crop_borders: bool = True) -> np.ndarray:
     """Decode .RW2 to 16-bit big-endian linear PPM via `dcraw_emu -4 -w -o 1 -q 3` -> float32 (H,W,3)."""
     out_ppm = tmp_dir / f"{rw2_path.stem}.ppm"
     cmd = ["dcraw_emu", "-4", "-w", "-o", "1", "-q", "3", "-Z", str(out_ppm), str(rw2_path)]
@@ -67,6 +85,12 @@ def _read_ppm16(rw2_path: Path, tmp_dir: Path) -> np.ndarray:
     w, h = int(tokens[1]), int(tokens[2])
     data_start = idx + 1  # single whitespace byte after maxval
     arr = np.frombuffer(raw, dtype=">u2", offset=data_start, count=h * w * 3).reshape((h, w, 3))
+    if crop_borders:
+        crop = parse_rw2_active_crop(rw2_path)
+        if crop is not None:
+            sw, sh, top, left, bottom, right, _iso = crop
+            if (w, h) == (sw, sh) and 0 <= top < bottom <= h and 0 <= left < right <= w:
+                arr = arr[top:bottom, left:right]
     return arr.astype(np.float32) * (1.0 / 65535.0)
 
 
@@ -224,8 +248,8 @@ def linear_to_srgb_u8(lin: np.ndarray, exposure_ev: float = 0.0) -> np.ndarray:
     return np.clip(np.round(srgb * 255.0), 0, 255).astype(np.uint8)
 
 
-def save_linear_tiff16(path: Path, lin: np.ndarray) -> None:
-    """Write uncompressed 16-bit RGB TIFF directly (no external libtiff/tifffile needed!)."""
+def save_linear_tiff16(path: Path, lin: np.ndarray, *, iso: int | None = None, frames: int = 1) -> None:
+    """Write uncompressed 16-bit RGB TIFF directly with Panasonic DC-GH5S metadata (zero external libtiff)."""
     import struct
 
     h, w, c = lin.shape
@@ -233,26 +257,39 @@ def save_linear_tiff16(path: Path, lin: np.ndarray) -> None:
     u16 = np.clip(np.round(lin * 65535.0), 0, 65535).astype("<u2")
     pixel_bytes = u16.tobytes()
 
-    # Standard Little-Endian Baseline + 16-bit RGB TIFF
-    # Header (8B) -> IFD -> extra arrays (BitsPerSample 6B) -> Pixel Data
+    make_b = b"Panasonic\x00"
+    model_b = b"DC-GH5S\x00"
+    sw_str = f"Yi Peng Handheld Super-Res ({frames}x RW2" + (f", ISO {iso})" if iso else ")")
+    sw_b = sw_str.encode("ascii", "replace") + b"\x00"
+    extra_blob = struct.pack("<HHH", 16, 16, 16) + make_b + model_b + sw_b
+    if len(extra_blob) % 2:
+        extra_blob += b"\x00"
+
     ifd_off = 8
-    num_entries = 11
+    num_entries = 15
     ifd_size = 2 + num_entries * 12 + 4
     bps_off = ifd_off + ifd_size
-    data_off = bps_off + 6
+    make_off = bps_off + 6
+    model_off = make_off + len(make_b)
+    sw_off = model_off + len(model_b)
+    data_off = bps_off + len(extra_blob)
 
     entries = [
-        (256, 4, 1, w),                 # ImageWidth
-        (257, 4, 1, h),                 # ImageLength
-        (258, 3, 3, bps_off),           # BitsPerSample = (16, 16, 16)
-        (259, 3, 1, 1),                 # Compression = None
-        (262, 3, 1, 2),                 # PhotometricInterpretation = RGB
-        (273, 4, 1, data_off),          # StripOffsets
-        (277, 3, 1, 3),                 # SamplesPerPixel = 3
-        (278, 4, 1, h),                 # RowsPerStrip = h
-        (279, 4, 1, len(pixel_bytes)),  # StripByteCounts
-        (284, 3, 1, 1),                 # PlanarConfiguration = Chunky
-        (339, 3, 1, 1),                 # SampleFormat = Unsigned Int
+        (256, 4, 1, w),                     # ImageWidth
+        (257, 4, 1, h),                     # ImageLength
+        (258, 3, 3, bps_off),               # BitsPerSample = (16, 16, 16)
+        (259, 3, 1, 1),                     # Compression = None
+        (262, 3, 1, 2),                     # PhotometricInterpretation = RGB
+        (271, 2, len(make_b), make_off),    # Make = "Panasonic"
+        (272, 2, len(model_b), model_off),  # Model = "DC-GH5S"
+        (273, 4, 1, data_off),              # StripOffsets
+        (274, 3, 1, 1),                     # Orientation = Top-Left
+        (277, 3, 1, 3),                     # SamplesPerPixel = 3
+        (278, 4, 1, h),                     # RowsPerStrip = h
+        (279, 4, 1, len(pixel_bytes)),      # StripByteCounts
+        (284, 3, 1, 1),                     # PlanarConfiguration = Chunky
+        (305, 2, len(sw_b), sw_off),        # Software
+        (339, 3, 1, 1),                     # SampleFormat = Unsigned Int
     ]
 
     with open(path, "wb") as f:
@@ -261,7 +298,7 @@ def save_linear_tiff16(path: Path, lin: np.ndarray) -> None:
         for tag, typ, cnt, val in entries:
             f.write(struct.pack("<HHII", tag, typ, cnt, val))
         f.write(struct.pack("<I", 0))  # next IFD = 0
-        f.write(struct.pack("<HHH", 16, 16, 16))
+        f.write(extra_blob)
         f.write(pixel_bytes)
 
 
@@ -274,6 +311,32 @@ BW_PRESETS: dict[str, tuple[float, float, float]] = {
 }
 
 
+def resolve_burst_inputs(inputs: list[Path], max_gap_s: float = 1.6, max_frames: int = 16) -> list[Path]:
+    """
+    Accept either explicit `.RW2` file paths OR a directory (e.g. `DCIM/108_PANA`),
+    automatically selecting the most recent burst cluster of `.RW2` frames shot within
+    `max_gap_s` seconds of each other.
+    """
+    if len(inputs) == 1 and inputs[0].is_dir():
+        cands = sorted(
+            (p for p in inputs[0].iterdir() if p.is_file() and p.suffix.lower() == ".rw2"),
+            key=lambda p: (p.stat().st_mtime, p.name),
+        )
+        if len(cands) < 2:
+            raise SystemExit(f"Need at least 2 .RW2 files in {inputs[0]} (found {len(cands)})")
+        clusters: list[list[Path]] = [[cands[0]]]
+        for p in cands[1:]:
+            if (p.stat().st_mtime - clusters[-1][-1].stat().st_mtime) <= max_gap_s:
+                clusters[-1].append(p)
+            else:
+                clusters.append([p])
+        bursts = [c for c in clusters if len(c) >= 2]
+        picked = (bursts[-1] if bursts else cands[-min(8, len(cands)):])[:max_frames]
+        print(f"[SuperRes] Auto-detected burst of {len(picked)} .RW2 frames: {picked[0].name} .. {picked[-1].name}")
+        return picked
+    return inputs
+
+
 def superres_stack(
     rw2_files: list[Path],
     out_tiff: Path,
@@ -281,15 +344,18 @@ def superres_stack(
     sharpen: float = 0.35,
     compare_jpg: Path | None = None,
     bw_preset: str | None = None,
+    crop_borders: bool = True,
 ) -> dict:
     """Run handheld multi-frame sub-pixel super-resolution on a list of GH5S .RW2 files."""
     t0 = time.time()
     assert len(rw2_files) >= 2, "Need at least 2 .RW2 frames"
+    ref_crop_meta = parse_rw2_active_crop(rw2_files[0])
+    ref_iso = ref_crop_meta[6] if ref_crop_meta is not None else None
 
     with tempfile.TemporaryDirectory(prefix="gh5s_sr_") as td:
         tmp = Path(td)
         print(f"[SuperRes] Decoding reference frame 1/{len(rw2_files)}: {rw2_files[0].name}...", flush=True)
-        ref = _read_ppm16(rw2_files[0], tmp)
+        ref = _read_ppm16(rw2_files[0], tmp, crop_borders=crop_borders)
         h, w, _ = ref.shape
         out_h = int(round(h * scale))
         out_w = int(round(w * scale))
@@ -320,7 +386,7 @@ def superres_stack(
 
         shifts_log = []
         for fi, fpath in enumerate(rw2_files[1:], 2):
-            mov = _read_ppm16(fpath, tmp)
+            mov = _read_ppm16(fpath, tmp, crop_borders=crop_borders)
             mov_luma = 0.2126 * mov[..., 0] + 0.7152 * mov[..., 1] + 0.0722 * mov[..., 2]
             M, conf = estimate_affine_alignment(ref_luma, mov_luma)
             dx, dy = float(-M[0, 2]), float(-M[1, 2])
@@ -371,7 +437,7 @@ def superres_stack(
             ref_up = np.repeat(lum_ref[..., None], 3, axis=2)
 
         out_tiff.parent.mkdir(parents=True, exist_ok=True)
-        save_linear_tiff16(out_tiff, fused)
+        save_linear_tiff16(out_tiff, fused, iso=ref_iso, frames=len(rw2_files))
         elapsed = time.time() - t0
         print(f"[OK] Saved 16-bit linear Super-Res TIFF: {out_tiff} ({out_w}x{out_h}, {out_w*out_h/1e6:.2f} MP) in {elapsed:.1f}s")
 
@@ -412,14 +478,24 @@ def superres_stack(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="GH5S Handheld Multi-Frame Super-Resolution (.RW2 -> 16-bit TIFF)")
-    ap.add_argument("inputs", nargs="+", type=Path, help="Input .RW2 burst files (first file is reference)")
+    ap.add_argument("inputs", nargs="+", type=Path, help="Input .RW2 burst files OR a folder (auto-detects latest burst)")
     ap.add_argument("-o", "--output", type=Path, required=True, help="Output 16-bit linear TIFF path")
-    ap.add_argument("--scale", type=float, default=1.5, help="Upscale factor: 1.5 (~25 MP) or 2.0 (~45 MP)")
+    ap.add_argument("--scale", type=float, default=1.5, help="Upscale factor: 1.5 (~25.6 MP) or 2.0 (~45.4 MP)")
     ap.add_argument("--sharpen", type=float, default=0.35, help="Gentle linear unsharp strength (default: 0.35)")
     ap.add_argument("--compare-jpg", type=Path, default=None, help="Optional 100%% crop Before/After JPEG")
     ap.add_argument("--bw", choices=tuple(BW_PRESETS.keys()), default=None, help="Optional B&W optical filter channel weighting (neutral, green, red25a, yellow, blue)")
+    ap.add_argument("--no-border-crop", action="store_true", help="Do not crop to .RW2 SensorBorders (0x0004..0x0007)")
     args = ap.parse_args()
-    superres_stack(args.inputs, args.output, scale=args.scale, sharpen=args.sharpen, compare_jpg=args.compare_jpg, bw_preset=args.bw)
+    files = resolve_burst_inputs(args.inputs)
+    superres_stack(
+        files,
+        args.output,
+        scale=args.scale,
+        sharpen=args.sharpen,
+        compare_jpg=args.compare_jpg,
+        bw_preset=args.bw,
+        crop_borders=not args.no_border_crop,
+    )
 
 
 if __name__ == "__main__":

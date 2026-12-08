@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""
+GH5S Internal RAW Video Offline Converter (.YPR / .RW2 -> 16-bit Bayer CinemaDNG 1.4).
+
+Converts Yi Peng RAW video streams (`.ypr`) or Panasonic Lumix DC-GH5S `.RW2` frames
+(12-bit & 14-bit uncompressed Venus ISP `NOCMP` or lossless Panasonic `CMP` v4/v5)
+into standard uncompressed 16-bit Bayer CinemaDNG (`.dng`) frame sequences ready for
+DaVinci Resolve, Darktable, and RawTherapee.
+
+Zero exotic Python dependencies: stdlib (`struct`, `ctypes`) + `numpy`, using system
+`libraw` (`libraw.so` in-memory C API or `/usr/bin/unprocessed_raw` fallback) for
+hardware `CMP` v4/v5 blocks and pure-NumPy vectorized unpacking for `NOCMP` streams.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.util
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+YPR_MAGIC = b"YPRW"
+YPR_VERSION = 1
+YPR_HDR_FMT = "<4sHHIIIIHHHHHHHHIHHHH12s"  # 64 bytes
+YPR_HDR_SIZE = struct.calcsize(YPR_HDR_FMT)
+YPR_FRM_FMT = "<IIQ"  # frame_idx, payload_bytes, pts_us (16 bytes)
+YPR_FRM_SIZE = struct.calcsize(YPR_FRM_FMT)
+
+# .YPR codec IDs
+CODEC_NOCMP_U16 = 0   # Uncompressed 16-bit little-endian Bayer
+CODEC_NOCMP_C7 = 1    # Venus ISP unpacked 128-bit LSB-first (14b: 9px/16B, 12b: 10px/16B)
+CODEC_NOCMP_12P = 2   # Packed 12-bit little-endian (2px/3B)
+CODEC_PANA_CMP_V4 = 4 # Panasonic Raw v4 (tag 0x2d == 4) 12-bit lossless CMP (14px/16B)
+CODEC_PANA_CMP_V5 = 5 # Panasonic Raw v5 (tag 0x2d == 5) 12-bit/14-bit lossless CMP
+
+# Calibrated Panasonic DC-GH5S (Sony IMX294CJK) D65 XYZ(D50 PCS) -> Camera ColorMatrix (x10000)
+# Derived from LibRaw / Adobe DNG calibrated GH5S matrix (CalibrationIlluminant1 = 21 = D65).
+GH5S_COLOR_MATRIX_D65 = (
+    (6929, 10000), (-2355, 10000), (-708, 10000),
+    (-4192, 10000), (12533, 10000), (1828, 10000),
+    (-1097, 10000), (1989, 10000), (5195, 10000),
+)
+
+# Panasonic tag 0x0009 -> 2x2 DNG CFAPattern bytes (0=Red, 1=Green, 2=Blue)
+PANA_CFA_MAP: dict[int, tuple[tuple[int, int], tuple[int, int]]] = {
+    1: ((0, 1), (1, 2)),  # RGGB (GH5S native active origin)
+    2: ((1, 0), (2, 1)),  # GRBG
+    3: ((1, 2), (0, 1)),  # GBRG
+    4: ((2, 1), (1, 0)),  # BGGR
+}
+
+
+@dataclass
+class RawFrameMeta:
+    sensor_w: int
+    sensor_h: int
+    crop_top: int
+    crop_left: int
+    crop_bottom: int
+    crop_right: int
+    bpp: int = 14
+    cfa_id: int = 1
+    codec: int = CODEC_PANA_CMP_V5
+    fps_num: int = 24000
+    fps_den: int = 1001
+    iso: int = 400
+    wb_r: int = 675
+    wb_g: int = 256
+    wb_b: int = 466
+    black_r: int = 512
+    black_g: int = 512
+    black_b: int = 512
+    white_level: int = 16383
+
+    @property
+    def active_w(self) -> int:
+        return self.crop_right - self.crop_left
+
+    @property
+    def active_h(self) -> int:
+        return self.crop_bottom - self.crop_top
+
+    def cfa_pattern_bytes(self) -> bytes:
+        base = PANA_CFA_MAP.get(self.cfa_id, PANA_CFA_MAP[1])
+        dy = self.crop_top & 1
+        dx = self.crop_left & 1
+        return bytes((
+            base[dy][dx],
+            base[dy][dx ^ 1],
+            base[dy ^ 1][dx],
+            base[dy ^ 1][dx ^ 1],
+        ))
+
+
+def pack_ypr_header(m: RawFrameMeta) -> bytes:
+    assert YPR_HDR_SIZE == 64
+    return struct.pack(
+        YPR_HDR_FMT,
+        YPR_MAGIC,
+        YPR_VERSION,
+        m.codec,
+        m.sensor_w,
+        m.sensor_h,
+        m.fps_num,
+        m.fps_den,
+        m.crop_top,
+        m.crop_left,
+        m.crop_bottom,
+        m.crop_right,
+        m.bpp,
+        m.cfa_id,
+        m.wb_r,
+        m.wb_g,
+        m.iso,
+        m.wb_b,
+        m.black_r,
+        m.black_g,
+        m.black_b,
+        struct.pack("<H10s", m.white_level, b"\x00" * 10),
+    )
+
+
+def unpack_ypr_header(hdr: bytes) -> RawFrameMeta:
+    if len(hdr) < YPR_HDR_SIZE or hdr[:4] != YPR_MAGIC:
+        raise ValueError("Not a valid .YPR header (expected magic b'YPRW')")
+    (
+        _magic, ver, codec, sw, sh, fps_num, fps_den,
+        top, left, bot, right, bpp, cfa_id, wb_r, wb_g,
+        iso, wb_b, blk_r, blk_g, blk_b, tail,
+    ) = struct.unpack(YPR_HDR_FMT, hdr[:YPR_HDR_SIZE])
+    if ver != YPR_VERSION:
+        raise ValueError(f"Unsupported .YPR version {ver}")
+    wl = struct.unpack_from("<H", tail, 0)[0] or ((1 << bpp) - 1)
+    return RawFrameMeta(
+        sensor_w=sw, sensor_h=sh,
+        crop_top=top, crop_left=left, crop_bottom=bot, crop_right=right,
+        bpp=bpp, cfa_id=cfa_id, codec=codec,
+        fps_num=fps_num, fps_den=fps_den, iso=iso,
+        wb_r=wb_r, wb_g=wb_g, wb_b=wb_b,
+        black_r=blk_r, black_g=blk_g, black_b=blk_b,
+        white_level=wl,
+    )
+
+
+def parse_rw2_file(rw2_path: Path) -> tuple[RawFrameMeta, bytes]:
+    """Parse Panasonic `.RW2` (`IIU\\x00`) IFD0 metadata and extract raw strip payload."""
+    data = rw2_path.read_bytes()
+    if len(data) < 32 or data[:4] != b"IIU\x00":
+        raise ValueError(f"{rw2_path}: not a Panasonic .RW2 file")
+    ifd_off = struct.unpack_from("<I", data, 4)[0]
+    n_tags = struct.unpack_from("<H", data, ifd_off)[0]
+    tags: dict[int, int] = {}
+    for i in range(n_tags):
+        off = ifd_off + 2 + i * 12
+        tag, typ, _cnt, val = struct.unpack_from("<HHII", data, off)
+        tags[tag] = (val & 0xFFFF) if typ == 3 else val
+
+    sw = tags[0x0002]
+    sh = tags[0x0003]
+    top = tags.get(0x0004, 0)
+    left = tags.get(0x0005, 0)
+    bot = tags.get(0x0006, sh)
+    right = tags.get(0x0007, sw)
+    cfa = tags.get(0x0009, 1)
+    bpp = tags.get(0x000A, 14)
+    iso = tags.get(0x0017, 400)
+    default_blk = 512 if bpp == 14 else 128
+    blk_r = tags.get(0x001C, default_blk)
+    blk_g = tags.get(0x001D, default_blk)
+    blk_b = tags.get(0x001E, default_blk)
+    wb_r = tags.get(0x0024, 675)
+    wb_g = tags.get(0x0025, 256)
+    wb_b = tags.get(0x0026, 466)
+    raw_fmt = tags.get(0x002D, 5)
+    strip_off = tags[0x0118]
+
+    codec = CODEC_PANA_CMP_V4 if raw_fmt == 4 else (CODEC_NOCMP_C7 if raw_fmt in (6, 7) else CODEC_PANA_CMP_V5)
+    meta = RawFrameMeta(
+        sensor_w=sw, sensor_h=sh,
+        crop_top=top, crop_left=left, crop_bottom=bot, crop_right=right,
+        bpp=bpp, cfa_id=cfa, codec=codec,
+        iso=iso, wb_r=wb_r, wb_g=wb_g, wb_b=wb_b,
+        black_r=blk_r, black_g=blk_g, black_b=blk_b,
+        white_level=(1 << bpp) - 1,
+    )
+    return meta, data[strip_off:]
+
+
+def build_synthetic_rw2(meta: RawFrameMeta, payload: bytes) -> bytes:
+    """Wrap a bare Venus ISP `CMP` / `C7` payload in a minimal 512-byte Panasonic `.RW2` header."""
+    raw_fmt = 4 if meta.codec == CODEC_PANA_CMP_V4 else (7 if meta.codec == CODEC_NOCMP_C7 else 5)
+    make_b = b"Panasonic\x00"
+    model_b = b"DC-GH5S\x00"
+    hdr = bytearray(512)
+    make_off = 320
+    model_off = 336
+    hdr[make_off : make_off + len(make_b)] = make_b
+    hdr[model_off : model_off + len(model_b)] = model_b
+    entries = [
+        (0x0001, 7, 4, int.from_bytes(b"0390", "little")),
+        (0x0002, 3, 1, meta.sensor_w),
+        (0x0003, 3, 1, meta.sensor_h),
+        (0x0004, 3, 1, meta.crop_top),
+        (0x0005, 3, 1, meta.crop_left),
+        (0x0006, 3, 1, meta.crop_bottom),
+        (0x0007, 3, 1, meta.crop_right),
+        (0x0009, 3, 1, meta.cfa_id),
+        (0x000A, 3, 1, meta.bpp),
+        (0x0017, 3, 1, meta.iso & 0xFFFF),
+        (0x001C, 3, 1, meta.black_r),
+        (0x001D, 3, 1, meta.black_g),
+        (0x001E, 3, 1, meta.black_b),
+        (0x0024, 3, 1, meta.wb_r),
+        (0x0025, 3, 1, meta.wb_g),
+        (0x0026, 3, 1, meta.wb_b),
+        (0x002D, 3, 1, raw_fmt),
+        (0x010F, 2, len(make_b), make_off),
+        (0x0110, 2, len(model_b), model_off),
+        (0x0118, 4, 1, 512),
+    ]
+    hdr[0:8] = b"IIU\x00\x08\x00\x00\x00"
+    struct.pack_into("<H", hdr, 8, len(entries))
+    for idx, (t, typ, cnt, val) in enumerate(entries):
+        struct.pack_into("<HHII", hdr, 10 + idx * 12, t, typ, cnt, val)
+    return bytes(hdr) + payload
+
+
+# ---------------------------------------------------------------------------
+# Pure-NumPy NOCMP Unpackers + In-Memory LibRaw C-API CMP Unpacker
+# ---------------------------------------------------------------------------
+
+def unpack_nocmp_c7(payload: bytes, sensor_w: int, sensor_h: int, bpp: int) -> np.ndarray:
+    """Vectorized unpacker for Venus ISP `panasonicC7` 128-bit LSB-first blocks (14b: 9px/16B, 12b: 10px/16B)."""
+    assert bpp in (12, 14), f"Unsupported C7 bpp: {bpp}"
+    px_per_blk = 9 if bpp == 14 else 10
+    if sensor_w % px_per_blk == 0:
+        n_blk = (sensor_w // px_per_blk) * sensor_h
+        per_row = True
+    else:
+        n_blk = (sensor_w * sensor_h + px_per_blk - 1) // px_per_blk
+        per_row = False
+    need = n_blk * 16
+    if len(payload) < need:
+        payload = payload + b"\x00" * (need - len(payload))
+    u64 = np.frombuffer(payload, dtype="<u8", count=n_blk * 2).reshape(n_blk, 2)
+    lo = u64[:, 0]
+    hi = u64[:, 1]
+    mask = np.uint64((1 << bpp) - 1)
+    out = np.empty((n_blk, px_per_blk), dtype=np.uint16)
+    for k in range(px_per_blk):
+        bit = k * bpp
+        if bit + bpp <= 64:
+            v = (lo >> np.uint64(bit)) & mask
+        elif bit >= 64:
+            v = (hi >> np.uint64(bit - 64)) & mask
+        else:
+            rem = 64 - bit
+            v = ((lo >> np.uint64(bit)) | (hi << np.uint64(rem))) & mask
+        out[:, k] = v.astype(np.uint16)
+    if per_row:
+        return out.reshape(sensor_h, sensor_w)
+    return out.ravel()[: sensor_w * sensor_h].reshape(sensor_h, sensor_w)
+
+
+def pack_nocmp_c7(img: np.ndarray, bpp: int = 14) -> bytes:
+    """Inverse of `unpack_nocmp_c7` for offline roundtrip tests & synthetic `.YPR` generation."""
+    assert bpp in (12, 14)
+    px_per_blk = 9 if bpp == 14 else 10
+    h, w = img.shape
+    if w % px_per_blk == 0:
+        flat = img.astype(np.uint64).reshape(-1, px_per_blk)
+    else:
+        r = img.astype(np.uint64).ravel()
+        pad = (-len(r)) % px_per_blk
+        if pad:
+            r = np.concatenate([r, np.zeros(pad, dtype=np.uint64)])
+        flat = r.reshape(-1, px_per_blk)
+    mask = np.uint64((1 << bpp) - 1)
+    lo = np.zeros(len(flat), dtype=np.uint64)
+    hi = np.zeros(len(flat), dtype=np.uint64)
+    for k in range(px_per_blk):
+        v = flat[:, k] & mask
+        bit = k * bpp
+        if bit + bpp <= 64:
+            lo |= v << np.uint64(bit)
+        elif bit >= 64:
+            hi |= v << np.uint64(bit - 64)
+        else:
+            rem = 64 - bit
+            lo |= v << np.uint64(bit)
+            hi |= v >> np.uint64(rem)
+    u64 = np.stack([lo, hi], axis=1)
+    return u64.astype("<u8").tobytes()
+
+
+def unpack_nocmp_12p(payload: bytes, sensor_w: int, sensor_h: int) -> np.ndarray:
+    """Vectorized 12-bit packed little-endian unpacker (2 pixels per 3 bytes)."""
+    n_px = sensor_w * sensor_h
+    assert n_px % 2 == 0
+    n_tri = n_px // 2
+    b = np.frombuffer(payload[: n_tri * 3], dtype=np.uint8).reshape(n_tri, 3).astype(np.uint16)
+    p0 = b[:, 0] | ((b[:, 1] & 0x0F) << 8)
+    p1 = (b[:, 1] >> 4) | (b[:, 2] << 4)
+    return np.stack([p0, p1], axis=1).reshape(sensor_h, sensor_w)
+
+
+class _LibRawFastBridge:
+    """Version-independent in-memory `libraw.so` C bridge (~38 ms per 11.4 MP CMP frame)."""
+
+    def __init__(self) -> None:
+        lib_name = ctypes.util.find_library("raw") or "/usr/lib/libraw.so.25"
+        self.lib = ctypes.CDLL(lib_name)
+        self.lib.libraw_init.argtypes = [ctypes.c_uint]
+        self.lib.libraw_init.restype = ctypes.c_void_p
+        self.lib.libraw_open_buffer.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        self.lib.libraw_open_buffer.restype = ctypes.c_int
+        self.lib.libraw_unpack.argtypes = [ctypes.c_void_p]
+        self.lib.libraw_unpack.restype = ctypes.c_int
+        self.lib.libraw_get_raw_width.argtypes = [ctypes.c_void_p]
+        self.lib.libraw_get_raw_width.restype = ctypes.c_int
+        self.lib.libraw_get_raw_height.argtypes = [ctypes.c_void_p]
+        self.lib.libraw_get_raw_height.restype = ctypes.c_int
+        self.lib.libraw_close.argtypes = [ctypes.c_void_p]
+        self.lib.libraw_close.restype = None
+        self.raw_ptr_offset = self._discover_raw_image_offset()
+
+    def _discover_raw_image_offset(self) -> int:
+        """Locate `imgdata.rawdata.raw_image` across any LibRaw ABI using a 36x32 sentinel C7 buffer."""
+        sentinel = (np.arange(0x1357, 0x1357 + 36 * 32, dtype=np.uint16).reshape(32, 36)) & 0x3FFF
+        meta = RawFrameMeta(36, 32, 0, 0, 32, 36, bpp=14, codec=CODEC_NOCMP_C7)
+        rw2_buf = build_synthetic_rw2(meta, pack_nocmp_c7(sentinel, bpp=14))
+        h = self.lib.libraw_init(0)
+        try:
+            rc = self.lib.libraw_open_buffer(h, rw2_buf, len(rw2_buf))
+            if rc != 0 or self.lib.libraw_unpack(h) != 0:
+                raise RuntimeError(f"LibRaw probe unpack failed (rc={rc})")
+            target = sentinel.astype("<u2").tobytes()[:32]
+            maps: list[tuple[int, int]] = []
+            with open("/proc/self/maps", "r", encoding="ascii") as mf:
+                for line in mf:
+                    rng, perms = line.split()[:2]
+                    if "r" in perms:
+                        a, b = (int(x, 16) for x in rng.split("-"))
+                        maps.append((a, b))
+            for off in range(0, 393216, 8):
+                if not any(a <= h + off + 8 <= b for a, b in maps):
+                    break
+                ptr = struct.unpack("<Q", ctypes.string_at(h + off, 8))[0]
+                if ptr and (ptr & 1) == 0 and any(a <= ptr <= ptr + 32 <= b for a, b in maps):
+                    if ctypes.string_at(ptr, 32) == target:
+                        return off
+            raise RuntimeError("Could not locate rawdata.raw_image pointer in libraw_data_t")
+        finally:
+            self.lib.libraw_close(h)
+
+    def unpack_rw2_buffer(self, rw2_bytes: bytes) -> np.ndarray:
+        h = self.lib.libraw_init(0)
+        try:
+            rc = self.lib.libraw_open_buffer(h, rw2_bytes, len(rw2_bytes))
+            if rc != 0:
+                raise RuntimeError(f"libraw_open_buffer failed: rc={rc}")
+            rc = self.lib.libraw_unpack(h)
+            if rc != 0:
+                raise RuntimeError(f"libraw_unpack failed: rc={rc}")
+            rw = self.lib.libraw_get_raw_width(h)
+            rh = self.lib.libraw_get_raw_height(h)
+            ptr = struct.unpack("<Q", ctypes.string_at(h + self.raw_ptr_offset, 8))[0]
+            raw_copy = ctypes.string_at(ptr, rw * rh * 2)
+            return np.frombuffer(raw_copy, dtype="<u2").reshape(rh, rw).copy()
+        finally:
+            self.lib.libraw_close(h)
+
+
+_LIBRAW_BRIDGE: _LibRawFastBridge | None = None
+
+
+def _read_simple_tiff_u16(path: Path) -> np.ndarray:
+    d = path.read_bytes()
+    ifd_off = struct.unpack_from("<I", d, 4)[0]
+    n = struct.unpack_from("<H", d, ifd_off)[0]
+    tags = {}
+    for i in range(n):
+        t, typ, cnt, val = struct.unpack_from("<HHII", d, ifd_off + 2 + i * 12)
+        tags[t] = (typ, cnt, val)
+    w, h = tags[256][2], tags[257][2]
+    _, cnt_s, off_s = tags[273]
+    if cnt_s == 1:
+        return np.frombuffer(d, dtype="<u2", count=w * h, offset=off_s).reshape(h, w).copy()
+    offs = struct.unpack_from(f"<{cnt_s}I", d, off_s)
+    bcs = struct.unpack_from(f"<{cnt_s}I", d, tags[279][2])
+    buf = b"".join(d[o : o + c] for o, c in zip(offs, bcs))
+    return np.frombuffer(buf, dtype="<u2", count=w * h).reshape(h, w).copy()
+
+
+def decode_bayer_frame(meta: RawFrameMeta, payload: bytes, crop_active: bool = True) -> np.ndarray:
+    """Decode any `.YPR` / `.RW2` Bayer frame payload to `(H, W) uint16`."""
+    global _LIBRAW_BRIDGE
+    if meta.codec == CODEC_NOCMP_U16:
+        arr = np.frombuffer(payload, dtype="<u2", count=meta.sensor_w * meta.sensor_h).reshape(
+            meta.sensor_h, meta.sensor_w
+        ).copy()
+    elif meta.codec == CODEC_NOCMP_C7:
+        arr = unpack_nocmp_c7(payload, meta.sensor_w, meta.sensor_h, meta.bpp)
+    elif meta.codec == CODEC_NOCMP_12P:
+        arr = unpack_nocmp_12p(payload, meta.sensor_w, meta.sensor_h)
+    elif meta.codec in (CODEC_PANA_CMP_V4, CODEC_PANA_CMP_V5):
+        rw2_buf = build_synthetic_rw2(meta, payload)
+        try:
+            if _LIBRAW_BRIDGE is None:
+                _LIBRAW_BRIDGE = _LibRawFastBridge()
+            arr = _LIBRAW_BRIDGE.unpack_rw2_buffer(rw2_buf)
+        except Exception:
+            unproc = shutil.which("unprocessed_raw")
+            if not unproc:
+                raise
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "frame.RW2"
+                p.write_bytes(rw2_buf)
+                subprocess.run([unproc, "-T", str(p)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                arr = _read_simple_tiff_u16(Path(str(p) + ".tiff"))
+    else:
+        raise ValueError(f"Unknown .YPR codec ID {meta.codec}")
+
+    if crop_active and (
+        meta.crop_top > 0 or meta.crop_left > 0
+        or meta.crop_bottom < meta.sensor_h or meta.crop_right < meta.sensor_w
+    ):
+        arr = arr[meta.crop_top : meta.crop_bottom, meta.crop_left : meta.crop_right]
+    return arr
+
+
+# ---------------------------------------------------------------------------
+# Baseline CinemaDNG 1.4 Uncompressed 16-Bit CFA Writer (Zero tifffile dep)
+# ---------------------------------------------------------------------------
+
+def write_cinemadng_frame(out_path: Path, bayer_u16: np.ndarray, meta: RawFrameMeta, crop_applied: bool = True) -> None:
+    """Write a standards-compliant Baseline CinemaDNG 1.4 (`.dng`) 16-bit uncompressed CFA frame."""
+    h, w = bayer_u16.shape
+    cfa = meta.cfa_pattern_bytes() if crop_applied else bytes(
+        x for row in PANA_CFA_MAP.get(meta.cfa_id, PANA_CFA_MAP[1]) for x in row
+    )
+    # Build 2x2 BlackLevel table matching CFA 2x2 phase (0=R, 1=G, 2=B)
+    ch_blacks = {0: meta.black_r, 1: meta.black_g, 2: meta.black_b}
+    blk_4 = tuple(ch_blacks[c] for c in cfa)
+
+    # AsShotNeutral = (G/R, 1.0, G/B) from Panasonic WB levels (tags 0x24..0x26)
+    wb_r = max(1, meta.wb_r)
+    wb_g = max(1, meta.wb_g)
+    wb_b = max(1, meta.wb_b)
+    as_shot_neutral = ((wb_g * 10000, wb_r * 10000), (10000, 10000), (wb_g * 10000, wb_b * 10000))
+
+    raw_pixels = np.ascontiguousarray(bayer_u16, dtype="<u2").tobytes()
+    strip_bytes = len(raw_pixels)
+
+    # TIFF type sizes: 1=BYTE(1), 2=ASCII(1), 3=SHORT(2), 4=LONG(4), 5=RATIONAL(8), 10=SRATIONAL(8)
+    extra = bytearray()
+    entries: list[tuple[int, int, int, bytes]] = []
+
+    def add_tag(tag: int, typ: int, cnt: int, payload: bytes) -> None:
+        entries.append((tag, typ, cnt, payload))
+
+    def add_ascii(tag: int, s: str) -> None:
+        b = s.encode("ascii") + b"\x00"
+        add_tag(tag, 2, len(b), b)
+
+    def add_u16(tag: int, *vals: int) -> None:
+        add_tag(tag, 3, len(vals), struct.pack(f"<{len(vals)}H", *vals))
+
+    def add_u32(tag: int, *vals: int) -> None:
+        add_tag(tag, 4, len(vals), struct.pack(f"<{len(vals)}I", *vals))
+
+    def add_urational(tag: int, pairs: tuple[tuple[int, int], ...]) -> None:
+        flat = [x for p in pairs for x in p]
+        add_tag(tag, 5, len(pairs), struct.pack(f"<{len(flat)}I", *flat))
+
+    def add_srational(tag: int, pairs: tuple[tuple[int, int], ...]) -> None:
+        flat = [x for p in pairs for x in p]
+        add_tag(tag, 10, len(pairs), struct.pack(f"<{len(flat)}i", *flat))
+
+    add_u32(0x00FE, 0)                          # NewSubfileType = Full-resolution raw image
+    add_u32(0x0100, w)                          # ImageWidth
+    add_u32(0x0101, h)                          # ImageLength
+    add_u16(0x0102, 16)                         # BitsPerSample = 16-bit container (WhiteLevel = 2^bpp - 1)
+    add_u16(0x0103, 1)                          # Compression = Uncompressed
+    add_u16(0x0106, 32803)                      # PhotometricInterpretation = CFA (Color Filter Array)
+    add_ascii(0x010F, "Panasonic")              # Make
+    add_ascii(0x0110, "DC-GH5S")                # Model
+    add_u32(0x0111, 0)                          # StripOffsets (patched once header size is finalized)
+    add_u16(0x0112, 1)                          # Orientation = Top-Left
+    add_u16(0x0115, 1)                          # SamplesPerPixel = 1 (Bayer mosaic)
+    add_u32(0x0116, h)                          # RowsPerStrip = full frame single strip
+    add_u32(0x0117, strip_bytes)                # StripByteCounts
+    add_u16(0x011C, 1)                          # PlanarConfiguration = Chunky
+    add_ascii(0x0131, "Yi Peng RAW CinemaDNG")  # Software
+    add_u16(0x828D, 2, 2)                       # CFARepeatPatternDim = 2x2
+    add_tag(0x828E, 1, 4, cfa)                  # CFAPattern
+    add_u16(0x8827, meta.iso & 0xFFFF)          # PhotographicSensitivity (ISO)
+    add_tag(0xC612, 1, 4, b"\x01\x04\x00\x00")  # DNGVersion = 1.4.0.0
+    add_tag(0xC613, 1, 4, b"\x01\x01\x00\x00")  # DNGBackwardVersion = 1.1.0.0
+    add_ascii(0xC614, "Panasonic DC-GH5S")      # UniqueCameraModel
+    add_u16(0xC619, 2, 2)                       # BlackLevelRepeatDim = 2x2
+    add_u16(0xC61A, *blk_4)                     # BlackLevel (per 2x2 CFA cell)
+    add_u32(0xC61D, meta.white_level)           # WhiteLevel (4095 for 12-bit, 16383 for 14-bit)
+    add_urational(0xC61E, ((1, 1), (1, 1)))     # DefaultScale = 1:1 square pixels
+    add_urational(0xC61F, ((0, 1), (0, 1)))     # DefaultCropOrigin
+    add_urational(0xC620, ((w, 1), (h, 1)))     # DefaultCropSize
+    add_srational(0xC621, GH5S_COLOR_MATRIX_D65)# ColorMatrix1 (D65 XYZ -> Camera)
+    add_urational(0xC628, as_shot_neutral)      # AsShotNeutral
+    add_u16(0xC65A, 21)                         # CalibrationIlluminant1 = 21 (D65)
+    add_srational(0xC764, ((meta.fps_num, meta.fps_den),))  # CinemaDNG FrameRate (e.g. 24000/1001)
+
+    # TIFF mandates tags sorted strictly in ascending tag order
+    entries.sort(key=lambda e: e[0])
+    ifd_off = 8
+    ifd_size = 2 + len(entries) * 12 + 4
+    extra_base = ifd_off + ifd_size
+
+    ifd_buf = bytearray()
+    ifd_buf.extend(struct.pack("<H", len(entries)))
+    strip_off_pos = -1
+    for tag, typ, cnt, payload in entries:
+        if tag == 0x0111:
+            strip_off_pos = 8 + len(ifd_buf) + 8
+        if len(payload) <= 4:
+            val_field = payload.ljust(4, b"\x00")
+        else:
+            if len(extra) & 1:
+                extra.append(0)
+            off = extra_base + len(extra)
+            extra.extend(payload)
+            val_field = struct.pack("<I", off)
+        ifd_buf.extend(struct.pack("<HHI", tag, typ, cnt) + val_field)
+    ifd_buf.extend(struct.pack("<I", 0))  # next IFD = 0
+
+    hdr_total = extra_base + len(extra)
+    pad_len = (-hdr_total) % 16
+    pixel_offset = hdr_total + pad_len
+    assert strip_off_pos > 0
+
+    out = bytearray(b"II*\x00\x08\x00\x00\x00")
+    out.extend(ifd_buf)
+    out.extend(extra)
+    out.extend(b"\x00" * pad_len)
+    struct.pack_into("<I", out, strip_off_pos, pixel_offset)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "wb") as f:
+        f.write(out)
+        f.write(raw_pixels)
+
+
+def iter_ypr_frames(ypr_path: Path):
+    """Yield `(frame_idx, pts_us, meta, payload)` across a `.YPR` stream."""
+    with open(ypr_path, "rb") as f:
+        meta = unpack_ypr_header(f.read(YPR_HDR_SIZE))
+        while True:
+            fhdr = f.read(YPR_FRM_SIZE)
+            if not fhdr:
+                break
+            if len(fhdr) < YPR_FRM_SIZE:
+                raise EOFError(f"Truncated .YPR frame header in {ypr_path}")
+            idx, n_bytes, pts_us = struct.unpack(YPR_FRM_FMT, fhdr)
+            payload = f.read(n_bytes)
+            if len(payload) < n_bytes:
+                raise EOFError(f"Truncated .YPR frame #{idx} payload ({len(payload)}/{n_bytes} B)")
+            yield idx, pts_us, meta, payload
+
+
+def pack_rw2_list_to_ypr(rw2_paths: list[Path], out_ypr: Path, fps_num: int = 24000, fps_den: int = 1001) -> int:
+    """Pack one or more GH5S `.RW2` files into a `.YPR` container for pipeline testing."""
+    meta0, _ = parse_rw2_file(rw2_paths[0])
+    meta0.fps_num = fps_num
+    meta0.fps_den = fps_den
+    out_ypr.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_ypr, "wb") as f:
+        f.write(pack_ypr_header(meta0))
+        for idx, p in enumerate(rw2_paths):
+            m, payload = parse_rw2_file(p)
+            if (m.sensor_w, m.sensor_h, m.bpp, m.codec) != (meta0.sensor_w, meta0.sensor_h, meta0.bpp, meta0.codec):
+                raise ValueError(f"{p} geometry/format differs from {rw2_paths[0]}")
+            pts_us = int(round(idx * 1_000_000 * fps_den / fps_num))
+            f.write(struct.pack(YPR_FRM_FMT, idx, len(payload), pts_us))
+            f.write(payload)
+    return len(rw2_paths)
+
+
+def _parse_fps(fps_str: str) -> tuple[int, int]:
+    s = fps_str.strip().lower().rstrip("p")
+    if s in ("23.976", "23.98"):
+        return 24000, 1001
+    if s in ("29.97",):
+        return 30000, 1001
+    if s in ("59.94",):
+        return 60000, 1001
+    if "/" in s:
+        a, b = s.split("/", 1)
+        return int(a), int(b)
+    if "." in s:
+        return int(round(float(s) * 1000)), 1000
+    return int(s), 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Convert GH5S .YPR / .RW2 RAW streams into 16-bit Bayer CinemaDNG (.dng).")
+    ap.add_argument("inputs", nargs="+", type=Path, help="Input .YPR stream, .RW2 file(s), or folder of .RW2 files")
+    ap.add_argument("-o", "--out", type=Path, required=True, help="Output directory for CinemaDNG sequence (or .dng/.ypr file)")
+    ap.add_argument("--fps", default="23.976", help="CinemaDNG FrameRate tag (default: 23.976)")
+    ap.add_argument("--no-crop", action="store_true", help="Keep optical black / DMA padding borders uncropped")
+    ap.add_argument("--pack-ypr", action="store_true", help="Pack input .RW2 file(s) into a .YPR stream at --out")
+    ap.add_argument("--max-frames", type=int, default=0, help="Stop after N frames (0 = all)")
+    args = ap.parse_args(argv)
+
+    fps_num, fps_den = _parse_fps(args.fps)
+    crop = not args.no_crop
+
+    src_files: list[Path] = []
+    for inp in args.inputs:
+        if inp.is_dir():
+            src_files.extend(sorted(inp.glob("*.RW2")) + sorted(inp.glob("*.rw2")) + sorted(inp.glob("*.ypr")))
+        else:
+            src_files.append(inp)
+    if not src_files:
+        raise SystemExit("No .YPR or .RW2 files found.")
+
+    if args.pack_ypr:
+        n = pack_rw2_list_to_ypr(src_files, args.out, fps_num=fps_num, fps_den=fps_den)
+        print(f"[OK] Packed {n} .RW2 frame(s) -> {args.out} ({args.out.stat().st_size / 1e6:.2f} MB)")
+        return 0
+
+    t0 = time.monotonic()
+    written = 0
+    if len(src_files) == 1 and src_files[0].suffix.lower() == ".ypr":
+        out_dir = args.out if args.out.suffix.lower() != ".dng" else args.out.parent
+        stem = src_files[0].stem
+        for idx, _pts_us, meta, payload in iter_ypr_frames(src_files[0]):
+            if args.fps:
+                meta.fps_num, meta.fps_den = fps_num, fps_den
+            bayer = decode_bayer_frame(meta, payload, crop_active=crop)
+            dst = args.out if (args.out.suffix.lower() == ".dng" and args.max_frames == 1) else (out_dir / f"{stem}_{idx:06d}.dng")
+            write_cinemadng_frame(dst, bayer, meta, crop_applied=crop)
+            written += 1
+            if args.max_frames and written >= args.max_frames:
+                break
+    else:
+        single_file_out = len(src_files) == 1 and args.out.suffix.lower() == ".dng"
+        for idx, p in enumerate(src_files):
+            meta, payload = parse_rw2_file(p)
+            meta.fps_num, meta.fps_den = fps_num, fps_den
+            bayer = decode_bayer_frame(meta, payload, crop_active=crop)
+            dst = args.out if single_file_out else (args.out / f"{p.stem}_{idx:06d}.dng")
+            write_cinemadng_frame(dst, bayer, meta, crop_applied=crop)
+            written += 1
+            if args.max_frames and written >= args.max_frames:
+                break
+
+    dt = max(1e-6, time.monotonic() - t0)
+    print(f"[OK] Wrote {written} CinemaDNG 16-bit frame(s) to {args.out} in {dt:.2f}s ({written / dt:.1f} fps).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

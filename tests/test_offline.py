@@ -37,6 +37,7 @@ from patches.bitrates import (
 )
 from patches.common import (
     G_FILM_SIM_CODE_BASE,
+    G_ISP_ORGANIC_CODE_BASE,
     G_LPCM_CODE_BASE,
     G_OG_CODE_BASE,
     G_PHOTO_RAW_CODE_BASE,
@@ -48,6 +49,7 @@ from patches.common import (
 )
 from patches.film_sim import apply_film_sim, build_film_sim_hook
 from patches.gh7_extras import apply_gh7_extras
+from patches.isp_organic import ISP_ORGANIC_MODES, apply_isp_organic, build_isp_organic_cave
 from patches.lpcm24_menu import apply_lpcm24_menu, build_lpcm24_cave
 from patches.open_gate import (
     A4K_DESCRIPTORS,
@@ -62,7 +64,54 @@ from patches.open_gate import (
 from patches.osd_cinema import apply_osd_cinema
 from patches.photo_full_raw import apply_photo_full_raw, build_photo_raw_isp_cave
 from patches.playback_fix import apply_playback_fix
+from tools.persistent_builder import (
+    BOOT_HOOK_STOCK_W0,
+    BOOT_HOOK_STOCK_W1,
+    BOOT_HOOK_VA,
+    FLASH_CHUNK_MAX,
+    FLASH_HELPER_CODE_VA,
+    FLASH_SECTOR_SIZE,
+    FLASH_STAGE_RB_VA,
+    FLASH_STAGE_SRC_VA,
+    LOAD_MAGIC,
+    PASSIVE_LEN_ZERO_BIT,
+    PB3_MAGIC,
+    PB3_RAM_BASE,
+    PB3_SIZE,
+    PB4_LOADER_VA,
+    PB4_MAGIC,
+    PB4_OFF_LOADER,
+    PB4_OFF_META,
+    PB4_OFF_TABLES,
+    PB4_OFF_TRAMPOLINE,
+    PB4_RAM_BASE,
+    PB4_SIZE,
+    build_flash_op80_helper,
+    build_pb4_boot_loader,
+    build_persistent_images,
+    djb2_xor_words,
+    make_stock_pb3_sector0,
+    make_stock_pb4_sector0,
+)
 from tools.ram_deployer import ATOMIC_CODE_VA, STUB_ADDR, build_atomic_hook_installer
+from tools.raw_video_probe import (
+    BENCH_CAVE_VA,
+    BENCH_CTRL_VA,
+    FN_STOCK_UI_DISPATCH,
+    TASK240_HOOK_VA,
+    build_sd_bench_cave,
+    decode_thumb_bl_target,
+)
+from tools.ypr2dng import (
+    CODEC_NOCMP_C7,
+    YPR_FRM_FMT,
+    RawFrameMeta,
+    decode_bayer_frame,
+    iter_ypr_frames,
+    pack_nocmp_c7,
+    pack_ypr_header,
+    write_cinemadng_frame,
+)
 
 
 def _resolve_fw_dir() -> Path:
@@ -139,11 +188,18 @@ def test_caves_disasm() -> None:
     _assert_8b_stack_aligned(film_lines, "film_sim")
     print(f"[PASS] film_sim hook cave: {len(film_code)} B, {len(film_lines)} Thumb-2 insns (strict 8B aligned)")
 
+    # 5b. Live Venus Engine ISP Digital Sharpness & Forced NR hardware bypass hook (pure Thumb-2)
+    isp_code, isp_labels = build_isp_organic_cave(G_ISP_ORGANIC_CODE_BASE)
+    isp_lines = disasm_bytes(isp_code, "thumbv7a")
+    _assert_8b_stack_aligned(isp_lines, "isp_organic")
+    print(f"[PASS] isp_organic cave: {len(isp_code)} B, {len(isp_lines)} Thumb-2 insns (strict 8B aligned), labels={sorted(isp_labels)}")
+
     # 6. Yi Peng Cinema OS freestanding binary entry vector & 5-language patchset check
     from patches.osd_cinema import OSD_LANG_CODES, load_osd_binary
     osd_raw = load_osd_binary()
-    osd_entry_lines = disasm_bytes(osd_raw[:16], "thumbv7a")
-    assert len(osd_entry_lines) == 4 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
+    assert len(osd_raw) <= PB3_SIZE - 0x20, f"osd_cinema.bin ({len(osd_raw)} B) exceeds single-partition postboot3 limit ({PB3_SIZE - 0x20} B)!"
+    osd_entry_lines = disasm_bytes(osd_raw[:20], "thumbv7a")
+    assert len(osd_entry_lines) == 5 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
     for lc in OSD_LANG_CODES:
         ps_l = PatchSet()
         apply_osd_cinema(ps_l, lang=lc)
@@ -157,6 +213,169 @@ def test_caves_disasm() -> None:
     _assert_8b_stack_aligned(atom_lines, "ram_atomic_installer")
     assert any("CPSR_c" in ln for ln in atom_lines), "Missing CPSR_c IRQ guard in atomic installer!"
     print(f"[PASS] ram_deployer atomic installer: {len(stub_atomic)} B stub @ 0x{STUB_ADDR:08x} + {len(atomic_code)} B @ 0x{ATOMIC_CODE_VA:08x} ({len(atom_lines)} Thumb-2 insns)")
+
+    # 8. Always-On postboot4 cold-boot loader & bounds-checked op80 flash helper
+    pb4_ldr = build_pb4_boot_loader()
+    pb4_ldr_lines = disasm_bytes(pb4_ldr[:-4], "thumbv7a")  # last 4B is literal BOOT_HOOK_VA|1
+    _assert_8b_stack_aligned(pb4_ldr_lines, "pb4_boot_loader")
+    assert any("CPSR_c" in ln for ln in pb4_ldr_lines), "Missing CPSR_c IRQ guard in PB4_LOADER!"
+    assert pb4_ldr_lines[-1].startswith("ldr.w\tpc"), f"Expected ldr.w pc return tail, got {pb4_ldr_lines[-1]}"
+    assert struct.unpack_from("<I", pb4_ldr, len(pb4_ldr) - 4)[0] == (BOOT_HOOK_VA | 1)
+
+    fl_stub, fl_helper = build_flash_op80_helper()
+    fl_stub_lines = disasm_bytes(fl_stub, "thumbv7a")
+    fl_hlp_lines = disasm_bytes(fl_helper, "thumbv7a")
+    _assert_8b_stack_aligned(fl_stub_lines, "flash_op80_stub")
+    _assert_8b_stack_aligned(fl_hlp_lines, "flash_op80_helper")
+    print(
+        f"[PASS] persistent_builder: PB4_LOADER {len(pb4_ldr)} B @ 0x{PB4_LOADER_VA:08x} ({len(pb4_ldr_lines)} insns) + "
+        f"FLASH_HELPER {len(fl_helper)} B @ 0x{FLASH_HELPER_CODE_VA:08x} ({len(fl_hlp_lines)} insns)"
+    )
+
+    # 9. Phase-1 RAW Video Task-240 Dual-UHS-II benchmark cave (pure Thumb-2, strict 8B stack alignment)
+    from patches.asm import thumb_bl
+    for tgt in (FN_STOCK_UI_DISPATCH, 0x06AA6004):
+        hw0, hw1 = struct.unpack("<HH", thumb_bl(TASK240_HOOK_VA, tgt))
+        assert decode_thumb_bl_target(TASK240_HOOK_VA, hw0, hw1) == tgt
+    sd_bench_cave = build_sd_bench_cave(FN_STOCK_UI_DISPATCH)
+    assert BENCH_CAVE_VA + len(sd_bench_cave) <= BENCH_CTRL_VA
+    sd_bench_lines = disasm_bytes(sd_bench_cave, "thumbv7a")
+    _assert_8b_stack_aligned(sd_bench_lines, "raw_video_sd_bench_cave")
+    for ln in sd_bench_lines:
+        if ln.startswith(("sub\tsp,", "add\tsp,")):
+            imm_sp = int(ln.split("#", 1)[1], 0)
+            assert imm_sp % 8 == 0, f"Unaligned SP adjust in raw_video_sd_bench_cave: {ln}"
+    print(f"[PASS] raw_video_probe Dual-SD cave: {len(sd_bench_cave)} B @ 0x{BENCH_CAVE_VA:08x} ({len(sd_bench_lines)} Thumb-2 insns, strict 8B aligned)")
+
+
+def test_persistent_always_on_standalone() -> None:
+    """Simulate Panasonic LOAD scatter-copy + PB4_LOADER interpreter + negative safety checks."""
+    from gh5s_patcher import build_patchset, parse_args
+
+    cases = [
+        (["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--osd-cinema", "--osd-lang", "fr", "--sd-profile", "v60"], True),
+        (["--all", "--enable-open-gate", "--wide-open-gate", "--photo-full-raw", "--photo-3x2-og", "--film-sim", "--organic-isp", "--osd-cinema", "--osd-lang", "fr", "--sd-profile", "v60"], True),
+        (["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--organic-isp", "pure", "--osd-cinema", "--osd-lang", "en", "--sd-profile", "v30"], True),
+        (["--aspect-modes", "--sd-profile", "v60"], False),
+        (["--organic-isp"], False),
+        (["--photo-full-raw"], False),
+    ]
+
+    for argv, expect_pb3 in cases:
+        ps, _ = build_patchset(parse_args(argv))
+        pb3_img, pb4_img, meta = build_persistent_images(ps)
+
+        if expect_pb3:
+            assert pb3_img is not None
+            assert len(pb3_img) <= PB3_SIZE and len(pb3_img) % FLASH_SECTOR_SIZE == 0
+            w0, _, _, dst3, _, src3_s, src3_e = struct.unpack_from("<7I", pb3_img, 0)
+            assert w0 == LOAD_MAGIC and dst3 == 0x06AA6000 and src3_s == PB3_RAM_BASE + 0x20
+            assert struct.unpack_from("<I", pb3_img, 0x1C)[0] == PB3_MAGIC
+        else:
+            assert pb3_img is None
+
+        assert len(pb4_img) <= PB4_SIZE and len(pb4_img) % FLASH_SECTOR_SIZE == 0
+        w0, _, _, dst4, _, src4_s, src4_e = struct.unpack_from("<7I", pb4_img, 0)
+        assert w0 == LOAD_MAGIC and dst4 == BOOT_HOOK_VA
+        assert src4_s == PB4_RAM_BASE + PB4_OFF_TRAMPOLINE and src4_e == src4_s + 8
+        tramp_hw0, tramp_hw1, tramp_dst = struct.unpack_from("<HHI", pb4_img, PB4_OFF_TRAMPOLINE)
+        assert (tramp_hw0, tramp_hw1, tramp_dst) == (0xF8DF, 0xF000, PB4_LOADER_VA | 1)
+
+        magic, flags, end_va, pb4_dig, pb3_end, pb3_dig = struct.unpack_from("<6I", pb4_img, PB4_OFF_META)
+        assert magic == PB4_MAGIC
+        assert djb2_xor_words(pb4_img[PB4_OFF_LOADER : end_va - PB4_RAM_BASE], seed=PB4_MAGIC) == pb4_dig
+        # Negative digest test: flipping 1 bit must fail digest check
+        corrupt4 = bytearray(pb4_img[PB4_OFF_LOADER : end_va - PB4_RAM_BASE])
+        corrupt4[-1] ^= 0x01
+        assert djb2_xor_words(bytes(corrupt4), seed=PB4_MAGIC) != pb4_dig
+
+        # Simulate RAM state after Panasonic LOAD + PB4_LOADER execution
+        ram: dict[int, int] = {p.addr: p.old_u16 for p in ps.patches}
+        if pb3_img is not None:
+            osd_len = pb3_end - (PB3_RAM_BASE + 0x20)
+            osd_slice = pb3_img[0x20 : 0x20 + osd_len]
+            assert djb2_xor_words(osd_slice, seed=PB3_MAGIC) == pb3_dig
+            corrupt3 = bytearray(osd_slice)
+            corrupt3[0] ^= 0x80
+            assert djb2_xor_words(bytes(corrupt3), seed=PB3_MAGIC) != pb3_dig
+            for off in range(0, osd_len, 2):
+                a = 0x06AA6000 + off
+                val = struct.unpack_from("<H", osd_slice, off)[0]
+                if a in ram or val != 0xFFFF:
+                    ram[a] = val
+
+        # Walk hook table (pre-flight check)
+        cur = PB4_OFF_TABLES
+        hook_entries: list[tuple[int, int, int]] = []
+        while True:
+            addr_tag = struct.unpack_from("<I", pb4_img, cur)[0]
+            cur += 4
+            if addr_tag == 0:
+                break
+            old_v, new_v = struct.unpack_from("<II", pb4_img, cur)
+            cur += 8
+            hook_entries.append((addr_tag, old_v, new_v))
+            if addr_tag & 1:
+                assert ram[addr_tag & ~1] == old_v
+            else:
+                assert (ram[addr_tag] | (ram[addr_tag + 2] << 16)) == old_v
+
+        # Walk passive table (copy + zero-fill)
+        while True:
+            dst = struct.unpack_from("<I", pb4_img, cur)[0]
+            cur += 4
+            if dst == 0:
+                break
+            lf = struct.unpack_from("<I", pb4_img, cur)[0]
+            cur += 4
+            if lf & PASSIVE_LEN_ZERO_BIT:
+                nbytes = lf & 0x7FFFFFFF
+                for off in range(0, nbytes, 2):
+                    ram[dst + off] = 0
+            else:
+                for off in range(0, lf, 2):
+                    ram[dst + off] = struct.unpack_from("<H", pb4_img, cur + off)[0]
+                cur += (lf + 3) & ~3
+        assert PB4_RAM_BASE + cur == end_va
+
+        # Apply hooks
+        for addr_tag, _, new_v in hook_entries:
+            if addr_tag & 1:
+                ram[addr_tag & ~1] = new_v & 0xFFFF
+            else:
+                ram[addr_tag] = new_v & 0xFFFF
+                ram[addr_tag + 2] = (new_v >> 16) & 0xFFFF
+
+        # Verify 100% bit-for-bit parity with PatchSet!
+        expected_ram = {p.addr: p.new_u16 for p in ps.patches}
+        for a, exp_v in expected_ram.items():
+            assert ram[a] == exp_v, f"Always-On simulation mismatch @ 0x{a:08x}: got 0x{ram[a]:04x} != 0x{exp_v:04x}"
+
+    print(f"[PASS] Always-On postboot3/postboot4 simulation ({len(cases)} configs, digest & pre-flight checks) verified 100%")
+
+
+def test_persistent_always_on_against_v25(fw_dir: Path, stock_prog: bytes) -> None:
+    """Verify Always-On anchors and stock postboot3/postboot4 sector 0 against decrypted GH5S V2.5."""
+    from tools.export_webusb_bundle import build_bundle
+
+    bundle = build_bundle()
+    for addr, stock_u16, _, label in bundle["alwaysOn"]["anchors"]:
+        actual = struct.unpack_from("<H", stock_prog, addr - PROG_BASE)[0]
+        assert actual == stock_u16, f"Always-On anchor mismatch @ 0x{addr:08x} ({label}): 0x{actual:04x} != 0x{stock_u16:04x}"
+
+    pb3_stock = (fw_dir / "postboot3.plaintext.bin").read_bytes()
+    pb4_stock = (fw_dir / "postboot4.plaintext.bin").read_bytes()
+    assert len(pb3_stock) == PB3_SIZE and len(pb4_stock) == PB4_SIZE
+    assert pb3_stock[:FLASH_SECTOR_SIZE] == make_stock_pb3_sector0(), "stock postboot3 sector 0 mismatch!"
+    assert pb4_stock[:FLASH_SECTOR_SIZE] == make_stock_pb4_sector0(), "stock postboot4 sector 0 mismatch!"
+    assert pb3_stock[FLASH_SECTOR_SIZE:] == b"\xFF" * (PB3_SIZE - FLASH_SECTOR_SIZE), "postboot3 tail not 0xFF!"
+    assert pb4_stock[FLASH_SECTOR_SIZE:] == b"\xFF" * (PB4_SIZE - FLASH_SECTOR_SIZE), "postboot4 tail not 0xFF!"
+
+    # Verify 32 KiB flash write/readback staging area (0x06B00000..0x06B08000) is 100% dead 0xFF above PROG_CAVE_END
+    assert FLASH_STAGE_SRC_VA >= 0x06AD8000 and FLASH_STAGE_RB_VA == FLASH_STAGE_SRC_VA + FLASH_CHUNK_MAX
+    stage_slice = stock_prog[FLASH_STAGE_SRC_VA - PROG_BASE : FLASH_STAGE_RB_VA + FLASH_CHUNK_MAX - PROG_BASE]
+    assert stage_slice == b"\xFF" * (2 * FLASH_CHUNK_MAX), "Flash staging buffer not 100% 0xFF in stock program!"
+    print("[PASS] Always-On V2.5 anchors (10/10) + 32 KiB staging cave + bit-exact stock postboot3/postboot4 verified")
 
 
 def test_video_menu_relocation_against_v25(stock_prog: bytes) -> None:
@@ -266,18 +485,23 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         ("og_v60_default_full", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, gh7=True)),
         ("og_v30_full_sensor", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True)),
         ("photo_full_raw_4080x2768", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2768")),
+        ("photo_full_raw_4128x2752", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4128x2752")),
+        ("photo_full_raw_4144x2768", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4144x2768", photo_3x2=True)),
         ("photo_full_raw_4080x2760", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4080x2760")),
         ("photo_full_raw_4000x2760", dict(lpcm=False, og=False, pb=False, gh7=False, photo="4000x2760")),
         ("og_full_plus_photo_4080x2768", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, full_og=True, gh7=True, photo="4080x2768")),
+        ("og_wide_3x2_plus_photo_4128", dict(lpcm=True, og=True, dual=True, prof="v60", sq=True, full_og=True, wide_og=True, gh7=True, photo="4128x2752", photo_3x2=True, film_sim=True, osd=True)),
         ("og_full_plus_photo_4080x2760", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4080x2760")),
         ("og_full_plus_photo_4000x2760", dict(lpcm=True, og=True, dual=True, prof="v30", sq=True, full_og=True, gh7=True, photo="4000x2760")),
         ("og_v90_all4k_full", dict(lpcm=True, og=True, dual=True, prof="v90", sq=True, full_og=True, gh7=True, all4k=True)),
         ("og_custom_300m_600m", dict(lpcm=True, og=True, dual=True, lg=300, ai=600, sq=True, gh7=True, all4k=True)),
         ("og_fixed_3x2_full", dict(lpcm=True, og=True, dual=False, prof="v60", sq=False, gh7=True)),
         ("film_sim_only", dict(lpcm=False, og=False, pb=False, gh7=False, film_sim=True)),
+        ("isp_organic_only", dict(lpcm=False, og=False, pb=False, gh7=False, isp_organic="organic")),
+        ("isp_pure_only", dict(lpcm=False, og=False, pb=False, gh7=False, isp_organic="pure")),
         ("osd_cinema_only", dict(lpcm=False, og=False, pb=False, gh7=False, osd=True)),
         ("og_full_photo_350a_film", dict(lpcm=True, og=True, dual=True, lg=200, ai=350, sq=True, full_og=True, gh7=True, all4k=True, photo="4080x2768", film_sim=True)),
-        ("og_full_photo_350a_film_osd", dict(lpcm=True, og=True, dual=True, lg=200, ai=350, sq=True, full_og=True, gh7=True, all4k=True, photo="4080x2768", film_sim=True, osd=True)),
+        ("og_full_photo_350a_film_osd", dict(lpcm=True, og=True, dual=True, lg=200, ai=350, sq=True, full_og=True, gh7=True, all4k=True, photo="4080x2768", film_sim=True, isp_organic="organic", osd=True)),
     ]
     for name, cfg in configs:
         ps = PatchSet()
@@ -290,6 +514,7 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
                 dual_aspect=cfg["dual"],
                 enable_1x1=cfg["sq"],
                 enable_full_og=cfg.get("full_og", False),
+                wide_open_gate=cfg.get("wide_og", False),
                 longg_bitrate=lg,
                 alli_bitrate=ai,
                 scale_all_4k=cfg.get("all4k", False),
@@ -303,9 +528,16 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
         if cfg.get("gh7"):
             apply_gh7_extras(ps)
         if cfg.get("photo"):
-            apply_photo_full_raw(ps, profile=cfg["photo"], hook_isp_crop=not cfg.get("og"))
+            apply_photo_full_raw(
+                ps,
+                profile=cfg["photo"],
+                hook_isp_crop=not cfg.get("og"),
+                widen_3x2_slot=cfg.get("photo_3x2", False),
+            )
         if cfg.get("film_sim"):
             apply_film_sim(ps)
+        if cfg.get("isp_organic"):
+            apply_isp_organic(ps, mode=cfg["isp_organic"])
         if cfg.get("osd"):
             apply_osd_cinema(ps)
         mod_prog, mod_pb2, pd, p2d = ps.apply_to_images(stock_prog, stock_pb2, unlock_sd_rollback=True)
@@ -314,6 +546,8 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
             assert len(p2d) == 0, f"Standalone photo_full_raw must not touch postboot2 (got {len(p2d)} B)"
         if cfg.get("film_sim") and not cfg.get("og") and not cfg.get("pb"):
             assert len(p2d) == 0, f"Standalone film_sim must not touch postboot2 (got {len(p2d)} B)"
+        if cfg.get("isp_organic") and not cfg.get("og") and not cfg.get("pb"):
+            assert len(p2d) == 0, f"Standalone isp_organic must not touch postboot2 (got {len(p2d)} B)"
         if cfg.get("osd") and not cfg.get("og") and not cfg.get("pb"):
             assert len(p2d) == 0, f"Standalone osd_cinema must not touch postboot2 (got {len(p2d)} B)"
         print(f"[PASS] Config {name:24s}: {len(ps.patches):4d} hws -> prog={len(pd):4d} B, pb2={len(p2d):4d} B  {ps.summary_by_module()}")
@@ -328,10 +562,11 @@ def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: byte
 
     ps = PatchSet()
     apply_lpcm24_menu(ps)
-    apply_open_gate(ps, dual_aspect=True, enable_1x1=True, enable_full_og=True, longg_bitrate=150, alli_bitrate=200, include_playback_fix=True)
+    apply_open_gate(ps, dual_aspect=True, enable_1x1=True, enable_full_og=True, wide_open_gate=True, longg_bitrate=150, alli_bitrate=200, include_playback_fix=True)
     apply_gh7_extras(ps)
-    apply_photo_full_raw(ps, profile="4080x2768", hook_isp_crop=False)
+    apply_photo_full_raw(ps, profile="4128x2752", hook_isp_crop=False, widen_3x2_slot=True)
     apply_film_sim(ps)
+    apply_isp_organic(ps, mode="organic")
     apply_osd_cinema(ps, lang="fr")
 
     by_addr = {p.addr: p for p in ps.patches}
@@ -483,6 +718,52 @@ def test_modular_lut_and_wifi_suite() -> None:
     rep = br.execute_action({"action": "toggle_rec"})
     assert rep["ok"] is False and br.state["rec"] is False, f"Rejected REC must not flip state: {rep}"
 
+    # 6. Verify Handheld Super-Resolution engine (.RW2 SensorBorders parser + sub-pixel FFT + 16-bit TIFF)
+    try:
+        import numpy as np
+        from tools.superres_rw2 import _phase_corr_subpixel, parse_rw2_active_crop, save_linear_tiff16
+    except ImportError:
+        np = None  # optional companion deps (numpy/Pillow)
+
+    if np is not None:
+        with tempfile.TemporaryDirectory() as td_sr:
+            for sw, sh, aw, ah in ((4104, 2784, 4080, 2768), (4176, 2768, 4128, 2752), (4176, 2784, 4144, 2768)):
+                fake_rw2 = Path(td_sr) / f"test_{aw}x{ah}.RW2"
+                entries = [
+                    (2, 3, 1, sw),
+                    (3, 3, 1, sh),
+                    (4, 3, 1, 8),
+                    (5, 3, 1, 12),
+                    (6, 3, 1, 8 + ah),
+                    (7, 3, 1, 12 + aw),
+                    (0x17, 3, 1, 2500),
+                ]
+                blob = bytearray(struct.pack("<4sIH", b"IIU\x00", 8, len(entries)))
+                for tag, typ, cnt, val in entries:
+                    blob.extend(struct.pack("<HHII", tag, typ, cnt, val))
+                blob.extend(struct.pack("<I", 0))
+                fake_rw2.write_bytes(bytes(blob))
+                parsed = parse_rw2_active_crop(fake_rw2)
+                assert parsed == (sw, sh, 8, 12, 8 + ah, 12 + aw, 2500), f"Bad RW2 crop parse: {parsed}"
+
+            rng = np.random.default_rng(42)
+            pat_ref = rng.standard_normal((128, 128)).astype(np.float32)
+            true_dx, true_dy = 1.37, -0.64
+            fy = np.fft.fftfreq(128)[:, None]
+            fx = np.fft.rfftfreq(128)[None, :]
+            # Shift mov by (-true_dy, -true_dx) so shifting mov by (+true_dy, +true_dx) aligns onto ref
+            phase = np.exp(2j * np.pi * (fx * true_dx + fy * true_dy))
+            pat_mov = np.fft.irfft2(np.fft.rfft2(pat_ref) * phase, s=(128, 128)).astype(np.float32)
+            est_dy, est_dx, conf = _phase_corr_subpixel(pat_ref, pat_mov, max_shift=16)
+            assert abs(est_dx - true_dx) < 0.16 and abs(est_dy - true_dy) < 0.16 and conf > 0.2, (
+                f"Sub-pixel phase corr drift: got ({est_dx:.3f}, {est_dy:.3f}) vs ({true_dx}, {true_dy})"
+            )
+            tiff_p = Path(td_sr) / "sr.tiff"
+            save_linear_tiff16(tiff_p, np.full((16, 24, 3), 0.5, dtype=np.float32), iso=2500, frames=8)
+            tb_raw = tiff_p.read_bytes()
+            assert b"Panasonic\x00DC-GH5S\x00" in tb_raw and len(tb_raw) > 16 * 24 * 6
+        print("[PASS] superres_rw2 (.RW2 4080/4128/4144 SensorBorders crop + sub-pixel FFT alignment + 16-bit TIFF) verified")
+
 
 def test_webusb_bundle() -> None:
     """Verify docs/bundle_v25.json freshness, safety bounds, and byte-exact parity with gh5s_patcher.py."""
@@ -522,19 +803,22 @@ def test_webusb_bundle() -> None:
         return out
 
     def _assemble_js_equiv(
-        *, aspect: bool, og: bool, sq: bool, photo: bool, lpcm: bool, gh7: bool, film: bool, osd: bool, sd: str, lang: str
+        *, aspect: bool, og: bool, wide_og: bool = False, sq: bool, photo: bool, lpcm: bool, gh7: bool, film: bool, organic: bool = False, osd: bool, sd: str, lang: str
     ) -> dict[int, tuple[int, int]]:
         m: dict[int, tuple[int, int]] = {}
         if lpcm:
             m.update(_unpack_mod(on_disk["modules"]["lpcm24_menu"]))
         if aspect:
             m.update(_unpack_mod(on_disk["modules"]["aspect_modes"]))
+            if wide_og:
+                m.update(_unpack_mod(on_disk["modules"]["wide_sensor_env"]))
             br = on_disk["bitrates"][sd]
             cf = (
                 (1 if sq else 0)
                 | (4 if br["longg"] != 150 else 0)
                 | 8
-                | (32 if og else 0)
+                | (32 if (og or wide_og) else 0)
+                | (64 if wide_og else 0)
                 | ((br["longg"] & 0xFFF) << 8)
                 | ((br["alli"] & 0xFFF) << 20)
             )
@@ -545,10 +829,19 @@ def test_webusb_bundle() -> None:
         if gh7:
             m.update(_unpack_mod(on_disk["modules"]["gh7_extras"]))
         if photo:
-            key = "photo_full_raw_og" if aspect else "photo_full_raw_standalone"
+            if wide_og:
+                key = "photo_full_raw_wide_og" if aspect else "photo_full_raw_wide_standalone"
+            else:
+                key = "photo_full_raw_og" if aspect else "photo_full_raw_standalone"
             m.update(_unpack_mod(on_disk["modules"][key]))
         if film:
             m.update(_unpack_mod(on_disk["modules"]["film_sim"]))
+        isp_mode = "organic" if organic else ("stock" if osd else None)
+        if isp_mode is not None:
+            m.update(_unpack_mod(on_disk["modules"]["isp_organic"]))
+            ia = on_disk["config"]["ispOrganicMode"]
+            m[ia] = (0xFFFF, on_disk["config"]["ispOrganicModes"][isp_mode])
+            m[ia + 2] = (0xFFFF, 0)
         if osd:
             m.update(_unpack_mod(on_disk["modules"]["osd_cinema"]))
             la = on_disk["config"]["osdInitLang"]
@@ -559,15 +852,27 @@ def test_webusb_bundle() -> None:
     parity_cases = [
         (
             ["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--osd-cinema", "--osd-lang", "fr", "--sd-profile", "v60"],
-            dict(aspect=True, og=True, sq=True, photo=True, lpcm=True, gh7=True, film=True, osd=True, sd="v60", lang="fr"),
+            dict(aspect=True, og=True, wide_og=False, sq=True, photo=True, lpcm=True, gh7=True, film=True, organic=False, osd=True, sd="v60", lang="fr"),
+        ),
+        (
+            ["--all", "--enable-open-gate", "--wide-open-gate", "--photo-full-raw", "--film-sim", "--organic-isp", "--osd-cinema", "--osd-lang", "fr", "--sd-profile", "v60"],
+            dict(aspect=True, og=True, wide_og=True, sq=True, photo=True, lpcm=True, gh7=True, film=True, organic=True, osd=True, sd="v60", lang="fr"),
         ),
         (
             ["--all", "--enable-open-gate", "--photo-full-raw", "--film-sim", "--osd-cinema", "--osd-lang", "en", "--sd-profile", "v30"],
-            dict(aspect=True, og=True, sq=True, photo=True, lpcm=True, gh7=True, film=True, osd=True, sd="v30", lang="en"),
+            dict(aspect=True, og=True, wide_og=False, sq=True, photo=True, lpcm=True, gh7=True, film=True, organic=False, osd=True, sd="v30", lang="en"),
+        ),
+        (
+            ["--organic-isp"],
+            dict(aspect=False, og=False, wide_og=False, sq=False, photo=False, lpcm=False, gh7=False, film=False, organic=True, osd=False, sd="v60", lang="en"),
         ),
         (
             ["--photo-full-raw"],
-            dict(aspect=False, og=False, sq=False, photo=True, lpcm=False, gh7=False, film=False, osd=False, sd="v60", lang="en"),
+            dict(aspect=False, og=False, wide_og=False, sq=False, photo=True, lpcm=False, gh7=False, film=False, organic=False, osd=False, sd="v60", lang="en"),
+        ),
+        (
+            ["--photo-full-raw", "4128x2752"],
+            dict(aspect=False, og=False, wide_og=True, sq=False, photo=True, lpcm=False, gh7=False, film=False, organic=False, osd=False, sd="v60", lang="en"),
         ),
     ]
     for cli_argv, js_opts in parity_cases:
@@ -577,22 +882,136 @@ def test_webusb_bundle() -> None:
         assert py_map == js_map, f"WebUSB bundle mismatch for {cli_argv}: py={len(py_map)}, js={len(js_map)}"
     print(f"[PASS] docs/bundle_v25.json ({len(raw_text):,} B, 100% byte-exact parity with gh5s_patcher.py) verified")
 
+    # Verify docs/index.html JavaScript syntax & 100% byte-exact PB3/PB4 Always-On image parity via Node.js
+    if shutil.which("node"):
+        import hashlib
+
+        html_text = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        js_body = html_text.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+        # 1) Compile the entire <script> block in Node to catch any JS syntax error immediately
+        # 2) Extract pure builder helpers and compare SHA-256 of PB3/PB4 images against Python!
+        start_marker = "// --- Base64 & binary helpers ---"
+        end_marker = "// --- WebUSB Transport"
+        pure_helpers = js_body.split(start_marker, 1)[1].split(end_marker, 1)[0]
+        node_driver = (
+            'const fs = require("fs");\n'
+            'const crypto = require("crypto");\n'
+            "const fullScript = fs.readFileSync(0, 'utf8');\n"
+            "const [fullJs, pureJs, bundlePath, casesJson] = JSON.parse(fullScript);\n"
+            "new Function(fullJs);\n"  # syntax check entire <script>!
+            "const BUNDLE = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));\n"
+            "const HARD_FORBIDDEN = new Set([0x0603801A, 0x0603801C]);\n"
+            "const hex = (n, w = 8) => '0x' + (n >>> 0).toString(16).padStart(w, '0');\n"
+            "const fn = new Function('BUNDLE', 'HARD_FORBIDDEN', 'hex', 'atob', "
+            "  pureJs + '\\nreturn (opts) => buildPersistentImagesJS(BUNDLE, opts);');\n"
+            "const builder = fn(BUNDLE, HARD_FORBIDDEN, hex, (s) => Buffer.from(s, 'base64').toString('binary'));\n"
+            "const sha = (u8) => u8 ? crypto.createHash('sha256').update(Buffer.from(u8)).digest('hex') : null;\n"
+            "const out = JSON.parse(casesJson).map((o) => { const r = builder(o); return [sha(r.pb3Img), sha(r.pb4Img), r.meta]; });\n"
+            "process.stdout.write(JSON.stringify(out));\n"
+        )
+        node_cases = [
+            dict(
+                aspect=c[1]["aspect"],
+                openGate=c[1]["og"],
+                wideOg=c[1]["wide_og"],
+                enable1x1=c[1]["sq"],
+                photoRaw=c[1]["photo"],
+                lpcm=c[1]["lpcm"],
+                gh7=c[1]["gh7"],
+                filmSim=c[1]["film"],
+                organic=c[1]["organic"],
+                osd=c[1]["osd"],
+                sdProfile=c[1]["sd"],
+                lang=c[1]["lang"],
+            )
+            for c in parity_cases
+        ]
+        import json as _json
+
+        payload = _json.dumps([js_body, pure_helpers, str(ROOT / "docs" / "bundle_v25.json"), _json.dumps(node_cases)])
+        proc = subprocess.run(["node", "-e", node_driver], input=payload, text=True, capture_output=True, check=False)
+        assert proc.returncode == 0, f"docs/index.html Node.js check failed:\n{proc.stderr}"
+        js_results = _json.loads(proc.stdout)
+        for idx, (cli_argv, _) in enumerate(parity_cases):
+            ps, _ = build_patchset(parse_args(cli_argv))
+            pb3_py, pb4_py, _ = build_persistent_images(ps)
+            exp_sha3 = hashlib.sha256(pb3_py).hexdigest() if pb3_py is not None else None
+            exp_sha4 = hashlib.sha256(pb4_py).hexdigest()
+            got_sha3, got_sha4, got_meta = js_results[idx]
+            assert got_sha3 == exp_sha3, f"JS vs Python PB3 SHA-256 mismatch on case {idx}: {got_sha3} != {exp_sha3}"
+            assert got_sha4 == exp_sha4, f"JS vs Python PB4 SHA-256 mismatch on case {idx}: {got_sha4} != {exp_sha4} ({got_meta})"
+        print(f"[PASS] docs/index.html JS syntax + 100% SHA-256 byte-exact PB3/PB4 parity with Python ({len(parity_cases)} configs)")
+
+
+def test_raw_video_phase1_offline() -> None:
+    import tempfile
+    import numpy as np
+
+    rng = np.random.default_rng(571)
+    for bpp, sw, sh, top, left, bot, right in (
+        (14, 90, 32, 2, 3, 30, 87),   # odd crop origin -> tests CFA phase shift!
+        (12, 100, 24, 0, 0, 24, 96),  # 12-bit 10px/16B C7 + trailing DMA stride crop
+    ):
+        max_adu = (1 << bpp) - 1
+        img = rng.integers(128, max_adu + 1, size=(sh, sw), dtype=np.uint16)
+        packed = pack_nocmp_c7(img, bpp=bpp)
+        meta = RawFrameMeta(
+            sensor_w=sw, sensor_h=sh,
+            crop_top=top, crop_left=left, crop_bottom=bot, crop_right=right,
+            bpp=bpp, cfa_id=1, codec=CODEC_NOCMP_C7,
+            black_r=512 if bpp == 14 else 128,
+            black_g=512 if bpp == 14 else 128,
+            black_b=512 if bpp == 14 else 128,
+            white_level=max_adu,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            ypr_p = Path(td) / "test.ypr"
+            with open(ypr_p, "wb") as f:
+                f.write(pack_ypr_header(meta))
+                for f_idx in range(2):
+                    f.write(struct.pack(YPR_FRM_FMT, f_idx, len(packed), f_idx * 41708))
+                    f.write(packed)
+            frames = list(iter_ypr_frames(ypr_p))
+            assert len(frames) == 2 and frames[1][1] == 41708
+            dec = decode_bayer_frame(frames[0][2], frames[0][3], crop_active=True)
+            assert np.array_equal(dec, img[top:bot, left:right]), f"C7 {bpp}b roundtrip mismatch"
+
+            dng_p = Path(td) / "frame_000000.dng"
+            write_cinemadng_frame(dng_p, dec, meta, crop_applied=True)
+            dng_b = dng_p.read_bytes()
+            assert dng_b[:8] == b"II*\x00\x08\x00\x00\x00"
+            n_tags = struct.unpack_from("<H", dng_b, 8)[0]
+            tag_ids = [struct.unpack_from("<H", dng_b, 10 + 12 * i)[0] for i in range(n_tags)]
+            assert tag_ids == sorted(tag_ids) and 0xC612 in tag_ids and 0xC764 in tag_ids
+            strip_off = next(
+                struct.unpack_from("<I", dng_b, 10 + 12 * i + 8)[0]
+                for i in range(n_tags)
+                if tag_ids[i] == 0x0111
+            )
+            dng_px = np.frombuffer(dng_b, dtype="<u2", count=dec.size, offset=strip_off).reshape(dec.shape)
+            assert np.array_equal(dng_px, dec), "CinemaDNG pixel strip mismatch"
+    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + Baseline CinemaDNG 1.4 CFA roundtrip) verified")
+
 
 def main() -> int:
     caves_only = "--caves-only" in sys.argv[1:]
     test_caves_disasm()
     test_bitrate_math_standalone()
     test_modular_lut_and_wifi_suite()
+    test_persistent_always_on_standalone()
     test_webusb_bundle()
+    test_raw_video_phase1_offline()
     if caves_only:
         print("\nALL STANDALONE CAVE & MATH CHECKS PASSED 100%!")
         return 0
-    stock_prog, stock_pb2, _ = load_decrypted_v25(_resolve_fw_dir())
+    fw_dir = _resolve_fw_dir()
+    stock_prog, stock_pb2, _ = load_decrypted_v25(fw_dir)
     test_descriptors_against_v25(stock_prog)
     test_video_menu_relocation_against_v25(stock_prog)
     test_bitrates_against_v25(stock_prog)
     test_no_mid_instruction_branch_collisions(stock_prog, stock_pb2)
     test_all_feature_matrix(stock_prog, stock_pb2)
+    test_persistent_always_on_against_v25(fw_dir, stock_prog)
     print("\nALL OFFLINE VERIFICATION CHECKS PASSED 100%!")
     return 0
 

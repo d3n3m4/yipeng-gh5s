@@ -12,9 +12,7 @@ SECTIONS
         *(.text*)
     } > CAVE
 
-    /* Pin .rodata (68 KiB fonts + 5-lang tables) at fixed 0x06AAE000 so code-only
-       iterations keep .rodata unchanged and run 5x faster over USB --ram-hotswap! */
-    .rodata 0x06AAE000 : ALIGN(4) {
+    .rodata : ALIGN(16) {
         *(.rodata*)
     } > CAVE
 

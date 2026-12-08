@@ -29,10 +29,12 @@ PB2_CAVE_END = 0x076F1000   # 12 KiB reserved inside 200 KiB trailing padding
 G_ACTIVE_A4K_W = 0x06AA1000   # u32: active 4K/A width (0=default, 3328, 3744, 2496, 3680)
 G_CONFIG_FLAGS = 0x06AA1004   # u32: bit0=1x1, bit1=2997p, bit2=longg_mod, bit3=dual_aspect, bit4=all4k, bit5=open_gate (full sensor), [8:19]=longg_M, [20:31]=alli_M
 G_PHOTO_RAW_WH = 0x06AA1008   # u32: optional Still Photo 4:3 Full RAW (H<<16)|W (0xFFFFFFFF when disabled)
+G_ISP_ORGANIC_MODE = 0x06AA100C  # u32: live Venus ISP bypass (0=Stock, 1=Organic 0-Sharp, 2=Pure 0-Sharp+0-NR)
 G_LPCM_CODE_BASE = 0x06AA1010
 G_OG_CODE_BASE = 0x06AA1140
 G_VIDEO_MENU_BASE = 0x06AA1800  # 288B: relocated 35-item Motion Picture menu (incl. Aspect Ratio 0x000c)
-G_PHOTO_RAW_CODE_BASE = 0x06AA1A00  # standalone Still Photo Full RAW ISP crop guard (inside 0x06AA1000..0x06AA2000)
+G_PHOTO_RAW_CODE_BASE = 0x06AA1A00  # standalone Still Photo Full RAW ISP crop guard (0x06AA1A00..0x06AA1F00)
+G_ISP_ORGANIC_CODE_BASE = 0x06AA1F00  # 256B: live Venus Engine ISP Digital Sharpness & NR hardware bypass hook
 # 0x06AA2000..0x06AA2FFF reserved for ram_deployer atomic hook installer
 G_FILM_SIM_CODE_BASE = 0x06AA3000   # In-camera hardware 9x9x9 3D LUT Film Simulation selector hook
 G_FILM_BANK_TBL_BASE = 0x06AA3080   # 16 x u32 table of hardware 3D LUT descriptor VAs (8 ROM + 1 SD Custom)

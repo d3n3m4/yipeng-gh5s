@@ -173,6 +173,49 @@
   .opt .title { font-weight: 600; font-size: 14px; display: block; color: #fff; }
   .opt .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 2px; }
   .opt.disabled { opacity: 0.45; cursor: not-allowed; }
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .mode-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .mode-card:hover { border-color: #4a5060; }
+  .mode-card.active { border-color: var(--amber); background: rgba(245,166,35,.07); }
+  .mode-card input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
+  .mode-card .title { font-weight: 600; font-size: 14px; display: block; color: #fff; }
+  .mode-card .tag {
+    display: inline-block;
+    font: 600 10px/1 var(--mono);
+    text-transform: uppercase;
+    padding: 3px 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .mode-card .tag.rec { background: rgba(46,204,113,.16); color: var(--green); border: 1px solid rgba(46,204,113,.4); }
+  .mode-card .tag.adv { background: rgba(245,166,35,.15); color: var(--amber); border: 1px solid rgba(245,166,35,.4); }
+  .mode-card .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 3px; }
+  .flash-guard {
+    padding: 11px 13px;
+    border-radius: 9px;
+    border: 1px solid rgba(245,166,35,.45);
+    background: rgba(245,166,35,.07);
+    margin-bottom: 12px;
+    font-size: 13px;
+  }
+  .flash-guard label { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; color: var(--text); }
+  .flash-guard input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
 
   .select-row {
     display: flex;
@@ -304,10 +347,10 @@
   <header>
     <div class="brand">
       <h1><span>Yi Peng</span> WebUSB Installer</h1>
-      <p>1-click volatile RAM cinema firmware for Panasonic Lumix DC-GH5S (V2.5)</p>
+      <p>1-click Temporary (RAM) &amp; Always On (Permanent) cinema firmware for Panasonic Lumix DC-GH5S (V2.5)</p>
     </div>
     <div class="badges">
-      <span class="badge safe">100% Volatile RAM · Zero Flash Writes</span>
+      <span class="badge safe">Temporary RAM · Always On (postboot3/4)</span>
       <span class="badge ver" id="bundleBadge">Loading bundle…</span>
     </div>
   </header>
@@ -318,10 +361,9 @@
   </div>
 
   <div class="banner info">
-    <strong>Temporary installation.</strong> This installer applies Yi Peng to camera RAM.
-    Removing the battery for 5 seconds clears the RAM session. The next boot loads the firmware already installed on the camera, including any permanent Yi Peng installation.
-    The public project offers permanent installation through a separate local build. It requires Panasonic V2.5, an AES-5 key file and a compatible AES-5 library. There is no ready-to-install Yi Peng SD image.
-    <a href="https://github.com/d3n3m4/yipeng-gh5s#permanent-installation-availability">Compare installation options</a>.
+    <strong>Two installation modes, zero external firmware or keys required.</strong>
+    <strong>Temporary (RAM)</strong> writes only to volatile DRAM (pull the battery for 5 s to revert).
+    <strong>Always On (Permanent)</strong> installs a self-verifying loader into the GH5S's two unused 128 KiB <code>postboot3</code>/<code>postboot4</code> flash partitions so Yi Peng survives battery swaps while leaving <strong>45/47 partitions bit-for-bit stock</strong> — removable anytime in USB Service Mode.
   </div>
 
   <!-- STEP 1 -->
@@ -350,6 +392,7 @@
     </div>
     <div id="liveSummary" class="summary-grid hidden">
       <div class="stat"><div class="k">Compatibility</div><div class="v" id="stCompat">—</div></div>
+      <div class="stat"><div class="k">Always On (Flash)</div><div class="v" id="stAlwaysOn">—</div></div>
       <div class="stat"><div class="k">Aspect Ratio</div><div class="v" id="stAspect">—</div></div>
       <div class="stat"><div class="k">Yi Peng Cinema OS</div><div class="v" id="stOsd">—</div></div>
       <div class="stat"><div class="k">Firmware Error Log</div><div class="v" id="stErr">—</div></div>
@@ -374,11 +417,18 @@
           <span class="desc">Full 4080×2768 multi-aspect sensor → 3680×2496 10-bit 4:2:2 (1.474:1)</span>
         </span>
       </label>
+      <label class="opt" id="wrapWideOg">
+        <input type="checkbox" id="optWideOg">
+        <span>
+          <span class="title">Full-Width 3:2 Open Gate (4128×2752)</span>
+          <span class="desc">Unlock lateral IMX294 columns → exact 3:2 3744×2496 10-bit video &amp; 4128×2752 (11.36 MP) 14-bit .RW2</span>
+        </span>
+      </label>
       <label class="opt">
         <input type="checkbox" id="optOsd" checked>
         <span>
-          <span class="title">Frame Markers &amp; Yi Peng Cinema Menu (Fn4)</span>
-          <span class="desc">Fn4 → ASSIST → Cinema Guides. Frame 16:9, 2.39:1, 4:5 or 9:16 on the LCD or EVF, 2.39:1 and 9:16 together, or choose XPan, a thirds grid and more.<img class="markers" src="media/frame-markers-open-gate.svg" alt="Delivery crops inside the Open Gate frame, to scale" width="820" height="373"></span>
+          <span class="title">Yi Peng Cinema OS v5.0 (Fn4)</span>
+          <span class="desc">36 live controls across 5 scrollable tabs: 1-Press High-Res RAW Burst, Live ISP Detail Bypass, YUV False Color (V-Log L &amp; Rec.709), 60fps Luma Waveform, Live White Balance, 15 Cinema &amp; Anamorphic Guides, Clean 86% SET Preview.<img class="markers" src="media/frame-markers-open-gate.svg" alt="Delivery crops inside the Open Gate frame, to scale" width="820" height="373"></span>
         </span>
       </label>
       <label class="opt" id="wrap1x1">
@@ -416,6 +466,13 @@
           <span class="desc">Portra 400, Classic Chrome, Eterna, Classic Neg, Kodachrome 64, 800T, 2383 + SD .YP3</span>
         </span>
       </label>
+      <label class="opt">
+        <input type="checkbox" id="optOrganic">
+        <span>
+          <span class="title">Organic ISP Detail Bypass (0-Sharp / Raw264)</span>
+          <span class="desc">Bypass forced V-Log L digital sharpening &amp; edge halos for an S1H / OLPF cinema roll-off (live-switchable Stock / Organic / Pure 0-NR in Color tab)</span>
+        </span>
+      </label>
     </div>
 
     <div class="select-row">
@@ -443,10 +500,39 @@
 
   <!-- STEP 3 -->
   <section class="card">
-    <h2>3. Install to Camera RAM <span class="sub">Atomic IRQ-safe · Verified readback</span></h2>
-    <div class="actions">
+    <h2>3. Choose Install Mode &amp; Apply <span class="sub" id="modeSub">Atomic IRQ-safe · Verified readback</span></h2>
+    <div class="mode-grid">
+      <label class="mode-card active" id="cardModeRam">
+        <input type="radio" name="installMode" id="modeRam" value="ram" checked>
+        <span>
+          <span class="title">Temporary (RAM) <span class="tag rec">Recommended</span></span>
+          <span class="desc">0% brick risk. Runs in volatile DRAM only; pull the battery for 5 s to revert.</span>
+        </span>
+      </label>
+      <label class="mode-card" id="cardModePerm">
+        <input type="radio" name="installMode" id="modePerm" value="perm">
+        <span>
+          <span class="title">Always On (Permanent) <span class="tag adv">Flash</span></span>
+          <span class="desc">Survives battery swaps. Writes only to empty <code>postboot3</code>/<code>postboot4</code> (45/47 partitions stay stock). Removable anytime.</span>
+        </span>
+      </label>
+    </div>
+
+    <div id="flashGuard" class="flash-guard hidden">
+      <label for="ackFlash">
+        <input type="checkbox" id="ackFlash">
+        <span><strong>Always On safety check:</strong> Keep camera battery above 50% and do not unplug USB until verification completes. Only empty <code>postboot3</code>/<code>postboot4</code> sectors (<code>0x40BC0000..0x40C00000</code>) are written; bootloader, <code>program</code>, and USB Service Mode remain untouched.</span>
+      </label>
+    </div>
+
+    <div id="ramActions" class="actions">
       <button id="btnInstall" class="primary" disabled>Install Temporary (RAM)</button>
       <button id="btnRestore" class="danger" disabled>Restore Stock (RAM)</button>
+    </div>
+    <div id="permActions" class="actions hidden">
+      <button id="btnInstallPerm" class="primary" disabled>Install Always On (Permanent)</button>
+      <button id="btnProbeFlash" disabled>Check Flash (Read-Only)</button>
+      <button id="btnUninstallPerm" class="danger" disabled>Remove Always On (Factory Stock)</button>
     </div>
     <div class="progress-wrap"><div id="progBar" class="progress-bar"></div></div>
     <div id="progLabel" class="progress-label">Ready. Connect your GH5S in USB Service Mode to begin.</div>
@@ -477,6 +563,7 @@
   const STUB_SESSION_KEY = "yipeng_v25_orig_stub_hex";
 
   const KNOWN_OSD_MAGICS = new Map([
+    [0x59503530, "v5.0"],
     [0x59503442, "v4.9"], [0x59503441, "v4.9-pre2"], [0x59503439, "v4.9-pre"],
     [0x59503438, "v4.8"], [0x59503437, "v4.7"], [0x59503436, "v4.6"],
     [0x59503435, "v4.5"], [0x59503434, "v4.4"], [0x59503432, "v4.2"],
@@ -509,21 +596,44 @@
     $("connStatus").textContent = text;
   }
 
+  function isPermMode() {
+    return $("modePerm").checked;
+  }
+
   function refreshButtons() {
     const hasWebUsb = "usb" in navigator && window.isSecureContext;
     const ready = !!BUNDLE && hasWebUsb;
+    const hasAlwaysOn = ready && !!BUNDLE.alwaysOn;
     const connected = !!cam;
+    const perm = isPermMode();
+    const flashAck = $("ackFlash").checked;
+
+    $("cardModeRam").classList.toggle("active", !perm);
+    $("cardModePerm").classList.toggle("active", perm);
+    $("ramActions").classList.toggle("hidden", perm);
+    $("permActions").classList.toggle("hidden", !perm);
+    $("flashGuard").classList.toggle("hidden", !perm);
+    $("modeSub").textContent = perm
+      ? "Transactional 16 KiB chunks · postboot3/4 only · Verified readback"
+      : "Atomic IRQ-safe · Verified readback";
+
     $("btnConnect").disabled = !ready || busy || connected;
     $("btnCheck").disabled = !ready || busy || !connected;
     $("btnDisconnect").disabled = busy || !connected;
     $("btnInstall").disabled = !ready || busy || !connected || !hasAnySelected();
     $("btnRestore").disabled = !ready || busy || !connected;
+    $("btnProbeFlash").disabled = !hasAlwaysOn || busy || !connected;
+    $("btnInstallPerm").disabled = !hasAlwaysOn || busy || !connected || !flashAck || !hasAnySelected();
+    $("btnUninstallPerm").disabled = !hasAlwaysOn || busy || !connected || !flashAck;
 
     const ogEnabled = $("optAspect").checked;
+    const photoEnabled = $("optPhotoRaw").checked;
     $("optOpenGate").disabled = !ogEnabled;
+    $("optWideOg").disabled = !(ogEnabled || photoEnabled);
     $("opt1x1").disabled = !ogEnabled;
     $("selSd").disabled = !ogEnabled;
     $("wrapOpenGate").classList.toggle("disabled", !ogEnabled);
+    $("wrapWideOg").classList.toggle("disabled", !(ogEnabled || photoEnabled));
     $("wrap1x1").classList.toggle("disabled", !ogEnabled);
     $("selLang").disabled = !$("optOsd").checked;
 
@@ -532,14 +642,18 @@
 
   function getOptions() {
     const aspect = $("optAspect").checked;
+    const photoRaw = $("optPhotoRaw").checked;
+    const wideOg = (aspect || photoRaw) && $("optWideOg").checked;
     return {
       aspect,
-      openGate: aspect && $("optOpenGate").checked,
+      openGate: aspect && ($("optOpenGate").checked || wideOg),
+      wideOg,
       enable1x1: aspect && $("opt1x1").checked,
-      photoRaw: $("optPhotoRaw").checked,
+      photoRaw,
       lpcm: $("optLpcm").checked,
       gh7: $("optGh7").checked,
       filmSim: $("optFilmSim").checked,
+      organic: $("optOrganic").checked,
       osd: $("optOsd").checked,
       sdProfile: $("selSd").value,
       lang: $("selLang").value,
@@ -548,7 +662,7 @@
 
   function hasAnySelected() {
     const o = getOptions();
-    return o.aspect || o.photoRaw || o.lpcm || o.gh7 || o.filmSim || o.osd;
+    return o.aspect || o.photoRaw || o.lpcm || o.gh7 || o.filmSim || o.organic || o.osd;
   }
 
   // --- Base64 & binary helpers ---
@@ -600,7 +714,11 @@
   function addHooks(map, hooks) {
     for (const [addrRaw, oldVal, newVal] of hooks) {
       const addr = addrRaw >>> 0;
-      if (map.has(addr)) throw new Error(`Hook address collision @ ${hex(addr)}`);
+      if (map.has(addr)) {
+        const ex = map.get(addr);
+        if (!ex.passive && ex.old === oldVal && ex.val === newVal) continue;
+        throw new Error(`Hook address collision @ ${hex(addr)}`);
+      }
       map.set(addr, { addr, old: oldVal, val: newVal, passive: false });
     }
   }
@@ -617,12 +735,16 @@
 
     if (opts.aspect) {
       addModule(map, bundle.modules.aspect_modes);
+      if (opts.wideOg && bundle.modules.wide_sensor_env) {
+        addModule(map, bundle.modules.wide_sensor_env);
+      }
       const br = bundle.bitrates[opts.sdProfile];
       const cfgFlags = (
         (opts.enable1x1 ? 1 : 0) |
         (br.longg !== 150 ? 4 : 0) |
         8 | // dual_aspect
         (opts.openGate ? 32 : 0) |
+        (opts.wideOg ? 64 : 0) |
         ((br.longg & 0xFFF) << 8) |
         ((br.alli & 0xFFF) << 20)
       ) >>> 0;
@@ -635,10 +757,23 @@
     if (opts.gh7) addModule(map, bundle.modules.gh7_extras);
 
     if (opts.photoRaw) {
-      addModule(map, opts.aspect ? bundle.modules.photo_full_raw_og : bundle.modules.photo_full_raw_standalone);
+      if (opts.wideOg && bundle.modules.photo_full_raw_wide_og) {
+        addModule(map, opts.aspect ? bundle.modules.photo_full_raw_wide_og : bundle.modules.photo_full_raw_wide_standalone);
+      } else {
+        addModule(map, opts.aspect ? bundle.modules.photo_full_raw_og : bundle.modules.photo_full_raw_standalone);
+      }
     }
 
     if (opts.filmSim) addModule(map, bundle.modules.film_sim);
+
+    const ispModeName = opts.organicMode || (opts.organic ? "organic" : (opts.osd ? "stock" : null));
+    if (ispModeName && bundle.modules.isp_organic) {
+      addModule(map, bundle.modules.isp_organic);
+      const ispCode = bundle.config.ispOrganicModes[ispModeName] ?? 0;
+      const ispAddr = bundle.config.ispOrganicMode >>> 0;
+      map.set(ispAddr, { addr: ispAddr, old: 0xFFFF, val: ispCode & 0xFFFF, passive: true });
+      map.set((ispAddr + 2) >>> 0, { addr: (ispAddr + 2) >>> 0, old: 0xFFFF, val: 0, passive: true });
+    }
 
     if (opts.osd) {
       addModule(map, bundle.modules.osd_cinema);
@@ -762,6 +897,195 @@
       throw new Error(`Hook table overflow: ${out.length} B`);
     }
     return out;
+  }
+
+  // --- Always-On postboot3/postboot4 Image Builder (byte-exact mirror of tools/persistent_builder.py) ---
+  function djb2XorWords(bytes, seed) {
+    if ((bytes.length & 3) !== 0) throw new Error(`Unaligned digest length ${bytes.length}`);
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let h = seed >>> 0;
+    for (let off = 0; off < bytes.length; off += 4) {
+      const w = dv.getUint32(off, true);
+      h = (((((h << 5) >>> 0) + h) >>> 0) ^ w) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function packCoalescedHooksAlwaysOn(hooks, bootHookVa) {
+    const ordered = hooks.slice().sort((a, b) => a.addr - b.addr);
+    const words = [];
+    let i = 0;
+    while (i < ordered.length) {
+      const p0 = ordered[i];
+      if (HARD_FORBIDDEN.has(p0.addr) || (p0.addr & 1)) {
+        throw new Error(`SAFETY BLOCK in Always-On hook table @ ${hex(p0.addr)}`);
+      }
+      if (p0.addr >= bootHookVa && p0.addr < ((bootHookVa + 8) >>> 0)) {
+        throw new Error(`Hook collides with BOOT_HOOK_VA @ ${hex(p0.addr)}`);
+      }
+      if (i + 1 < ordered.length && ordered[i + 1].addr === ((p0.addr + 2) >>> 0)) {
+        const p1 = ordered[i + 1];
+        const stock32 = (p0.old | (p1.old << 16)) >>> 0;
+        const new32 = (p0.val | (p1.val << 16)) >>> 0;
+        words.push(p0.addr >>> 0, stock32, new32);
+        i += 2;
+      } else {
+        words.push((p0.addr | 1) >>> 0, p0.old >>> 0, p0.val >>> 0);
+        i += 1;
+      }
+    }
+    words.push(0);
+    const out = new Uint8Array(words.length * 4);
+    const dv = new DataView(out.buffer);
+    for (let k = 0; k < words.length; k++) dv.setUint32(k * 4, words[k] >>> 0, true);
+    return out;
+  }
+
+  function packPassiveTableAlwaysOn(passive, zeroBit) {
+    const ordered = passive.slice().sort((a, b) => a.addr - b.addr);
+    const chunks = [];
+    let totalLen = 0;
+    let i = 0;
+    while (i < ordered.length) {
+      const base = ordered[i].addr >>> 0;
+      const run = [ordered[i].val & 0xFF, (ordered[i].val >>> 8) & 0xFF];
+      let j = i + 1;
+      while (j < ordered.length && ordered[j].addr === ((base + run.length) >>> 0)) {
+        run.push(ordered[j].val & 0xFF, (ordered[j].val >>> 8) & 0xFF);
+        j++;
+      }
+      let allZero = run.length >= 16;
+      if (allZero) {
+        for (let k = 0; k < run.length; k++) {
+          if (run[k] !== 0) { allZero = false; break; }
+        }
+      }
+      if (allZero) {
+        const hdr = new Uint8Array(8);
+        const dv = new DataView(hdr.buffer);
+        dv.setUint32(0, base, true);
+        dv.setUint32(4, ((zeroBit >>> 0) | run.length) >>> 0, true);
+        chunks.push(hdr);
+        totalLen += 8;
+      } else {
+        const paddedLen = (run.length + 3) & ~3;
+        const entry = new Uint8Array(8 + paddedLen);
+        const dv = new DataView(entry.buffer);
+        dv.setUint32(0, base, true);
+        dv.setUint32(4, run.length >>> 0, true);
+        entry.set(run, 8);
+        chunks.push(entry);
+        totalLen += entry.length;
+      }
+      i = j;
+    }
+    const term = new Uint8Array(4);
+    chunks.push(term);
+    totalLen += 4;
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const c of chunks) { out.set(c, pos); pos += c.length; }
+    return out;
+  }
+
+  function buildPersistentImagesJS(bundle, opts) {
+    const ao = bundle.alwaysOn;
+    const pb3Cfg = ao.pb3;
+    const pb4Cfg = ao.pb4;
+    const secSz = ao.helper.sectorSize;
+    const { passive, hooks } = assembleSelection(bundle, opts);
+
+    // Split osd_cinema code cave (0x06AA6000..0x06AC5FFF) into postboot3; everything else into postboot4
+    const osdBase = pb3Cfg.osdDstBase >>> 0;
+    const osdEndLim = (osdBase + 0x20000) >>> 0;
+    const osdPatches = [];
+    const otherPassive = [];
+    for (const p of passive) {
+      if (opts.osd && p.addr >= osdBase && p.addr < osdEndLim) osdPatches.push(p);
+      else otherPassive.push(p);
+    }
+
+    let pb3Img = null, pb3EndVa = 0, pb3Digest = 0, flags = 0;
+    if (osdPatches.length > 0) {
+      let maxA = 0;
+      for (const p of osdPatches) if ((p.addr + 2) > maxA) maxA = (p.addr + 2) >>> 0;
+      const paddedSpan = ((maxA - osdBase) + 3) & ~3;
+      if ((0x20 + paddedSpan) > pb3Cfg.size) throw new Error(`osd_cinema exceeds postboot3 (${paddedSpan} B)`);
+      const osdBlob = new Uint8Array(paddedSpan);
+      osdBlob.fill(0xFF);
+      for (const p of osdPatches) {
+        const off = (p.addr - osdBase) >>> 0;
+        osdBlob[off] = p.val & 0xFF;
+        osdBlob[off + 1] = (p.val >>> 8) & 0xFF;
+      }
+      const pb3Total = ((0x20 + paddedSpan) + secSz - 1) & ~(secSz - 1);
+      pb3Img = new Uint8Array(pb3Total);
+      pb3Img.fill(0xFF);
+      const dv3 = new DataView(pb3Img.buffer);
+      dv3.setUint32(0, ao.loadMagic >>> 0, true);
+      dv3.setUint32(4, pb3Cfg.stockBss >>> 0, true);
+      dv3.setUint32(8, pb3Cfg.stockBss >>> 0, true);
+      dv3.setUint32(12, osdBase >>> 0, true);
+      dv3.setUint32(16, (osdBase + paddedSpan) >>> 0, true);
+      dv3.setUint32(20, (pb3Cfg.ramBase + 0x20) >>> 0, true);
+      dv3.setUint32(24, (pb3Cfg.ramBase + 0x20 + paddedSpan) >>> 0, true);
+      dv3.setUint32(28, pb3Cfg.magic >>> 0, true);
+      pb3Img.set(osdBlob, 0x20);
+      pb3EndVa = (pb3Cfg.ramBase + 0x20 + paddedSpan) >>> 0;
+      pb3Digest = djb2XorWords(osdBlob, pb3Cfg.magic >>> 0);
+      flags |= 1;
+    }
+
+    const loaderCode = b64ToBytes(pb4Cfg.loaderB64);
+    const hookTbl = packCoalescedHooksAlwaysOn(hooks, pb4Cfg.bootHookVa >>> 0);
+    const passiveTbl = packPassiveTableAlwaysOn(otherPassive, pb4Cfg.passiveZeroBit >>> 0);
+    const payloadEndOff = pb4Cfg.offTables + hookTbl.length + passiveTbl.length;
+    if (payloadEndOff > pb4Cfg.size) throw new Error(`postboot4 overflow: ${payloadEndOff} > ${pb4Cfg.size} B`);
+
+    const pb4Total = (payloadEndOff + secSz - 1) & ~(secSz - 1);
+    const pb4Img = new Uint8Array(pb4Total);
+    pb4Img.fill(0xFF);
+    const dv4 = new DataView(pb4Img.buffer);
+    dv4.setUint32(0, ao.loadMagic >>> 0, true);
+    dv4.setUint32(4, pb4Cfg.stockBss >>> 0, true);
+    dv4.setUint32(8, pb4Cfg.stockBss >>> 0, true);
+    dv4.setUint32(12, pb4Cfg.bootHookVa >>> 0, true);
+    dv4.setUint32(16, (pb4Cfg.bootHookVa + 8) >>> 0, true);
+    dv4.setUint32(20, (pb4Cfg.ramBase + pb4Cfg.offTrampoline) >>> 0, true);
+    dv4.setUint32(24, (pb4Cfg.ramBase + pb4Cfg.offTrampoline + 8) >>> 0, true);
+    dv4.setUint32(pb4Cfg.offRanFlag, 0, true);
+    dv4.setUint16(pb4Cfg.offTrampoline, 0xF8DF, true);
+    dv4.setUint16(pb4Cfg.offTrampoline + 2, 0xF000, true);
+    dv4.setUint32(pb4Cfg.offTrampoline + 4, ((pb4Cfg.ramBase + pb4Cfg.offLoader) | 1) >>> 0, true);
+    dv4.setUint32(pb4Cfg.offTelem + 0, 0xFFFFFFFF, true);
+    dv4.setUint32(pb4Cfg.offTelem + 4, 0, true);
+    dv4.setUint32(pb4Cfg.offTelem + 8, 0, true);
+    dv4.setUint32(pb4Cfg.offTelem + 12, 0, true);
+
+    pb4Img.set(loaderCode, pb4Cfg.offLoader);
+    pb4Img.set(hookTbl, pb4Cfg.offTables);
+    pb4Img.set(passiveTbl, pb4Cfg.offTables + hookTbl.length);
+
+    const payloadEndVa = (pb4Cfg.ramBase + payloadEndOff) >>> 0;
+    const pb4Digest = djb2XorWords(pb4Img.subarray(pb4Cfg.offLoader, payloadEndOff), pb4Cfg.magic >>> 0);
+    dv4.setUint32(pb4Cfg.offMeta + 0, pb4Cfg.magic >>> 0, true);
+    dv4.setUint32(pb4Cfg.offMeta + 4, flags >>> 0, true);
+    dv4.setUint32(pb4Cfg.offMeta + 8, payloadEndVa, true);
+    dv4.setUint32(pb4Cfg.offMeta + 12, pb4Digest, true);
+    dv4.setUint32(pb4Cfg.offMeta + 16, pb3EndVa, true);
+    dv4.setUint32(pb4Cfg.offMeta + 20, pb3Digest, true);
+
+    return {
+      pb3Img,
+      pb4Img,
+      meta: {
+        pb3Bytes: pb3Img ? pb3Img.length : 0,
+        pb4Bytes: pb4Img.length,
+        hookEntries: (hookTbl.length - 4) / 12,
+        pb3Digest,
+        pb4Digest,
+      },
+    };
   }
 
   // --- WebUSB Transport (exact mirror of tools/ram_deployer.py) ---
@@ -1000,6 +1324,71 @@
       }
       return rep;
     }
+
+    async sendFlashOp80Cmd(cmd, flashAddr, byteLen, arg3, arg4 = 0, waitMs = 90) {
+      const h = BUNDLE.alwaysOn.helper;
+      const [wlLo, wlHi] = h.whitelist;
+      const fa = flashAddr >>> 0;
+      const bl = byteLen >>> 0;
+      if (fa < (wlLo >>> 0) || (fa + bl) > (wlHi >>> 0) || (fa & 0x1FF) || (bl & 0x1FF) || bl === 0 || bl > h.chunkMax) {
+        throw new Error(`SAFETY BLOCK: flash op out of whitelist (${hex(fa)} + ${bl} B)`);
+      }
+      const req = new Uint8Array(1030);
+      const dv = new DataView(req.buffer);
+      req[0] = 0x01; req[1] = 0x00; req[2] = 0xFF; req[3] = 0x80;
+      dv.setUint32(4, cmd >>> 0, true);
+      dv.setUint32(8, fa, true);
+      dv.setUint32(12, bl, true);
+      dv.setUint32(16, arg3 >>> 0, true);
+      dv.setUint32(20, arg4 >>> 0, true);
+      req[1028] = checksumSlice(req, 1, 1028);
+      req[1029] = 0x00;
+
+      await this.prepare(0);
+      await this._bulkOut(req);
+      await sleep(waitMs);
+      await this.prepare(1);
+      const kind = await this._bulkIn(1);
+      if (kind[0] !== 0x08) throw new Error(`Unexpected flash op80 reply kind 0x${kind[0].toString(16)}`);
+      await this.prepare(1);
+      const rep = await this._bulkIn(16);
+      if (
+        rep[0] !== 0x08 || rep[1] !== 0x00 || rep[2] !== 0xFF || rep[3] !== 0x01 || rep[4] !== 0x00 ||
+        rep[15] !== 0 || rep[14] !== checksumSlice(rep, 1, 14)
+      ) {
+        throw new Error(`Bad flash op80 reply: ${bytesToHex(rep)}`);
+      }
+      const stVa = (h.statusVa | 0x80000000) >>> 0;
+      return {
+        wrc: await this.readU32(stVa + 0),
+        rrc: await this.readU32(stVa + 4),
+        echo: await this.readU32(stVa + 8),
+        lastAddr: await this.readU32(stVa + 12),
+      };
+    }
+
+    async readRamBytes(addr, nbytes) {
+      const out = new Uint8Array(nbytes);
+      let cur = addr >>> 0;
+      let pos = 0;
+      while (pos < nbytes) {
+        const rem = nbytes - pos;
+        if ((cur & 1023) === 0 && rem >= 512) {
+          const blk = await this.readBlock1K(cur);
+          const step = Math.min(1024, rem);
+          out.set(blk.subarray(0, step), pos);
+          cur = (cur + step) >>> 0;
+          pos += step;
+        } else {
+          const hw = await this.readU16(cur);
+          out[pos] = hw & 0xFF;
+          out[pos + 1] = (hw >>> 8) & 0xFF;
+          cur = (cur + 2) >>> 0;
+          pos += 2;
+        }
+      }
+      return out;
+    }
   }
 
   // --- Read-Only Compatibility & Live Status Check ---
@@ -1040,7 +1429,31 @@
     const errLast = await cam.readU32(BUNDLE.config.errLast);
     const errText = errLast === 0 ? "Clean (0)" : `Last=${errLast}`;
 
+    let aoText = "Not installed (stock)";
+    let aoColor = "var(--muted)";
+    if (BUNDLE.alwaysOn) {
+      const pb3Cfg = BUNDLE.alwaysOn.pb3;
+      const pb4Cfg = BUNDLE.alwaysOn.pb4;
+      const pb3Mag = await cam.readU32(((pb3Cfg.ramBase + 0x1C) | 0x80000000) >>> 0);
+      const pb4Mag = await cam.readU32(((pb4Cfg.ramBase + pb4Cfg.offMeta) | 0x80000000) >>> 0);
+      if (pb4Mag === (pb4Cfg.magic >>> 0)) {
+        const ran = await cam.readU32(((pb4Cfg.ramBase + pb4Cfg.offRanFlag) | 0x80000000) >>> 0);
+        const rc = await cam.readU32(((pb4Cfg.ramBase + pb4Cfg.offTelem) | 0x80000000) >>> 0);
+        const cnt = await cam.readU32(((pb4Cfg.ramBase + pb4Cfg.offTelem + 4) | 0x80000000) >>> 0);
+        const hasPb3 = pb3Mag === (pb3Cfg.magic >>> 0);
+        if (ran === 1 && rc === 0) {
+          aoText = `Active (${hasPb3 ? "PB3+PB4" : "PB4"} · ${cnt} hooks)`;
+          aoColor = "var(--green)";
+        } else {
+          aoText = `In RAM/Flash (ran=${ran}, rc=${hex(rc)})`;
+          aoColor = "var(--amber)";
+        }
+      }
+    }
+
     $("liveSummary").classList.remove("hidden");
+    $("stAlwaysOn").textContent = aoText;
+    $("stAlwaysOn").style.color = aoColor;
     $("stAspect").textContent = aspectName;
     $("stOsd").textContent = osdText;
     $("stErr").textContent = errText;
@@ -1286,6 +1699,222 @@
     await checkCompatibility();
   }
 
+  // --- Always-On Flash Transaction Engine (Probe-RO / Transactional Install / Factory Uninstall) ---
+  async function runAlwaysOnTransaction(action) {
+    if (!cam || !BUNDLE || !BUNDLE.alwaysOn) return;
+    const ao = BUNDLE.alwaysOn;
+    const h = ao.helper;
+    const pb3Cfg = ao.pb3;
+    const pb4Cfg = ao.pb4;
+    const secSz = h.sectorSize;
+    const chunkMax = h.chunkMax;
+    const maxBlk = BUNDLE.installer.maxBlockBytes;
+    const tStart = performance.now();
+
+    // 1. Verify all 10 Always-On V2.5 anchors in RAM before staging a single byte
+    setProgress(5, "Verifying 10 Always-On GH5S V2.5 flash & boot anchors…");
+    for (const [addr, stockU16, modU16, label] of ao.anchors) {
+      const cur = await cam.readU16(addr >>> 0);
+      const okMod = modU16 !== null && modU16 !== undefined && cur === modU16;
+      if (cur !== stockU16 && !okMod) {
+        throw new Error(`Always-On V2.5 anchor mismatch @ ${hex(addr)} (${label}): live=${hex(cur, 4)}, stock=${hex(stockU16, 4)}`);
+      }
+    }
+    log(`Verified ${ao.anchors.length}/${ao.anchors.length} Always-On V2.5 flash API & partition anchors.`, "log-ok");
+
+    let built = null;
+    if (action === "install") {
+      built = buildPersistentImagesJS(BUNDLE, getOptions());
+      log(
+        `Prepared Always-On images: postboot3=${(built.meta.pb3Bytes / 1024).toFixed(1)} KiB, ` +
+        `postboot4=${(built.meta.pb4Bytes / 1024).toFixed(1)} KiB (${built.meta.hookEntries} coalesced hooks).`,
+        "log-ok"
+      );
+    }
+
+    // 2. Preserve live 20-byte postboot5 op80 trampoline (0x077BBBB8)
+    const stubAddr = h.stubAddr >>> 0;
+    const flashStub = b64ToBytes(h.stubB64);
+    const flashHelper = b64ToBytes(h.codeB64);
+    const atomicStub = b64ToBytes(BUNDLE.installer.stubB64);
+
+    setProgress(10, "Reading live postboot5 trampoline…");
+    let origStub = new Uint8Array(flashStub.length);
+    for (let off = 0; off < origStub.length; off += 2) {
+      const hw = await cam.readU16((stubAddr + off) >>> 0);
+      origStub[off] = hw & 0xFF;
+      origStub[off + 1] = (hw >>> 8) & 0xFF;
+    }
+    if (bytesEqual(origStub, flashStub) || bytesEqual(origStub, atomicStub)) {
+      const saved = sessionStorage.getItem(STUB_SESSION_KEY);
+      if (saved && saved.length === flashStub.length * 2) {
+        origStub = hexToBytes(saved);
+        log("Recovered original postboot5 trampoline from interrupted session.", "log-warn");
+      } else {
+        throw new Error("Previous interrupted transfer left temporary op80 stub active. Pull battery for 5 seconds and reconnect.");
+      }
+    } else {
+      sessionStorage.setItem(STUB_SESSION_KEY, bytesToHex(origStub));
+    }
+
+    // 3. Upload bounds-checked 400B flash helper to 0x06AA2000 & reset status block
+    setProgress(14, "Uploading bounds-checked flash helper…");
+    for (let off = 0; off < 16; off += 2) {
+      await cam.writeU16Both(((h.statusVa + off) >>> 0), 0xFFFF, null);
+    }
+    for (let off = 0; off < flashHelper.length; off += 2) {
+      const hw = flashHelper[off] | (flashHelper[off + 1] << 8);
+      await cam.writeU16Both(((h.codeVa + off) >>> 0), hw, null);
+    }
+
+    const flashReadChunk = async (flashAddr, byteLen) => {
+      const st = await cam.sendFlashOp80Cmd(h.cmdReadOnly, flashAddr, byteLen, h.stageRbVa, 0, 60);
+      if (st.rrc !== 0 || st.echo !== 0x524F4F4B || st.lastAddr !== (flashAddr >>> 0)) {
+        throw new Error(`flash_read failed @ ${hex(flashAddr)} (${byteLen} B): rrc=${hex(st.rrc)} echo=${hex(st.echo)}`);
+      }
+      return await cam.readRamBytes((h.stageRbVa | 0x80000000) >>> 0, byteLen);
+    };
+
+    const flashWriteVerifyChunk = async (flashAddr, dataBytes) => {
+      const n = dataBytes.length;
+      if ((n % secSz) !== 0 || n === 0 || n > chunkMax) {
+        throw new Error(`Invalid flash chunk size ${n}`);
+      }
+      for (let off = 0; off < n; off += maxBlk) {
+        await cam.writeBlockOp80(((h.stageSrcVa + off) >>> 0), dataBytes.subarray(off, off + maxBlk), null);
+      }
+      const st = await cam.sendFlashOp80Cmd(h.cmdWriteVerify, flashAddr, n, h.stageSrcVa, h.stageRbVa, 110);
+      if (st.wrc !== 0 || st.rrc !== 0 || st.echo !== 0x57564F4B || st.lastAddr !== (flashAddr >>> 0)) {
+        throw new Error(`flash_write/read failed @ ${hex(flashAddr)} (${n} B): wrc=${hex(st.wrc)} rrc=${hex(st.rrc)} echo=${hex(st.echo)}`);
+      }
+      const rb = await cam.readRamBytes((h.stageRbVa | 0x80000000) >>> 0, n);
+      if (!bytesEqual(rb, dataBytes)) {
+        let diff = 0;
+        while (diff < n && rb[diff] === dataBytes[diff]) diff++;
+        throw new Error(`Flash readback mismatch @ ${hex((flashAddr + diff) >>> 0)}: got=${hex(rb[diff], 2)} != exp=${hex(dataBytes[diff], 2)}`);
+      }
+    };
+
+    const flashPartitionTransactional = async (baseFlash, imgBytes, name, pctStart, pctSpan) => {
+      const tailLen = imgBytes.length - secSz;
+      let off = 0;
+      while (off < tailLen) {
+        const step = Math.min(chunkMax, tailLen - off);
+        const faddr = (baseFlash + secSz + off) >>> 0;
+        await flashWriteVerifyChunk(faddr, imgBytes.subarray(secSz + off, secSz + off + step));
+        off += step;
+        const frac = tailLen > 0 ? (off / tailLen) : 1;
+        setProgress(
+          pctStart + Math.round(frac * (pctSpan - 4)),
+          `Writing & verifying ${name} (${((secSz + off) / 1024).toFixed(1)} / ${(imgBytes.length / 1024).toFixed(1)} KiB)…`
+        );
+      }
+      await flashWriteVerifyChunk(baseFlash >>> 0, imgBytes.subarray(0, secSz));
+      setProgress(pctStart + pctSpan, `${name} committed & verified (${(imgBytes.length / 1024).toFixed(1)} KiB).`);
+      log(`[${name}] Transactional write + 100% byte-exact readback verified (${imgBytes.length} B).`, "log-ok");
+    };
+
+    let stubActive = false;
+    try {
+      setProgress(18, "Activating temporary op80 flash trampoline…");
+      for (let off = 0; off < flashStub.length; off += 2) {
+        const hw = flashStub[off] | (flashStub[off + 1] << 8);
+        await cam.writeU16Both(((stubAddr + off) >>> 0), hw, null);
+      }
+      stubActive = true;
+
+      const stockPb3Sec0 = b64ToBytes(pb3Cfg.stockSec0B64);
+      const stockPb4Sec0 = b64ToBytes(pb4Cfg.stockSec0B64);
+
+      if (action === "probe_ro") {
+        setProgress(50, "Reading postboot3 & postboot4 sector 0 (read-only)…");
+        const sec3 = await flashReadChunk(pb3Cfg.flashAddr >>> 0, secSz);
+        const sec4 = await flashReadChunk(pb4Cfg.flashAddr >>> 0, secSz);
+        const dv3 = new DataView(sec3.buffer, sec3.byteOffset, sec3.byteLength);
+        const dv4 = new DataView(sec4.buffer, sec4.byteOffset, sec4.byteLength);
+        const pb3IsStock = bytesEqual(sec3, stockPb3Sec0);
+        const pb4IsStock = bytesEqual(sec4, stockPb4Sec0);
+        const pb4IsYiPeng = dv4.getUint32(pb4Cfg.offMeta, true) === (pb4Cfg.magic >>> 0);
+        log(
+          `[FLASH READ-ONLY OK] PB3 @ ${hex(pb3Cfg.flashAddr)}: ${pb3IsStock ? "100% factory stock" : "Yi Peng Cinema OS (magic=" + hex(dv3.getUint32(0x1C, true)) + ")"} | ` +
+          `PB4 @ ${hex(pb4Cfg.flashAddr)}: ${pb4IsStock ? "100% factory stock" : pb4IsYiPeng ? "Yi Peng Always-On loader" : "w0=" + hex(dv4.getUint32(0, true))}`,
+          "log-ok"
+        );
+        setProgress(100, `Flash check passed (PB3=${pb3IsStock ? "stock" : "Yi Peng"}, PB4=${pb4IsStock ? "stock" : pb4IsYiPeng ? "Yi Peng" : "custom"}). Zero bytes written.`);
+      } else if (action === "uninstall") {
+        setProgress(24, "Restoring factory stock postboot4 & postboot3 sector 0…");
+        await flashWriteVerifyChunk(pb4Cfg.flashAddr >>> 0, stockPb4Sec0);
+        await flashWriteVerifyChunk(pb3Cfg.flashAddr >>> 0, stockPb3Sec0);
+        log("Restored factory stock LOAD headers on postboot4 & postboot3.", "log-ok");
+
+        const ffChunk = new Uint8Array(chunkMax);
+        ffChunk.fill(0xFF);
+        const parts = [
+          ["postboot4", pb4Cfg.flashAddr >>> 0, pb4Cfg.size, 30, 32],
+          ["postboot3", pb3Cfg.flashAddr >>> 0, pb3Cfg.size, 62, 32],
+        ];
+        for (const [pName, pBase, pSize, pStart, pSpan] of parts) {
+          let off = secSz, cleared = 0;
+          while (off < pSize) {
+            const step = Math.min(chunkMax, pSize - off);
+            const cur = await flashReadChunk((pBase + off) >>> 0, step);
+            const expFf = step === chunkMax ? ffChunk : ffChunk.subarray(0, step);
+            if (!bytesEqual(cur, expFf)) {
+              await flashWriteVerifyChunk((pBase + off) >>> 0, expFf);
+              cleared += step;
+            }
+            off += step;
+            setProgress(pStart + Math.round((off / pSize) * pSpan), `Cleaning ${pName} (${(off / 1024).toFixed(0)}/${(pSize / 1024).toFixed(0)} KiB)…`);
+          }
+          log(`[${pName}] Verified 100% factory stock (cleared ${(cleared / 1024).toFixed(1)} KiB to 0xFF).`, "log-ok");
+        }
+        $("ackFlash").checked = false;
+        const dt = ((performance.now() - tStart) / 1000).toFixed(1);
+        setProgress(100, `Always On removed (${dt}s)! Unplug USB, pull battery for 5 s, and turn camera back on for 100% factory stock.`);
+        log(`FACTORY RESTORE VERIFIED 100% in ${dt}s. Pull battery for 5 s to complete cold reboot.`, "log-ok");
+      } else if (action === "install") {
+        // Step A: Disarm PB4 sector 0 so any power interruption leaves camera 100% stock
+        setProgress(22, "Disarming postboot4 sector 0 (power-loss safety guard)…");
+        const disarmedSec0 = new Uint8Array(secSz);
+        disarmedSec0.fill(0xFF);
+        await flashWriteVerifyChunk(pb4Cfg.flashAddr >>> 0, disarmedSec0);
+
+        // Step B: Write & verify postboot3 (or restore stock PB3 sector 0 if Cinema OS unchecked)
+        if (built.pb3Img) {
+          await flashPartitionTransactional(pb3Cfg.flashAddr >>> 0, built.pb3Img, "postboot3", 26, 44);
+        } else {
+          setProgress(45, "Restoring stock postboot3 header (Cinema OS disabled)…");
+          await flashWriteVerifyChunk(pb3Cfg.flashAddr >>> 0, stockPb3Sec0);
+        }
+
+        // Step C: Write postboot4 tail, then atomically commit postboot4 sector 0 LAST
+        await flashPartitionTransactional(pb4Cfg.flashAddr >>> 0, built.pb4Img, "postboot4", 70, 26);
+
+        $("ackFlash").checked = false;
+        const dt = ((performance.now() - tStart) / 1000).toFixed(1);
+        setProgress(100, `Always On installed & verified 100% (${dt}s)! Unplug USB, pull battery 5 s (or power cycle) to activate.`);
+        log(
+          `ALWAYS-ON INSTALL VERIFIED 100% in ${dt}s! Unplug USB and power-cycle (pull battery 5 s) — Yi Peng now persists across battery swaps.`,
+          "log-ok"
+        );
+      }
+    } finally {
+      if (stubActive) {
+        try {
+          for (let off = 0; off < origStub.length; off += 2) {
+            const hw = origStub[off] | (origStub[off + 1] << 8);
+            await cam.writeU16Both(((stubAddr + off) >>> 0), hw, null);
+          }
+          sessionStorage.removeItem(STUB_SESSION_KEY);
+          log("Original postboot5 op80 stub restored cleanly.", "log-dim");
+        } catch (cleanupErr) {
+          log(`Cleanup warning (pull battery 5s to reset): ${cleanupErr.message}`, "log-err");
+        }
+      }
+    }
+    await checkCompatibility();
+  }
+
   // --- Event Handlers ---
   async function withBusy(fn) {
     if (busy) return;
@@ -1348,12 +1977,32 @@
     await runRamTransaction("restore");
   }));
 
+  $("btnProbeFlash").addEventListener("click", () => withBusy(async () => {
+    const ok = await checkCompatibility();
+    if (!ok) return;
+    await runAlwaysOnTransaction("probe_ro");
+  }));
+
+  $("btnInstallPerm").addEventListener("click", () => withBusy(async () => {
+    if (!$("ackFlash").checked) return;
+    const ok = await checkCompatibility();
+    if (!ok) return;
+    await runAlwaysOnTransaction("install");
+  }));
+
+  $("btnUninstallPerm").addEventListener("click", () => withBusy(async () => {
+    if (!$("ackFlash").checked) return;
+    const ok = await checkCompatibility();
+    if (!ok) return;
+    await runAlwaysOnTransaction("uninstall");
+  }));
+
   $("btnClearLog").addEventListener("click", (e) => {
     e.preventDefault();
     $("log").textContent = "";
   });
 
-  for (const id of ["optAspect", "optOpenGate", "opt1x1", "optPhotoRaw", "optLpcm", "optGh7", "optFilmSim", "optOsd", "selSd", "selLang"]) {
+  for (const id of ["modeRam", "modePerm", "ackFlash", "optAspect", "optOpenGate", "optWideOg", "opt1x1", "optPhotoRaw", "optLpcm", "optGh7", "optFilmSim", "optOrganic", "optOsd", "selSd", "selLang"]) {
     $(id).addEventListener("change", refreshButtons);
   }
 

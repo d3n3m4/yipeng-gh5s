@@ -45,9 +45,9 @@
 #define NUM_LANGS  5u
 
 #define NUM_TABS   5u
-#define NUM_ITEMS  30u
+#define NUM_ITEMS  36u
 
-/* Flat item indices across the 5 uniform 6-row tabs (6 x 5 = 30 controls) */
+/* Item indices across the 5 scrollable Cinema tabs (7 + 8 + 8 + 6 + 7 = 36 controls) */
 enum {
     /* Tab 0: 1. SENSOR (0..5) */
     ITEM_SENSOR_FMT  = 0,
@@ -57,7 +57,7 @@ enum {
     ITEM_SILENT      = 4,
     ITEM_STEALTH_REC = 5,
 
-    /* Tab 1: 2. COLOR (6..11) */
+    /* Tab 1: 2. COLOR (6..11 + ITEM_WB_MODE=30) */
     ITEM_FILM_STYLE  = 6,
     ITEM_CONTRAST    = 7,
     ITEM_SHARPNESS   = 8,
@@ -65,7 +65,7 @@ enum {
     ITEM_SATURATION  = 10,
     ITEM_VLOG_ASSIST = 11,
 
-    /* Tab 2: 3. ASSIST (12..17) */
+    /* Tab 2: 3. ASSIST (12..17 + ITEM_WAVEFORM=31, ITEM_AF_MODE=32) */
     ITEM_CROPMASK    = 12,
     ITEM_FALSE_COLOR = 13,
     ITEM_PEAKING     = 14,
@@ -81,18 +81,25 @@ enum {
     ITEM_HP_VOL      = 22,
     ITEM_AUDIO_MON   = 23,
 
-    /* Tab 4: 5. SYSTEM (24..29) */
+    /* Tab 4: 5. SYSTEM (24..29 + ITEM_USER_MODE=33) */
     ITEM_HUD_MODE    = 24,
     ITEM_LV_OVERLAYS = 25,
     ITEM_SD_LUT      = 26,
     ITEM_SD_CFG      = 27,
     ITEM_WIFI_AP     = 28,
-    ITEM_LANG        = 29
+    ITEM_LANG        = 29,
+
+    /* v5.0 Expanded Cinema OS Controls (scrollable 6-card pages) */
+    ITEM_WB_MODE     = 30,
+    ITEM_WAVEFORM    = 31,
+    ITEM_AF_MODE     = 32,
+    ITEM_USER_MODE   = 33,
+    ITEM_ISP_ORGANIC = 34,
+    ITEM_HIRES_BURST = 35
 };
 
 typedef struct {
     const char *title;    /* Single-line 12x24 row label (<= 22 chars) */
-    const char *summary;  /* Concise 1-line status strip summary (<= 88 chars) */
     const char *info;     /* 4-line '\n'-delimited [DISP] technical card (<= 92 chars/line) */
 } ItemText;
 
@@ -247,7 +254,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 1. SENSOR */
             [ITEM_SENSOR_FMT] = {
                 "Sensor Format",
-                "Live sensor readout: Open Gate 3680" G_mul "2496, 3:2 MFT, 4:3 Anamorphic or 1:1",
                 "Switches active 10-bit 4:2:2 4K/A sensor readout geometry on the fly.\n"
                 "Open Gate (3680" G_mul "2496) captures 99.2% of the multi-aspect IMX294 sensor.\n"
                 "3:2 (3744" G_mul "2496) fits MFT image circles; 4:3 (3328" G_mul "2496) suits 2x anamorphic.\n"
@@ -255,7 +261,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_DUAL_ISO] = {
                 "Dual Native ISO",
-                "Hardware IMX294 analog gain circuit: AUTO, LOW (400/160) or HIGH (2500/800)",
                 "Selects between the two physical analog readout circuits on the GH5S sensor.\n"
                 "LOW circuit: base ISO 400 in V-Log L (ISO 160 in Rec.709 / 3D Film styles).\n"
                 "HIGH circuit: base ISO 2500 in V-Log L (ISO 800 in Rec.709) with ultra-low noise.\n"
@@ -263,7 +268,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SS_GAIN] = {
                 "Shutter / Gain",
-                "Cinema exposure units: SEC/ISO, 180" G_deg " ANGLE/ISO, SEC/dB or ANGLE/dB",
                 "Switches exposure display & dial units between photography and cinema standards.\n"
                 "ANGLE/ISO lets you lock a true 180" G_deg " shutter angle across 24p, 25p and 50p.\n"
                 "dB gain mode expresses sensor amplification in broadcast decibels (0 dB = base).\n"
@@ -271,7 +275,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LUMINANCE] = {
                 "Luminance Range",
-                "Output luma code range: 16-235 (64-940), 16-255 (64-1023) or 0-255",
                 "Sets YCbCr digital code values recorded to MOV and output over HDMI.\n"
                 "16-235 (64-940 in 10-bit) is standard SMPTE legal broadcast/cinema range.\n"
                 "16-255 (64-1023) preserves superwhite highlights; 0-255 is full 8-bit data range.\n"
@@ -279,7 +282,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SILENT] = {
                 "Silent Mode",
-                "Disables mechanical shutter, AF/menu beeps and illuminator in one click",
                 "Engages full silent set operation: electronic shutter + muted speaker + LEDs off.\n"
                 "Essential for dialogue takes, classical concerts, theater and documentary work.\n"
                 "Updates Panasonic RAM & EEPROM immediately without entering stock menus.\n"
@@ -287,7 +289,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_STEALTH_REC] = {
                 "Stealth REC",
-                "Blacks out the rear LCD completely during video REC (HDMI stays clean)",
                 "Turns the LCD panel pure opaque black the instant video recording starts.\n"
                 "Restores normal LiveView automatically as soon as recording stops.\n"
                 "External HDMI monitors/recorders keep receiving a 100% clean live feed.\n"
@@ -297,7 +298,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 2. COLOR */
             [ITEM_FILM_STYLE] = {
                 "3D Film / Style",
-                "8 Kodak & Fuji HW 3D LUTs + SD Custom LUT + V-Log L, HLG, L.Mono D & stocks",
                 "Cycles 9 hardware 9" G_mul "9" G_mul "9 (b8=15) 3D LUTs plus native Venus profiles at 60fps.\n"
                 "Includes Portra 400, Classic Chrome, Fuji Eterna, Classic Neg, Nostalgic Neg,\n"
                 "Kodachrome 64, CineStill 800T, Kodak 2383 Print, plus hot-loaded SD Custom LUT!\n"
@@ -305,7 +305,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONTRAST] = {
                 "Contrast",
-                "Live Venus ISP S-curve contrast (-5 to +5; locked in V-Log L / Like709)",
                 "Adjusts the hardware tone curve slope for the currently active Photo Style.\n"
                 "Saved independently per Photo Style in camera memory (-5 soft to +5 punchy).\n"
                 "Automatically locked at neutral 0 when V-Log L, HLG or Like709 is active.\n"
@@ -313,7 +312,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SHARPNESS] = {
                 "Sharpness",
-                "Live Venus ISP edge acutance (-5 to +5; negative avoids digital halos)",
                 "Controls hardware high-frequency luma edge enhancement in the Venus ISP.\n"
                 "Negative values (-2 to -5) eliminate digital edge ringing for organic 35mm texture.\n"
                 "Automatically locked when V-Log L, HLG or Like709 is active.\n"
@@ -321,7 +319,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_NR] = {
                 "Noise Reduction",
-                "Live Venus ISP temporal/spatial denoise (-5 preserves natural film grain)",
                 "Controls internal chroma and luma noise filtering before H.264/JPEG encoding.\n"
                 "Lowering to -2..-5 prevents waxy skin smoothing and preserves fine grain detail.\n"
                 "Locked at neutral 0 in V-Log L so sensor noise floor stays unmanipulated.\n"
@@ -329,7 +326,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SATURATION] = {
                 "Saturation",
-                "Live Venus ISP global chroma gain (-5 to +5; locked in B&W and Log)",
                 "Scales overall Cr/Cb color intensity feeding into or following the active style.\n"
                 "Saved per Photo Style; automatically locked in Monochrome, V-Log L and HLG.\n"
                 "Our 3D Film LUTs include vector soft-knee protection against gamut clipping.\n"
@@ -337,7 +333,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_VLOG_ASSIST] = {
                 "V-Log Assist",
-                "Applies Panasonic's Rec.709 monitoring LUT on LCD/EVF while shooting V-Log L",
                 "Normalizes flat V-Log L gamma on the viewfinder using the built-in 709 LUT.\n"
                 "Makes manual focus and skin exposure effortless without baking into the MOV file.\n"
                 "Only affects viewfinder monitoring when V-Log L is selected.\n"
@@ -347,7 +342,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 3. ASSIST */
             [ITEM_CROPMASK] = {
                 "Cinema Guides",
-                "12 guides: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Golden Phi, 3" G_mul "3 & +",
                 "Draws precision aspect masks & composition hairlines on LCD/EVF only.\n"
                 "Includes XPan 65:24, 2.39:1 Black/Lines/+9:16, 1.85:1, 16:9, 9:16, 4:5, Phi & 3" G_mul "3.\n"
                 "HDMI output is never touched so external recorders get the full clean frame.\n"
@@ -355,7 +349,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FALSE_COLOR] = {
                 "Monochrome Finder",
-                "Hardware Venus B&W viewfinder for lighting ratios & razor-sharp peaking",
                 "Switches LCD & EVF to crisp hardware monochrome while keeping MOV/RAW in full color.\n"
                 "Eliminates color distractions to judge pure luminance contrast and key-to-fill ratios.\n"
                 "100% hardware-driven inside the Venus Engine (zero frame lag, clean HDMI output).\n"
@@ -363,7 +356,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
-                "Hardware edge-contrast focus highlight overlay for manual cinema lenses",
                 "Toggles the Venus Engine hardware focus peaking overlay in real time.\n"
                 "Highlights in-focus micro-contrast edges during manual focus & MF assist.\n"
                 "Works seamlessly alongside Cinema Guides and Mono B&W Finder.\n"
@@ -371,7 +363,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_ZEBRA] = {
                 "Zebra Pattern",
-                "Live IRE exposure warning stripes: OFF, ZEBRA 1 or ZEBRA 2",
                 "Cycles hardware IRE luminance warning stripes directly on LCD/EVF.\n"
                 "Use Zebra 1 for skin-tone key checks (e.g. 55-70%) and Zebra 2 for clip (95-100%).\n"
                 "Thresholds follow your saved Zebra 1 / Zebra 2 percentages in camera memory.\n"
@@ -379,7 +370,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONST_PREV] = {
                 "Constant Preview",
-                "Real-time shutter speed & aperture exposure simulation in Manual photo mode",
                 "Shows true exposure & motion blur effect continuously in Manual (M) mode.\n"
                 "Turn OFF when shooting studio strobes/flash in dark rooms so EVF stays bright.\n"
                 "Turn ON for natural-light street, XPan and landscape photography.\n"
@@ -387,7 +377,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_BOOST] = {
                 "Night LV Boost",
-                "Amplifies EVF/LCD brightness in starlight/darkness (OFF, MODE 1, MODE 2)",
                 "Boosts viewfinder gain in near-total darkness for framing astrophotography.\n"
                 "MODE 1 prioritizes smooth frame rate; MODE 2 maximizes extreme low-light visibility.\n"
                 "Does not alter recorded RAW/video exposure - viewfinder aid only.\n"
@@ -397,7 +386,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 4. AUDIO */
             [ITEM_LPCM] = {
                 "LPCM Bit Depth",
-                "Uncompressed MOV audio: Internal 16b, 48kHz 16b, 48kHz 24b or XLR 96k/24b",
                 "Selects uncompressed Linear PCM audio format recorded inside MOV containers.\n"
                 "Unlocks 48kHz 24-bit LPCM directly on 3.5mm & internal mics without DMW-XLR1!\n"
                 "Automatically exposes 96kHz 24-bit when a physical DMW-XLR1 adapter is attached.\n"
@@ -405,7 +393,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_GAIN] = {
                 "Mic Preamp Gain",
-                "Live analog/codec mic gain (-12 dB to +6 dB in 1 dB steps; watch VU below!)",
                 "Adjusts hardware microphone preamp gain live from -12 dB to +6 dB (0 dB = step 12).\n"
                 "Watch the live stereo dBFS peak-hold meter right below while dialing your level!\n"
                 "Lower gain (-6 to -12 dB) when feeding hot wireless receivers or active shotguns.\n"
@@ -413,7 +400,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_LIMITER] = {
                 "Mic Limiter",
-                "Hardware analog/DSP peak limiter protecting against sudden loud transients",
                 "Engages Panasonic's internal audio peak limiter before digital 0 dBFS clipping.\n"
                 "Essential for run-and-gun documentary, weddings and unpredictable live sound.\n"
                 "Turn OFF only when feeding pre-limited line/mic mixes from an external mixer.\n"
@@ -421,7 +407,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIND_CUT] = {
                 "Low-Cut / Wind",
-                "High-pass rumble & wind filter: OFF, LOW, STANDARD or HIGH",
                 "Applies hardware high-pass filtering to attenuate wind buffeting & mic handling.\n"
                 "OFF keeps flat sub-bass response for music and indoor studio foley.\n"
                 "LOW / STANDARD gently roll off sub-80Hz rumble outdoors without thinning voices.\n"
@@ -429,7 +414,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HP_VOL] = {
                 "Headphone Vol.",
-                "Live 3.5mm headphone amplifier monitoring level (0 to 15; never alters REC)",
                 "Controls the 3.5mm headphone output DAC volume in real time (steps 0..15).\n"
                 "Changes monitoring loudness only - recorded LPCM audio level is untouched.\n"
                 "Adjust live while checking noise floor and dialogue clarity on set.\n"
@@ -437,7 +421,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_AUDIO_MON] = {
                 "Audio Monitor",
-                "Headphone tap: REALTIME (zero-latency analog) or REC SOUND (post-codec)",
                 "Selects tap point routed to the 3.5mm headphone jack during video shooting.\n"
                 "REALTIME eliminates digital latency (best when speaking on mic yourself).\n"
                 "REC SOUND monitors actual digitized/limited audio being written to SD card.\n"
@@ -447,7 +430,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 5. OSD */
             [ITEM_HUD_MODE] = {
                 "LiveView HUD",
-                "Cinema LiveView overlay for active display (hold Menu key >0.4s to cycle)",
                 "Selects the LiveView HUD preset for the display you are using (LCD or EVF).\n"
                 "OFF (Lumix), CINEMA TOP (42px + native expo), FULL (Top+VU), AUDIO or EVF 28px.\n"
                 "Wipes overlapping Panasonic top/side icons cleanly while preserving AF focus.\n"
@@ -455,7 +437,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_OVERLAYS] = {
                 "Menu Button",
-                "Hardware button that opens Yi Peng OS: Q.MENU (default), Fn4 or Both",
                 "Chooses which physical GH5S button launches Yi Peng OS in LiveView:\n"
                 "Q.MENU replaces Panasonic's legacy Quick Menu right under your right thumb.\n"
                 "Fn4 / Trash restores stock Q.MENU and uses Fn4 (keeping Delete in Playback).\n"
@@ -463,7 +444,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_LUT] = {
                 "SD Custom LUT",
-                "Modular hot-loader: loads LUT1.YP3 .. LUT4.YP3 from SD card at 60fps!",
                 "Loads modular 2,304B .YP3 3D LUT files from SD Slot 1 (A:\\) or Slot 2 (B:\\).\n"
                 "Convert any .cube LUT via: python3 tools/cube_to_yp3.py My.cube -o LUT1.YP3\n"
                 "Verifies IEEE CRC-32, injects into 0x06AA5500, and activates at 60fps live!\n"
@@ -471,7 +451,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_CFG] = {
                 "SD Preset (.CFG)",
-                "Modular SD config: press " G_left " to LOAD or " G_right " to SAVE A:\\YIPENG.CFG",
                 "Saves or restores your complete Yi Peng OS setup to YIPENG.CFG on SD card.\n"
                 "Stores Film Sim, ISP sliders, Guides, False Color, HUD, Stealth REC & Language.\n"
                 "Protected by 32-bit magic & IEEE CRC-32 (zero Panasonic EEPROM risk!).\n"
@@ -479,7 +458,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIFI_AP] = {
                 "Wi-Fi Studio / AP",
-                "Live 5GHz Wi-Fi status & 1-click launcher for Yi Peng Wi-Fi Studio / Remote",
                 "Shows live MT6630 802.11ac 5GHz Wi-Fi status and triggers native Wi-Fi mode.\n"
                 "Press " G_left " or " G_right " to launch the GH5S Wi-Fi AP / Remote connection screen.\n"
                 "Pair with tools/yipeng_wifi_studio.py (or rootfs1 Web UI at 192.168.54.1) for\n"
@@ -487,11 +465,52 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LANG] = {
                 "Menu Language",
-                "Instant interface & [DISP] info language: EN / FR / ES / DE / IT",
                 "Switches all Yi Peng OS menus, HUD badges and [DISP] technical cards live.\n"
                 "Includes English, Fran" G_c_cd "ais, Espa" G_n_til "ol, Deutsch and Italiano.\n"
                 "Fn4 / Trash opens Yi Peng OS on LiveView while keeping Delete in Playback!\n"
                 "Default boot language can also be set via --osd-lang or saved in YIPENG.CFG."
+            },
+            [ITEM_WB_MODE] = {
+                "White Balance",
+                "Switches active White Balance directly without opening Panasonic stock menus.\n"
+                "Cycles AWB, AWBc (Cool), AWBw (Warm), Daylight, Cloudy, Shade, Tungsten & K1..K4.\n"
+                "Press SET for an unobstructed 86% naked LiveView preview while dialing WB.\n"
+                "Double-press SET to restore AWB instantly."
+            },
+            [ITEM_WAVEFORM] = {
+                "Luma Waveform",
+                "Samples the hardware VOU0 YUV LiveView luma plane directly in real time.\n"
+                "Plots 0..100 IRE luma distribution with 42% (V-Log Grey) & 80% (Clip) lines.\n"
+                "Choose Bottom-Right, Bottom-Left, or compact Center Spot IRE % reticle.\n"
+                "HDMI output remains 100% clean during monitoring and recording."
+            },
+            [ITEM_AF_MODE] = {
+                "Focus Mode",
+                "Switches autofocus behavior directly via Panasonic's live property engine.\n"
+                "AFS locks focus cleanly on half-press; AFC tracks moving subjects continuously.\n"
+                "Automatically grayed out when the physical Rear Focus Lever is switched to MF.\n"
+                "Press SET to preview framing cleanly while toggling focus modes."
+            },
+            [ITEM_USER_MODE] = {
+                "Operator Mode",
+                "PUBLIC keeps standard predictable controls for shared cinema camera crews.\n"
+                "PERSONAL arms your custom solo workflow (auto Stealth REC & quick defaults).\n"
+                "Persisted to SD card inside YIPENG.CFG so your personal setup survives resets.\n"
+                "Double-press SET to return to PUBLIC standard mode."
+            },
+            [ITEM_ISP_ORGANIC] = {
+                "ISP Detail Bypass",
+                "Bypasses Venus Engine 2D digital edge sharpening in hardware (even in V-Log L!).\n"
+                "ORGANIC 0-SHP removes artificial edge halos for an S1H OLPF-like cinema roll-off.\n"
+                "PURE 0-SHP/NR also bypasses forced 69-100% spatial/temporal NR for pure grain.\n"
+                "Press SET for 86% naked LiveView comparison; double-press SET for STOCK."
+            },
+            [ITEM_HIRES_BURST] = {
+                "High-Res Burst",
+                "1-press fixed 6, 8 or 12-frame Open Gate .RW2 burst for Handheld Super-Res.\n"
+                "Auto-engages Burst H (even from Single [S]) with a 100ms anti-click-shock settle.\n"
+                "Tap the shutter once and relax: stops automatically on the exact N-th RAW frame!\n"
+                "Stack via tools/superres_rw2.py into 25.6 MP (1.5x) or 45.4 MP (2.0x) 16-bit TIFF."
             },
         },
     },
@@ -573,7 +592,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 1. CAPTEUR */
             [ITEM_SENSOR_FMT] = {
                 "Format Capteur",
-                "Lecture capteur en direct : Open Gate 3680" G_mul "2496, 3:2 MFT, 4:3 Anamo. ou 1:1",
                 "Change " G_a_gr " chaud la g" G_e_ac "om" G_e_ac "trie capteur 4K/A 10-bit 4:2:2.\n"
                 "Open Gate (3680" G_mul "2496) lit 99,2% du capteur multi-aspect IMX294.\n"
                 "3:2 (3744" G_mul "2496) respecte le cercle MFT ; 4:3 (3328" G_mul "2496) pour anamo 2x.\n"
@@ -581,7 +599,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_DUAL_ISO] = {
                 "Double ISO Natif",
-                "Circuit analogique IMX294 : AUTO, BAS (400/160) ou HAUT (2500/800)",
                 "S" G_e_ac "lectionne l'un des deux circuits de gain analogique natifs du GH5S.\n"
                 "Circuit BAS : base ISO 400 en V-Log L (ISO 160 en Rec.709 / Pellicules 3D).\n"
                 "Circuit HAUT : base ISO 2500 en V-Log L (ISO 800 en Rec.709), bruit minimal.\n"
@@ -589,7 +606,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SS_GAIN] = {
                 "Obtur. / Gain",
-                "Unit" G_e_ac "s cin" G_e_ac "ma : SEC/ISO, ANGLE/ISO (180" G_deg "), SEC/dB ou ANGLE/dB",
                 "Bascule l'affichage d'exposition entre standard photo et standard cin" G_e_ac "ma.\n"
                 "ANGLE/ISO verrouille un vrai angle 180" G_deg " quelle que soit la cadence (24/25/50p).\n"
                 "Le mode dB exprime l'amplification capteur en d" G_e_ac "cibels broadcast (0 dB = base).\n"
@@ -597,7 +613,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LUMINANCE] = {
                 "Plage Luminance",
-                "Plage de niveaux YCbCr : 16-235 (64-940), 16-255 (64-1023) ou 0-255",
                 "D" G_e_ac "finit la plage num" G_e_ac "rique enregistr" G_e_ac "e en MOV et envoy" G_e_ac "e en HDMI.\n"
                 "16-235 (64-940 en 10-bit) est la norme broadcast/cin" G_e_ac "ma SMPTE l" G_e_ac "gale.\n"
                 "16-255 (64-1023) garde les super-blancs ; 0-255 = pleine plage 8-bit.\n"
@@ -605,7 +620,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SILENT] = {
                 "Mode Silencieux",
-                "Coupe obturateur m" G_e_ac "canique, bips AF et lampe d'assistance en un clic",
                 "Active le silence plateau total : obturateur " G_e_ac "lectronique + HP/LED coup" G_e_ac "s.\n"
                 "Indispensable en prise de son dialogue, concert classique, th" G_e_ac "atre ou docu.\n"
                 "Appliqu" G_e_ac " imm" G_e_ac "diatement en RAM et EEPROM sans ouvrir le menu Lumix.\n"
@@ -613,7 +627,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_STEALTH_REC] = {
                 "Mode Stealth REC",
-                G_E_ac "teint l'" G_e_ac "cran LCD en noir pur pendant REC (sortie HDMI intacte)",
                 "Passe l'" G_e_ac "cran LCD en noir opaque d" G_e_gr "s que l'enregistrement vid" G_e_ac "o d" G_e_ac "marre.\n"
                 "R" G_e_ac "tablit instantan" G_e_ac "ment le LiveView d" G_e_gr "s l'arr" G_e_cf "t de la prise.\n"
                 "La sortie HDMI reste 100% active et propre pour un moniteur/enregistreur.\n"
@@ -623,7 +636,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 2. COULEUR */
             [ITEM_FILM_STYLE] = {
                 "Pellicule / Style",
-                "8 simulations Kodak & Fuji 3D LUT + LUT SD Custom + V-Log L, HLG & N&B",
                 "Parcourt nos 9 LUTs 3D mat" G_e_ac "rielles 9" G_mul "9" G_mul "9 (b8=15) et profils Venus " G_a_gr " 60fps.\n"
                 "Inclut Portra 400, Classic Chrome, Fuji Eterna, Classic Neg, Nostalgic Neg,\n"
                 "Kodachrome 64, CineStill 800T, Kodak 2383 Print + votre LUT SD (.YP3) !\n"
@@ -631,7 +643,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONTRAST] = {
                 "Contraste",
-                "Courbe en S mat" G_e_ac "rielle Venus ISP (-5 " G_a_gr " +5 ; verrouill" G_e_ac " en V-Log L)",
                 "Ajuste en direct la pente de contraste du style photo/pellicule actif.\n"
                 "M" G_e_ac "moris" G_e_ac " individuellement par style (-5 doux " G_a_gr " +5 dense).\n"
                 "Verrouill" G_e_ac " " G_a_gr " 0 automatiquement en V-Log L, HLG et Like709.\n"
@@ -639,7 +650,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SHARPNESS] = {
                 "Nettet" G_e_ac,
-                "Accentuation des contours ISP (-5 " G_a_gr " +5 ; n" G_e_ac "gatif = rendu 35mm)",
                 "Pilote le rehaussement de contours haute fr" G_e_ac "quence du Venus Engine.\n"
                 "Baisser entre -2 et -5 supprime les halos num" G_e_ac "riques pour un grain organique.\n"
                 "Verrouill" G_e_ac " automatiquement en V-Log L, HLG et Like709.\n"
@@ -647,7 +657,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_NR] = {
                 "R" G_e_ac "d. Bruit (NR)",
-                "Filtrage spatial/temporel ISP (-5 pr" G_e_ac "serve le grain fin naturel)",
                 "Dose le d" G_e_ac "bruitage interne avant compression H.264 ou JPEG.\n"
                 "R" G_e_ac "duire entre -2 et -5 " G_e_ac "vite le lissage plastique des peaux.\n"
                 "Verrouill" G_e_ac " " G_a_gr " 0 en V-Log L pour pr" G_e_ac "server le bruit capteur brut.\n"
@@ -655,7 +664,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SATURATION] = {
                 "Saturation",
-                "Gain chromatique global ISP (-5 " G_a_gr " +5 ; verrouill" G_e_ac " en N&B et Log)",
                 "Module l'intensit" G_e_ac " couleur globale Cr/Cb du profil actif en temps r" G_e_ac "el.\n"
                 "Verrouill" G_e_ac " automatiquement en Monochrome, V-Log L, HLG et Like709.\n"
                 "Nos 3D LUTs incluent une compression vectorielle douce anti-clipping.\n"
@@ -663,7 +671,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_VLOG_ASSIST] = {
                 "Assist. V-Log",
-                "Applique la LUT Rec.709 de vis" G_e_ac "e sur LCD/EVF en tournage V-Log L",
                 "R" G_e_ac "tablit un contraste Rec.709 naturel dans le viseur en mode V-Log L.\n"
                 "Facilite le point manuel et l'exposition des peaux sans toucher au fichier MOV.\n"
                 "N'agit que lorsque le style V-Log L est s" G_e_ac "lectionn" G_e_ac ".\n"
@@ -673,7 +680,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 3. ASSIST. */
             [ITEM_CROPMASK] = {
                 "Guides Cin" G_e_ac "ma",
-                "12 guides : XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Nombre d'Or, 3" G_mul "3",
                 "Affiche masques opaques ou rep" G_e_gr "res fins sur LCD/EVF uniquement.\n"
                 "Inclut XPan 65:24, 2.39:1 Noir/Lignes/+9:16, 1.85, 16:9, 9:16, 4:5, Or & 3" G_mul "3.\n"
                 "Sortie HDMI 100% intacte : les enregistreurs externes re" G_c_cd "oivent tout le cadre.\n"
@@ -681,7 +687,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FALSE_COLOR] = {
                 "Viseur Monochrome",
-                "Vis" G_e_ac "e N&B mat" G_e_ac "rielle Venus pour juger les contrastes et le Focus Peaking",
                 "Passe LCD et EVF en noir & blanc mat" G_e_ac "riel pur tout en enregistrant en couleur.\n"
                 "Id" G_e_ac "al pour " G_e_ac "valuer les ratios d'" G_e_ac "clairage sans distraction chromatique.\n"
                 "100% mat" G_e_ac "riel dans le Venus Engine (z" G_e_ac "ro latence, sortie HDMI intacte).\n"
@@ -689,7 +694,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
-                "Surlignage mat" G_e_ac "riel des contours nets pour optiques cin" G_e_ac "ma manuelles",
                 "Active ou coupe le Focus Peaking mat" G_e_ac "riel du Venus Engine en direct.\n"
                 "Colore les micro-contrastes dans le plan de nettet" G_e_ac " en mise au point MF.\n"
                 "Compatible simultan" G_e_ac "ment avec nos Guides Cin" G_e_ac "ma et le Viseur N&B.\n"
@@ -697,7 +701,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_ZEBRA] = {
                 "Motif Z" G_e_ac "bra",
-                "Hachures d'alerte d'exposition IRE en direct : OFF, ZEBRA 1 ou ZEBRA 2",
                 "Bascule les hachures d'exposition mat" G_e_ac "rielles directement sur LCD/EVF.\n"
                 "Z" G_e_ac "bra 1 id" G_e_ac "al pour les tons chair (55-70%) ; Z" G_e_ac "bra 2 pour l'" G_e_ac "cr" G_e_cf "tage.\n"
                 "Utilise vos seuils % m" G_e_ac "moris" G_e_ac "s pour Z" G_e_ac "bra 1 et Z" G_e_ac "bra 2.\n"
@@ -705,7 +708,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONST_PREV] = {
                 "Aper" G_c_cd "u Constant",
-                "Simulation temps r" G_e_ac "el vitesse/ouverture en mode photo Manuel (M)",
                 "Affiche en continu l'exposition r" G_e_ac "elle et le fil" G_e_ac " en mode Manuel (M).\n"
                 "Coupez (OFF) au flash de studio pour garder un viseur clair dans le noir.\n"
                 "Activez (ON) en lumi" G_e_gr "re naturelle, photo de rue et cadrage XPan.\n"
@@ -713,7 +715,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_BOOST] = {
                 "Boost Vis" G_e_ac "e Nuit",
-                "Amplifie la clart" G_e_ac " du viseur dans l'obscurit" G_e_ac " (OFF, MODE 1, MODE 2)",
                 "Amplifie le gain d'affichage pour cadrer de nuit ou sous les " G_e_ac "toiles.\n"
                 "MODE 1 privil" G_e_ac "gie la fluidit" G_e_ac " ; MODE 2 pousse la visibilit" G_e_ac " extr" G_e_cf "me.\n"
                 "N'affecte jamais l'exposition enregistr" G_e_ac "e (aide de cadrage uniquement).\n"
@@ -723,7 +724,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 4. AUDIO */
             [ITEM_LPCM] = {
                 "Format LPCM",
-                "Audio MOV non compress" G_e_ac " : Interne 16b, 48k 16b, 48k 24b ou XLR 96k/24b",
                 "Choisit le format PCM lin" G_e_ac "aire enregistr" G_e_ac " dans les fichiers vid" G_e_ac "o MOV.\n"
                 "D" G_e_ac "bloque le 48kHz 24-bit natif sur micro 3,5mm et interne sans bloc XLR !\n"
                 "Propose automatiquement le 96kHz 24-bit si l'adaptateur DMW-XLR1 est mont" G_e_ac ".\n"
@@ -731,7 +731,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_GAIN] = {
                 "Gain Pr" G_e_ac "ampli",
-                "Gain micro mat" G_e_ac "riel (-12 dB " G_a_gr " +6 dB par pas de 1 dB ; VU en direct !)",
                 "R" G_e_gr "gle en direct le pr" G_e_ac "ampli micro de -12 dB " G_a_gr " +6 dB (0 dB = cran 12).\n"
                 "Surveillez le VU-m" G_e_gr "tre st" G_e_ac "r" G_e_ac "o dBFS juste en dessous pendant le r" G_e_ac "glage !\n"
                 "Baissez entre -6 et -12 dB avec un r" G_e_ac "cepteur HF ou micro canon actif.\n"
@@ -739,7 +738,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_LIMITER] = {
                 "Limiteur Micro",
-                "Limiteur de cr" G_e_cf "tes mat" G_e_ac "riel prot" G_e_ac "geant contre la saturation 0 dBFS",
                 "Active le limiteur de cr" G_e_cf "tes interne avant l'" G_e_ac "cr" G_e_cf "tage num" G_e_ac "rique.\n"
                 "Indispensable en documentaire, reportage et ambiances impr" G_e_ac "visibles.\n"
                 "Coupez uniquement si votre mixette externe limite d" G_e_ac "j" G_a_gr " le signal.\n"
@@ -747,7 +745,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIND_CUT] = {
                 "Coupe-Bas / Vent",
-                "Filtre passe-haut anti-vent & vibrations : OFF, LOW, STANDARD ou FORT",
                 "Att" G_e_ac "nue les infrabasses du vent et des bruits de manipulation micro.\n"
                 "OFF conserve toute l'assise grave pour la musique et le studio.\n"
                 "LOW ou STANDARD filtrent sous 80 Hz en ext" G_e_ac "rieur sans d" G_e_ac "timbrer les voix.\n"
@@ -755,7 +752,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HP_VOL] = {
                 "Volume Casque",
-                "Niveau d'" G_e_ac "coute casque 3,5mm en direct (0 " G_a_gr " 15 ; n'alt" G_e_gr "re pas REC)",
                 "Pilote en temps r" G_e_ac "el l'ampli casque 3,5mm du bo" G_i_cf "tier (niveaux 0..15).\n"
                 "Modifie uniquement le confort d'" G_e_ac "coute - le niveau enregistr" G_e_ac " reste fixe.\n"
                 "Ajustable " G_a_gr " la vol" G_e_ac "e pour v" G_e_ac "rifier le souffle ou la clart" G_e_ac " des dialogues.\n"
@@ -763,7 +759,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_AUDIO_MON] = {
                 "Retours Casque",
-                "Source casque : TEMPS R" G_E_ac "EL (z" G_e_ac "ro latence) ou SON ENREG. (post-codec)",
                 "Choisit le point d'" G_e_ac "coute envoy" G_e_ac " vers la prise casque 3,5mm.\n"
                 "TEMPS R" G_E_ac "EL supprime l'" G_e_ac "cho de latence num" G_e_ac "rique.\n"
                 "SON ENREG. fait entendre le flux exact num" G_e_ac "ris" G_e_ac " et limit" G_e_ac " sur carte SD.\n"
@@ -773,7 +768,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             /* 5. OSD */
             [ITEM_HUD_MODE] = {
                 "HUD LiveView",
-                "Profil HUD vid" G_e_ac "o pour l'affichage actif (maintien touche Menu >0,4s)",
                 "Choisit le profil HUD vid" G_e_ac "o pour l'" G_e_ac "cran actif (LCD ou viseur EVF).\n"
                 "OFF (Lumix), CIN" G_E_ac "MA HAUT (42px), COMPLET (Haut+VU), AUDIO ou VISEUR 28px.\n"
                 "Efface proprement les ic" G_o_cf "nes Panasonic parasites tout en gardant la zone AF.\n"
@@ -781,7 +775,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_OVERLAYS] = {
                 "Touche Menu",
-                "Bouton d'ouverture de Yi Peng OS : Q.MENU (d" G_e_ac "faut), Fn4 ou Les deux",
                 "Choisit quel bouton physique du GH5S ouvre Yi Peng OS en LiveView :\n"
                 "Q.MENU remplace l'ancien menu rapide Panasonic directement sous le pouce droit.\n"
                 "Fn4 / Corbeille rend Q.MENU d'origine (tout en gardant Supprimer en Lecture).\n"
@@ -789,7 +782,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_LUT] = {
                 "LUT SD (.YP3)",
-                "Chargeur modulaire : injecte LUT1.YP3 .. LUT4.YP3 depuis la SD " G_a_gr " 60fps !",
                 "Charge " G_a_gr " chaud un fichier .YP3 (2304 o) depuis la carte SD Slot 1 (A:\\) ou 2 (B:\\).\n"
                 "Convertissez tout .cube via : python3 tools/cube_to_yp3.py Mon.cube -o LUT1.YP3\n"
                 "V" G_e_ac "rifie le CRC-32, injecte dans l'ISP " G_a_gr " 60fps et affiche le nom de la LUT !\n"
@@ -797,7 +789,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_CFG] = {
                 "Profil SD (.CFG)",
-                "Config modulaire sur SD : " G_left " CHARGER ou " G_right " SAUVER A:\\YIPENG.CFG",
                 "Sauvegarde ou restaure tous vos r" G_e_ac "glages Yi Peng OS dans YIPENG.CFG sur SD.\n"
                 "M" G_e_ac "morise Pellicule, curseurs ISP, Guides, False Color, HUD, Stealth & Langue.\n"
                 "Prot" G_e_ac "g" G_e_ac " par signature 32-bit & CRC-32 (z" G_e_ac "ro " G_e_ac "criture EEPROM risqu" G_e_ac "e !).\n"
@@ -805,7 +796,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIFI_AP] = {
                 "Wi-Fi Studio / AP",
-                G_E_ac "tat Wi-Fi 5GHz en direct & lancement 1-clic du mode Wi-Fi / Studio Web",
                 "Affiche l'" G_e_ac "tat temps r" G_e_ac "el de la puce MT6630 802.11ac 5GHz du GH5S.\n"
                 "Appuyez sur " G_left " ou " G_right " pour ouvrir directement la connexion Wi-Fi native.\n"
                 "Utilisez tools/yipeng_wifi_studio.py (ou l'app Web rootfs1 sur 192.168.54.1) :\n"
@@ -813,11 +803,52 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LANG] = {
                 "Langue Menu",
-                "Langue de l'interface et des fiches [DISP] : EN / FR / ES / DE / IT",
                 "Change instantan" G_e_ac "ment la langue des 5 onglets et des fiches [DISP].\n"
                 "Disponible en English, Fran" G_c_cd "ais, Espa" G_n_til "ol, Deutsch et Italiano.\n"
                 "Fn4 / Corbeille ouvre Yi Peng OS en LiveView et supprime en Lecture !\n"
                 "Sauvegardable dans YIPENG.CFG ou via --osd-lang."
+            },
+            [ITEM_WB_MODE] = {
+                "Balance Blancs",
+                "Change la balance des blancs sans ouvrir les menus Panasonic.\n"
+                "Parcourt AWB, AWBc, AWBw, Jour, Nuageux, Ombre, Tungst" G_e_gr "ne et Kelvin K1..K4.\n"
+                "Appuie sur SET pour un aper" G_c_cd "u LiveView pur sans ic" G_o_cf "nes parasites.\n"
+                "Double-clic SET pour revenir en AWB."
+            },
+            [ITEM_WAVEFORM] = {
+                "Waveform Luma",
+                "Lit directement le plan YUV matériel VOU0 du LiveView en temps r" G_e_ac "el.\n"
+                "Trace la luminance 0..100 IRE avec rep" G_e_gr "res 42% (Gris V-Log) et 80% (Clip).\n"
+                "Position Bas-Droite, Bas-Gauche ou Spotm" G_e_gr "tre IRE % central seul.\n"
+                "La sortie HDMI reste 100% propre."
+            },
+            [ITEM_AF_MODE] = {
+                "Mode Autofocus",
+                "Bascule la motorisation AF sans passer par le menu Panasonic.\n"
+                "AFS verrouille le point " G_a_gr " mi-course ; AFC suit les sujets en mouvement.\n"
+                "Inactif lorsque le levier physique arri" G_e_gr "re est plac" G_e_ac " sur MF.\n"
+                "Double-clic SET pour restaurer AFS."
+            },
+            [ITEM_USER_MODE] = {
+                "Profil Op" G_e_ac "rateur",
+                "PUBLIC conserve un comportement standard pr" G_e_ac "visible pour tout op" G_e_ac "rateur.\n"
+                "PERSO active tes r" G_e_ac "glages personnels (Stealth REC auto & raccourcis solo).\n"
+                "Sauvegard" G_e_ac " dans YIPENG.CFG sur la carte SD.\n"
+                "Double-clic SET pour revenir au mode PUBLIC."
+            },
+            [ITEM_ISP_ORGANIC] = {
+                "Bypass ISP Cin" G_e_ac,
+                "Coupe les 6 filtres d'accentuation num" G_e_ac "rique du Venus Engine (m" G_e_cf "me en V-Log L !).\n"
+                "ORGANIC 0-SHP supprime les halos num" G_e_ac "riques pour un piqu" G_e_ac " organique type S1H.\n"
+                "PURE 0-SHP/NR coupe aussi le NR forc" G_e_ac " (69-100%) pour un grain capteur pur.\n"
+                "SET ouvre l'aper" G_c_cd "u nu 86% en direct ; double-clic SET restaure STOCK."
+            },
+            [ITEM_HIRES_BURST] = {
+                "Rafale High-Res",
+                "Rafale fixe 6, 8 ou 12 .RW2 Open Gate en un seul clic pour Super-R" G_e_ac "solution.\n"
+                "Active auto la Rafale H (m" G_e_cf "me sur [S]) + pause 100ms amortissant le clic.\n"
+                "Cliquez une fois sans maintenir : arr" G_e_cf "t exact sur la N-i" G_e_gr "me vue RAW !\n"
+                "Fusionnez via tools/superres_rw2.py en TIFF 16 bits 25,6 MP ou 45,4 MP."
             },
         },
     },
@@ -898,7 +929,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .items = {
             [ITEM_SENSOR_FMT] = {
                 "Formato Sensor",
-                "Lectura viva del sensor: Open Gate 3680" G_mul "2496, 3:2, 4:3 Anamo. o 1:1",
                 "Cambia al vuelo la geometr" G_i_ac "a del sensor en 4K/A 10-bit 4:2:2.\n"
                 "Open Gate (3680" G_mul "2496) captura el 99,2% del sensor IMX294 completo.\n"
                 "3:2 (3744" G_mul "2496) cubre el c" G_i_ac "rculo MFT; 4:3 ideal para anam" G_o_ac "rfico 2x.\n"
@@ -906,7 +936,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_DUAL_ISO] = {
                 "ISO Dual Nativo",
-                "Circuito anal" G_o_ac "gico IMX294: AUTO, LOW (400/160) o HIGH (2500/800)",
                 "Elige entre los dos circuitos anal" G_o_ac "gicos nativos del sensor GH5S.\n"
                 "LOW: base ISO 400 en V-Log L (ISO 160 en Rec.709 / Pel" G_i_ac "culas 3D).\n"
                 "HIGH: base ISO 2500 en V-Log L (ISO 800 en Rec.709) con ruido m" G_i_ac "nimo.\n"
@@ -914,7 +943,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SS_GAIN] = {
                 "Obtur. / Ganancia",
-                "Unidades de cine: SEC/ISO, " G_a_ac "ngulo 180" G_deg " ANGLE/ISO, SEC/dB o ANGLE/dB",
                 "Alterna unidades de exposici" G_o_ac "n entre fotograf" G_i_ac "a y cine profesional.\n"
                 "ANGLE/ISO bloquea 180" G_deg " exactos al cambiar entre 24p, 25p y 50p.\n"
                 "El modo dB expresa la ganancia en decibelios broadcast (0 dB = base).\n"
@@ -922,7 +950,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LUMINANCE] = {
                 "Rango Luminancia",
-                "Rango digital YCbCr: 16-235 (64-940), 16-255 (64-1023) o 0-255",
                 "Define el rango digital grabado en MOV y enviado por HDMI.\n"
                 "16-235 (64-940 en 10-bit) es el est" G_a_ac "ndar legal de cine y broadcast.\n"
                 "16-255 conserva superblancos; 0-255 usa rango completo de 8 bits.\n"
@@ -930,7 +957,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SILENT] = {
                 "Modo Silencioso",
-                "Silencia obturador mec" G_a_ac "nico, pitidos AF y luz de ayuda al instante",
                 "Operaci" G_o_ac "n totalmente silenciosa: obturador electr" G_o_ac "nico + LED/altavoz off.\n"
                 "Esencial en rodaje de di" G_a_ac "logos, conciertos, teatro y documental.\n"
                 "Actualiza RAM y EEPROM al instante sin entrar al men" G_u_ac " Lumix.\n"
@@ -938,7 +964,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_STEALTH_REC] = {
                 "Stealth REC",
-                "Apaga la pantalla LCD en negro puro durante REC (HDMI sigue limpio)",
                 "Pone el panel LCD en negro opaco en cuanto inicia la grabaci" G_o_ac "n.\n"
                 "Restaura la imagen LiveView autom" G_a_ac "ticamente al detener REC.\n"
                 "Monitores y grabadores HDMI reciben se" G_n_til "al 100% limpia.\n"
@@ -946,7 +971,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FILM_STYLE] = {
                 "Pel" G_i_ac "cula / Estilo",
-                "8 pel" G_i_ac "culas 3D LUT Kodak & Fuji + LUT SD + V-Log L, HLG y B/N",
                 "Recorre 9 LUTs 3D por hardware 9" G_mul "9" G_mul "9 (b8=15) y estilos Venus a 60fps.\n"
                 "Incluye Portra 400, Classic Chrome, Fuji Eterna, Classic Neg, Nostalgic Neg,\n"
                 "Kodachrome 64, CineStill 800T, Kodak 2383 + LUT personalizada en SD (.YP3)!\n"
@@ -954,7 +978,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONTRAST] = {
                 "Contraste",
-                "Curva de contraste Venus ISP en vivo (-5 a +5; bloq. en V-Log L)",
                 "Ajusta la pendiente tonal del estilo o pel" G_i_ac "cula activa.\n"
                 "Se guarda por separado para cada estilo (-5 suave a +5 intenso).\n"
                 "Bloqueado en 0 cuando V-Log L, HLG o Like709 est" G_a_ac "n activos.\n"
@@ -962,7 +985,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SHARPNESS] = {
                 "Nitidez",
-                "Realce de bordes Venus ISP (-5 a +5; negativo evita halos digitales)",
                 "Controla el realce de contornos de alta frecuencia en el ISP.\n"
                 "Valores negativos (-2 a -5) eliminan halos digitales (textura 35mm).\n"
                 "Bloqueado autom" G_a_ac "ticamente en V-Log L, HLG y Like709.\n"
@@ -970,7 +992,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_NR] = {
                 "Red. Ruido (NR)",
-                "Filtro de ruido espacial/temporal ISP (-5 conserva grano natural)",
                 "Controla la reducci" G_o_ac "n de ruido interna antes de codificar H.264/JPEG.\n"
                 "Bajar a -2..-5 evita piel pl" G_a_ac "stica y preserva micro-detalle.\n"
                 "Bloqueado en 0 en V-Log L para mantener el sensor puro.\n"
@@ -978,7 +999,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SATURATION] = {
                 "Saturaci" G_o_ac "n",
-                "Ganancia global de croma ISP (-5 a +5; bloq. en B/N y Log)",
                 "Escala la intensidad de color Cr/Cb del perfil seleccionado.\n"
                 "Bloqueado en Monocromo, V-Log L, HLG y Like709.\n"
                 "Nuestras LUTs 3D incluyen protecci" G_o_ac "n vectorial suave anti-clipping.\n"
@@ -986,7 +1006,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_VLOG_ASSIST] = {
                 "Asist. V-Log",
-                "Aplica LUT Rec.709 en pantalla/visor al grabar en V-Log L",
                 "Normaliza el gamma plano V-Log L en el visor con LUT Rec.709.\n"
                 "Facilita el enfoque manual sin alterar el archivo MOV grabado.\n"
                 "Solo act" G_u_ac "a en monitoreo cuando V-Log L est" G_a_ac " activo.\n"
@@ -994,7 +1013,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Gu" G_i_ac "as de Cine",
-                "12 gu" G_i_ac "as: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Phi, Rejilla 3" G_mul "3 y +",
                 "Dibuja m" G_a_ac "scaras de aspecto y gu" G_i_ac "as finas solo en LCD/EVF.\n"
                 "Incluye XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Phi y 3" G_mul "3.\n"
                 "La salida HDMI nunca se toca (100% limpia para grabadores).\n"
@@ -1002,7 +1020,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FALSE_COLOR] = {
                 "False Color / B&N",
-                "Mapa de exposici" G_o_ac "n IRE en vivo (Rec.709 o V-Log L) o Visor B/N",
                 "Lee el plano luma YUV en tiempo real (salida HDMI 100% limpia!).\n"
                 "False Col 709: Verde = gris 18% (45%), Rosa = piel (56%), Rojo = clip.\n"
                 "False Col VLog: Calibrado V-Log L (Verde = 42% gris, Rosa = 52% piel, Rojo = 78%).\n"
@@ -1010,7 +1027,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
-                "Resaltado por hardware de bordes enfocados para lentes manuales",
                 "Activa o desactiva el Focus Peaking del Venus Engine en vivo.\n"
                 "Destaca bordes n" G_i_ac "tidos durante enfoque manual MF.\n"
                 "Funciona junto a Gu" G_i_ac "as de Cine y Visor B/N.\n"
@@ -1018,7 +1034,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_ZEBRA] = {
                 "Patr" G_o_ac "n Cebra",
-                "Franjas de aviso de exposici" G_o_ac "n IRE en vivo: OFF, ZEBRA 1 o ZEBRA 2",
                 "Alterna las franjas de luminancia IRE por hardware en LCD/EVF.\n"
                 "Usa Zebra 1 para piel (55-70%) y Zebra 2 para altas luces (95-100%).\n"
                 "Respeta los niveles % configurados en memoria.\n"
@@ -1026,7 +1041,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONST_PREV] = {
                 "Vista Constante",
-                "Simulaci" G_o_ac "n viva de exposici" G_o_ac "n y obturaci" G_o_ac "n en modo Manual (M)",
                 "Muestra la exposici" G_o_ac "n real continuamente en modo foto Manual (M).\n"
                 "Apaga (OFF) al usar flashes de estudio en interiores oscuros.\n"
                 "Activa (ON) para luz natural, calle y encuadre XPan.\n"
@@ -1034,7 +1048,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_BOOST] = {
                 "Boost Visor Noche",
-                "Amplifica el brillo del visor en oscuridad extrema (OFF, MODE 1, 2)",
                 "Aumenta la ganancia del visor para encuadrar de noche o astrofoto.\n"
                 "MODE 1 prioriza fluidez; MODE 2 maximiza visibilidad nocturna.\n"
                 "No cambia la exposici" G_o_ac "n grabada en RAW/video.\n"
@@ -1042,7 +1055,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LPCM] = {
                 "Audio LPCM",
-                "Audio MOV sin comprimir: Interno 16b, 48k 16b, 48k 24b o XLR 96k/24b",
                 "Selecciona formato PCM lineal grabado dentro de archivos MOV.\n"
                 "Desbloquea 48kHz 24-bit nativo en mic 3.5mm e interno sin XLR1!\n"
                 "Habilita 96kHz 24-bit autom" G_a_ac "ticamente al conectar DMW-XLR1.\n"
@@ -1050,7 +1062,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_GAIN] = {
                 "Ganancia Mic",
-                "Preamplificador de mic en vivo (-12 dB a +6 dB; mira el VU abajo!)",
                 "Ajusta la ganancia de micro de -12 dB a +6 dB (0 dB = paso 12).\n"
                 "Observa el v" G_u_ac "metro est" G_e_ac "reo dBFS debajo mientras ajustas!\n"
                 "Baja a -6..-12 dB con micros inal" G_a_ac "mbricos o ca" G_n_til "ones activos.\n"
@@ -1058,7 +1069,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_LIMITER] = {
                 "Limitador Mic",
-                "Limitador de picos por hardware contra saturaci" G_o_ac "n brusca a 0 dBFS",
                 "Activa el limitador interno antes del recorte digital 0 dBFS.\n"
                 "Clave en documental, eventos y sonido directo impredecible.\n"
                 "Apaga solo con mezclador externo ya limitado.\n"
@@ -1066,7 +1076,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIND_CUT] = {
                 "Corte Bajo/Viento",
-                "Filtro paso alto contra viento y vibraci" G_o_ac "n: OFF, LOW, ESTANDAR, ALTO",
                 "Aten" G_u_ac "a subgraves de viento y manejo de c" G_a_ac "mara/micr" G_o_ac "fono.\n"
                 "OFF mantiene graves planos para m" G_u_ac "sica e interiores.\n"
                 "LOW / ESTANDAR filtran bajo 80Hz en exterior sin adelgazar voces.\n"
@@ -1074,7 +1083,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HP_VOL] = {
                 "Vol. Auriculares",
-                "Nivel vivo de salida 3.5mm (0 a 15; no altera el audio grabado)",
                 "Controla el volumen de auriculares 3.5mm en tiempo real (0..15).\n"
                 "Solo afecta tu monitoreo - el nivel LPCM grabado no cambia.\n"
                 "Ajusta en rodaje para revisar ruido de fondo y voces.\n"
@@ -1082,7 +1090,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_AUDIO_MON] = {
                 "Monitor Audio",
-                "Fuente auriculares: TIEMPO REAL (sin latencia) o SONIDO REC (codec)",
                 "Elige la se" G_n_til "al enviada a la toma de auriculares 3.5mm.\n"
                 "TIEMPO REAL elimina latencia digital al hablar t" G_u_ac " mismo.\n"
                 "SONIDO REC escucha el audio digitalizado y limitado real.\n"
@@ -1090,7 +1097,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HUD_MODE] = {
                 "HUD LiveView",
-                "Perfil HUD de video para la pantalla activa (mant" G_e_ac "n Bot" G_o_ac "n Men" G_u_ac " >0,4s)",
                 "Selecciona el perfil HUD en directo para el LCD o EVF activo:\n"
                 "OFF (Lumix), CINE ARRIBA (barra 42px + expo Lumix), COMPLETO, AUDIO VU o EVF 28px.\n"
                 "Limpia los iconos Panasonic superpuestos conservando AF y modo Foto.\n"
@@ -1098,7 +1104,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_OVERLAYS] = {
                 "Bot" G_o_ac "n Men" G_u_ac,
-                "Bot" G_o_ac "n f" G_i_ac "sico para abrir Yi Peng OS: Q.MENU (defecto), Fn4 o Ambos",
                 "Elige qu" G_e_ac " bot" G_o_ac "n f" G_i_ac "sico de la GH5S abre Yi Peng OS en LiveView:\n"
                 "Q.MENU sustituye el antiguo men" G_u_ac " r" G_a_ac "pido Panasonic bajo el pulgar derecho.\n"
                 "Fn4 / Papelera restaura el Q.MENU original (manteniendo Borrar en Reproducci" G_o_ac "n).\n"
@@ -1106,7 +1111,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_LUT] = {
                 "LUT SD (.YP3)",
-                "Carga modular en caliente: LUT1.YP3 .. LUT4.YP3 desde SD a 60fps!",
                 "Carga archivos .YP3 (2304 B) desde tarjeta SD Ranura 1 (A:\\) o 2 (B:\\).\n"
                 "Convierte cualquier .cube con: python3 tools/cube_to_yp3.py Mi.cube -o LUT1.YP3\n"
                 "Verifica CRC-32, inyecta en ISP a 60fps y muestra el nombre del LUT!\n"
@@ -1114,7 +1118,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_CFG] = {
                 "Perfil SD (.CFG)",
-                "Config modular en SD: " G_left " CARGAR o " G_right " GUARDAR A:\\YIPENG.CFG",
                 "Guarda o restaura tu configuraci" G_o_ac "n Yi Peng OS en YIPENG.CFG en la SD.\n"
                 "Almacena Pel" G_i_ac "cula, controles ISP, Gu" G_i_ac "as, False Color, HUD y Idioma.\n"
                 "Protegido con firma 32-bit y CRC-32 (cero riesgo para EEPROM!).\n"
@@ -1122,7 +1125,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIFI_AP] = {
                 "Wi-Fi Studio / AP",
-                "Estado Wi-Fi 5GHz vivo y acceso directo a Wi-Fi / Yi Peng Studio",
                 "Muestra el estado del chip MT6630 802.11ac 5GHz y lanza el modo Wi-Fi.\n"
                 "Pulsa " G_left " o " G_right " para abrir la conexi" G_o_ac "n Wi-Fi nativa de la GH5S.\n"
                 "Usa tools/yipeng_wifi_studio.py (o Web App rootfs1 en 192.168.54.1) para\n"
@@ -1130,11 +1132,52 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LANG] = {
                 "Idioma Men" G_u_ac,
-                "Idioma instant" G_a_ac "neo de men" G_u_ac " y fichas [DISP]: EN / FR / ES / DE / IT",
                 "Cambia al instante el idioma de las 5 pesta" G_n_til "as y fichas [DISP].\n"
                 "Incluye English, Fran" G_c_cd "ais, Espa" G_n_til "ol, Deutsch e Italiano.\n"
                 "Fn4 / Papelera abre Yi Peng OS en LiveView y borra en Reproducci" G_o_ac "n!\n"
                 "Tambi" G_e_ac "n seleccionable con --osd-lang o en YIPENG.CFG."
+            },
+            [ITEM_WB_MODE] = {
+                "Balance Blancos",
+                "Cambia el balance de blancos sin abrir el men" G_u_ac " de Panasonic.\n"
+                "Recorre AWB, AWBc, AWBw, D" G_i_ac "a, Nublado, Sombra, Tungsteno y K1..K4.\n"
+                "Pulsa SET para vista previa limpia sin iconos debajo de las gu" G_i_ac "as.\n"
+                "Doble clic en SET restaura AWB."
+            },
+            [ITEM_WAVEFORM] = {
+                "Monitor Waveform",
+                "Muestrea el plano YUV de hardware VOU0 en tiempo real.\n"
+                "Muestra 0..100 IRE con l" G_i_ac "neas de 42% (Gris V-Log) y 80% (Clip).\n"
+                "Elige Abajo-Der, Abajo-Izq o solo Spot IRE % central.\n"
+                "La salida HDMI permanece 100% limpia."
+            },
+            [ITEM_AF_MODE] = {
+                "Modo Enfoque AF",
+                "Cambia el modo de enfoque directamente desde Yi Peng OS.\n"
+                "AFS fija el foco; AFC sigue sujetos en movimiento.\n"
+                "Se bloquea si la palanca f" G_i_ac "sica est" G_a_ac " en MF.\n"
+                "Doble clic en SET restaura AFS."
+            },
+            [ITEM_USER_MODE] = {
+                "Modo Operador",
+                "PUBLIC mantiene controles est" G_a_ac "ndar para equipos de rodaje.\n"
+                "PERSONAL activa tu flujo personal (Stealth REC autom" G_a_ac "tico).\n"
+                "Guardado en YIPENG.CFG en la tarjeta SD.\n"
+                "Doble clic en SET vuelve a PUBLIC."
+            },
+            [ITEM_ISP_ORGANIC] = {
+                "Bypass ISP Cine",
+                "Desactiva por hardware el realce digital de bordes Venus (incluso en V-Log L).\n"
+                "ORGANIC 0-SHP elimina halos digitales con textura org" G_a_ac "nica estilo S1H OLPF.\n"
+                "PURE 0-SHP/NR tambi" G_e_ac "n apaga el NR forzado (69-100%) para grano puro.\n"
+                "SET abre vista limpia 86%; doble clic en SET restaura STOCK."
+            },
+            [ITEM_HIRES_BURST] = {
+                "R" G_a_ac "faga High-Res",
+                "R" G_a_ac "faga fija de 6, 8 o 12 .RW2 Open Gate con un solo toque para Super-Res.\n"
+                "Activa R" G_a_ac "faga H autom" G_a_ac "ticamente (+ pausa 100ms anti-vibraci" G_o_ac "n del clic).\n"
+                "Pulse una vez sin mantener: se detiene en el fotograma RAW exacto.\n"
+                "Apile con tools/superres_rw2.py a TIFF 16 bits de 25,6 MP o 45,4 MP."
             },
         },
     },
@@ -1215,7 +1258,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .items = {
             [ITEM_SENSOR_FMT] = {
                 "Sensorformat",
-                "Live-Sensorauslesung: Open Gate 3680" G_mul "2496, 3:2, 4:3 Anamo. oder 1:1",
                 "Schaltet die aktive 10-Bit 4:2:2 4K/A Sensorgeometrie live um.\n"
                 "Open Gate (3680" G_mul "2496) nutzt 99,2% des gesamten IMX294-Sensors.\n"
                 "3:2 (3744" G_mul "2496) f" G_u_um "r MFT-Bildkreis; 4:3 ideal f" G_u_um "r 2x Anamorphoten.\n"
@@ -1223,7 +1265,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_DUAL_ISO] = {
                 "Dual Native ISO",
-                "Analoger IMX294-Schaltkreis: AUTO, LOW (400/160) oder HIGH (2500/800)",
                 "W" G_a_um "hlt direkt zwischen den zwei analogen Basis-ISO-Schaltkreisen.\n"
                 "LOW: Basis ISO 400 in V-Log L (ISO 160 in Rec.709 / 3D-Filmen).\n"
                 "HIGH: Basis ISO 2500 in V-Log L (ISO 800 in Rec.709) extrem rauscharm.\n"
@@ -1231,7 +1272,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SS_GAIN] = {
                 "Verschl. / Gain",
-                "Kino-Einheiten: SEC/ISO, 180" G_deg " ANGLE/ISO, SEC/dB oder ANGLE/dB",
                 "Schaltet Belichtungseinheiten zwischen Foto- und Filmstandard um.\n"
                 "ANGLE/ISO h" G_a_um "lt echte 180" G_deg " Dunkelsektor bei 24p, 25p und 50p.\n"
                 "dB zeigt die Sensorverst" G_a_um "rkung in Broadcast-Dezibel (0 dB = Basis).\n"
@@ -1239,7 +1279,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LUMINANCE] = {
                 "Luminanzbereich",
-                "YCbCr-Wertebereich: 16-235 (64-940), 16-255 (64-1023) oder 0-255",
                 "Legt den digitalen Pegelbereich f" G_u_um "r MOV und HDMI-Ausgang fest.\n"
                 "16-235 (64-940 in 10-Bit) ist der legale Broadcast/Kino-Standard.\n"
                 "16-255 erh" G_a_um "lt Superwei" G_sz "; 0-255 nutzt vollen 8-Bit-Bereich.\n"
@@ -1247,7 +1286,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SILENT] = {
                 "Lautlos-Modus",
-                "Deaktiviert mechanischen Verschluss, AF-T" G_o_um "ne und Hilfslicht sofort",
                 "Komplett lautloser Drehbetrieb: Elektronischer Verschluss + Ton/LED aus.\n"
                 "Unverzichtbar f" G_u_um "r O-Ton-Dialoge, Konzerte, Theater und Dokumentarfilm.\n"
                 "Wird sofort in RAM und EEPROM gespeichert ohne Lumix-Men" G_u_um ".\n"
@@ -1255,7 +1293,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_STEALTH_REC] = {
                 "Stealth REC",
-                "Schaltet das LCD bei Video-REC komplett schwarz (HDMI bleibt sauber)",
                 "Verdunkelt das LCD sofort auf Tiefschwarz, sobald Video-REC startet.\n"
                 "Stellt das normale LiveView-Bild beim Stoppen automatisch wieder her.\n"
                 "Externe HDMI-Monitore erhalten weiterhin ein 100% sauberes Signal.\n"
@@ -1263,7 +1300,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FILM_STYLE] = {
                 "3D Film / Stil",
-                "8 Kodak & Fuji 3D-LUTs + SD Custom LUT + V-Log L, HLG & S/W",
                 "Wechselt zwischen 9 Hardware-3D-LUTs (b8=15) und Venus-Stilen mit 60fps.\n"
                 "Portra 400, Classic Chrome, Fuji Eterna, Classic Neg, Nostalgic Neg,\n"
                 "Kodachrome 64, CineStill 800T, Kodak 2383 + eigener SD-LUT (.YP3)!\n"
@@ -1271,7 +1307,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONTRAST] = {
                 "Kontrast",
-                "Live Venus-ISP Kontrastkurve (-5 bis +5; in V-Log L gesperrt)",
                 "Steuert die Hardware-Gradationskurve des aktiven Bildstils.\n"
                 "Wird pro Bildstil separat gespeichert (-5 weich bis +5 kr" G_a_um "ftig).\n"
                 "In V-Log L, HLG und Like709 automatisch auf 0 gesperrt.\n"
@@ -1279,7 +1314,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SHARPNESS] = {
                 "Sch" G_a_um "rfe",
-                "Venus-ISP Kantenanhebung (-5 bis +5; negativ verhindert Digital-Halos)",
                 "Regelt die hochfrequente Kantenanhebung im Venus-ISP-Prozessor.\n"
                 "Negative Werte (-2 bis -5) vermeiden digitale Doppelkanten (35mm-Look).\n"
                 "In V-Log L, HLG und Like709 automatisch gesperrt.\n"
@@ -1287,7 +1321,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_NR] = {
                 "Rauschmind. (NR)",
-                "Venus-ISP Rauschfilter (-5 erh" G_a_um "lt nat" G_u_um "rliches Filmkorn und Details)",
                 "Steuert die Rauschunterdr" G_u_um "ckung vor der H.264/JPEG-Kompression.\n"
                 "-2 bis -5 verhindert glatte Wachshaut und erh" G_a_um "lt feine Texturen.\n"
                 "In V-Log L auf 0 gesperrt f" G_u_um "r unverf" G_a_um "lschte Sensordaten.\n"
@@ -1295,7 +1328,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SATURATION] = {
                 "S" G_a_um "ttigung",
-                "Globale Venus-ISP Farbs" G_a_um "ttigung (-5 bis +5; in S/W & Log gesperrt)",
                 "Skaliert die gesamte Cr/Cb-Farbintensit" G_a_um "t des gew" G_a_um "hlten Profils.\n"
                 "Automatisch gesperrt in Monochrom, V-Log L, HLG und Like709.\n"
                 "Unsere 3D-LUTs sch" G_u_um "tzen ges" G_a_um "ttigte Farben per Soft-Knee.\n"
@@ -1303,7 +1335,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_VLOG_ASSIST] = {
                 "V-Log Assist",
-                "Zeigt Rec.709-Vorschau-LUT auf LCD/EVF bei V-Log L (MOV bleibt flach)",
                 "Wandelt flaches V-Log L im Sucher per Rec.709-LUT in normales Kontrastbild.\n"
                 "Erleichtert Fokus und Hautton-Belichtung ohne Einbrennen in die Datei.\n"
                 "Nur wirksam, wenn V-Log L ausgew" G_a_um "hlt ist.\n"
@@ -1311,7 +1342,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Kino-Masken",
-                "12 Rahmen: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Phi, 3" G_mul "3 & Kreuz +",
                 "Zeichnet pr" G_a_um "zise Formatmasken und Hilfslinien nur auf LCD/EVF.\n"
                 "Enth" G_a_um "lt XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Phi & 3" G_mul "3 Raster.\n"
                 "HDMI bleibt komplett frei f" G_u_um "r externe Recorder.\n"
@@ -1319,7 +1349,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FALSE_COLOR] = {
                 "False Color / S&W",
-                "Echtzeit-IRE-Belichtungsanalyse (Rec.709 / V-Log L) oder S/W-Sucher",
                 "Liest das Live-YUV-Luma-Bild in Echtzeit (HDMI bleibt 100% sauber!).\n"
                 "False Col 709: Gr" G_u_um "n = 18%-Grau (45%), Rosa = Haut (56%), Rot = Clip.\n"
                 "False Col VLog: F" G_u_um "r V-Log L kalibriert (Gr" G_u_um "n = 42%, Rosa = 52%, Rot = 78%).\n"
@@ -1327,7 +1356,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
-                "Hardware-Kantenhervorhebung f" G_u_um "r manuelle Kino- und Fotoobjektive",
                 "Schaltet das Hardware-Focus-Peaking der Venus Engine in Echtzeit um.\n"
                 "Markiert scharfe Kontrastkanten bei manuellem Fokus sofort farbig.\n"
                 "Kombinierbar mit Kino-Masken und S/W-Sucher.\n"
@@ -1335,7 +1363,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_ZEBRA] = {
                 "Zebra-Muster",
-                "Live-IRE-Belichtungswarnung im Sucher: OFF, ZEBRA 1 oder ZEBRA 2",
                 "Schaltet die Hardware-Zebrastreifen direkt auf LCD/EVF um.\n"
                 "Zebra 1 f" G_u_um "r Hautt" G_o_um "ne (55-70%), Zebra 2 als Clip-Warnung (95-100%).\n"
                 "Nutzt die in der Kamera gespeicherten Zebra-Prozentwerte.\n"
@@ -1343,7 +1370,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONST_PREV] = {
                 "Konst. Vorschau",
-                "Echtzeit-Belichtungs- & Bewegungsunsch" G_a_um "rfe-Vorschau im M-Modus",
                 "Zeigt Belichtung und Verschlusszeit im manuellen Modus (M) live an.\n"
                 "Im dunklen Studio mit Blitzanlage auf OFF stellen f" G_u_um "r helles Sucherbild.\n"
                 "F" G_u_um "r Available Light, Street und XPan auf ON lassen.\n"
@@ -1351,7 +1377,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_BOOST] = {
                 "Nacht-LV-Boost",
-                "Verst" G_a_um "rkt die Sucherhelligkeit bei Dunkelheit (OFF, MODE 1, MODE 2)",
                 "Hebt die Sucherhelligkeit f" G_u_um "r Nacht- und Astrofotografie stark an.\n"
                 "MODE 1 h" G_a_um "lt fl" G_u_um "ssige Bildrate; MODE 2 f" G_u_um "r minimales Sternenlicht.\n"
                 "Nur Sucherhilfe - ver" G_a_um "ndert niemals die aufgezeichnete Belichtung.\n"
@@ -1359,7 +1384,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LPCM] = {
                 "LPCM-Bittiefe",
-                "Unkomprimiertes MOV-Audio: Intern 16b, 48k 16b, 48k 24b oder XLR 96k/24b",
                 "W" G_a_um "hlt das unkomprimierte Linear-PCM-Format in MOV-Containern.\n"
                 "Schaltet natives 48kHz 24-Bit f" G_u_um "r 3,5mm- & Intern-Mikro ohne XLR frei!\n"
                 "Mit aufgesetztem DMW-XLR1 steht zus" G_a_um "tzlich 96kHz 24-Bit bereit.\n"
@@ -1367,7 +1391,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_GAIN] = {
                 "Mikro-Pegel",
-                "Live-Vorverst" G_a_um "rker (-12 dB bis +6 dB in 1-dB-Schritten; VU unten!)",
                 "Regelt den Hardware-Mikrofonvorverst" G_a_um "rker live von -12 dB bis +6 dB.\n"
                 "Beobachten Sie beim Einpegeln direkt die dBFS-Pegelanzeige darunter!\n"
                 "Bei Funkstrecken oder aktiven Richtmikros auf -6 bis -12 dB absenken.\n"
@@ -1375,7 +1398,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_LIMITER] = {
                 "Mikro-Limiter",
-                "Hardware-Spitzenbegrenzer sch" G_u_um "tzt vor pl" G_o_um "tzlichem 0-dBFS-Clipping",
                 "Aktiviert den internen Peak-Limiter vor digitaler " G_u_um "bersteuerung.\n"
                 "Unverzichtbar bei Dokumentarfilm, Reportage und wechselnder Lautst" G_a_um "rke.\n"
                 "Nur bei externem Mischer mit eigenem Limiter ausschalten.\n"
@@ -1383,7 +1405,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIND_CUT] = {
                 "Trittschall/Wind",
-                "Hochpassfilter gegen Wind- & Griffger" G_a_um "usche: OFF, LOW, STANDARD, STARK",
                 "D" G_a_um "mpft tieffrequentes Windgrollen und Stativ-/Handger" G_a_um "usche.\n"
                 "OFF erh" G_a_um "lt vollen Tiefbass f" G_u_um "r Musik und Innenr" G_a_um "ume.\n"
                 "LOW oder STANDARD filtern Rumpeln im Freien ohne d" G_u_um "nne Stimmen.\n"
@@ -1391,7 +1412,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HP_VOL] = {
                 "Kopfh" G_o_um "rer-Laut.",
-                "Live-3,5mm-Kopfh" G_o_um "rerpegel (0 bis 15; Aufnahmepegel bleibt unber" G_u_um "hrt)",
                 "Steuert die Lautst" G_a_um "rke des 3,5mm-Kopfh" G_o_um "rerausgangs in Echtzeit (0..15).\n"
                 "Ver" G_a_um "ndert nur das Abh" G_o_um "ren - der Aufnahmepegel bleibt konstant.\n"
                 "Ideal zur schnellen Rausch- und Dialogkontrolle am Set.\n"
@@ -1399,7 +1419,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_AUDIO_MON] = {
                 "Audio-Monitor",
-                "Kopfh" G_o_um "rerquelle: ECHTZEIT (latenzfrei) oder AUFN.-TON (nach Codec)",
                 "W" G_a_um "hlt das Abh" G_o_um "rsignal f" G_u_um "r die 3,5mm-Kopfh" G_o_um "rerbuchse.\n"
                 "ECHTZEIT vermeidet digitale Verz" G_o_um "gerung beim eigenen Sprechen.\n"
                 "AUFN.-TON gibt exakt das digitalisierte Signal inkl. Limiter wieder.\n"
@@ -1407,7 +1426,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HUD_MODE] = {
                 "LiveView HUD",
-                "Video-HUD-Profil f" G_u_um "r aktives Display (Men" G_u_um "taste >0,4 s halten)",
                 "W" G_a_um "hlt das LiveView-HUD-Profil f" G_u_um "r das aktive LCD oder EVF:\n"
                 "OFF (Lumix), KINO OBEN (42px + Lumix-Bel.), VOLL, AUDIO VU oder EVF 28px.\n"
                 "Entfernt " G_u_um "berlappende Lumix-Symbole, AF und Fotomodus bleiben sauber.\n"
@@ -1415,7 +1433,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_OVERLAYS] = {
                 "Men" G_u_um "taste",
-                "Taste f" G_u_um "r Yi Peng OS: Q.MENU (Standard), Fn4 oder Beide",
                 "W" G_a_um "hlt die physische GH5S-Taste zum " G_o_um "ffnen von Yi Peng OS im LiveView:\n"
                 "Q.MENU ersetzt das alte Panasonic-Schnellmen" G_u_um " direkt unter dem Daumen.\n"
                 "Fn4 / Papierkorb beh" G_a_um "lt das originale Q.MENU (L" G_o_um "schen im Play-Modus intakt).\n"
@@ -1423,7 +1440,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_LUT] = {
                 "SD-LUT (.YP3)",
-                "Modularer Hot-Loader: l" G_a_um "dt LUT1.YP3 .. LUT4.YP3 live von SD mit 60fps!",
                 "L" G_a_um "dt modulare .YP3-3D-LUTs (2304 B) von SD-Karte Slot 1 (A:\\) oder 2 (B:\\).\n"
                 "Konvertiere .cube per: python3 tools/cube_to_yp3.py Mein.cube -o LUT1.YP3\n"
                 "Pr" G_u_um "ft CRC-32, aktiviert sofort mit 60fps und zeigt den LUT-Namen!\n"
@@ -1431,7 +1447,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_CFG] = {
                 "SD-Profil (.CFG)",
-                "Modulare SD-Konfig: " G_left " LADEN oder " G_right " SPEICHERN (A:\\YIPENG.CFG)",
                 "Speichert oder l" G_a_um "dt alle Yi-Peng-OS-Einstellungen in YIPENG.CFG auf SD.\n"
                 "Sichert Filmstil, ISP-Regler, Masken, False Color, HUD, Stealth & Sprache.\n"
                 "Per 32-Bit-Signatur & CRC-32 gesch" G_u_um "tzt (null EEPROM-Risiko!).\n"
@@ -1439,7 +1454,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIFI_AP] = {
                 "Wi-Fi Studio / AP",
-                "Live-5GHz-Wi-Fi-Status & Direktstart f" G_u_um "r Wi-Fi / Yi Peng Studio",
                 "Zeigt den Live-Status des MT6630 802.11ac 5GHz-Chips und startet Wi-Fi.\n"
                 "Dr" G_u_um "cke " G_left " oder " G_right ", um den nativen GH5S-Wi-Fi-Bildschirm zu " G_o_um "ffnen.\n"
                 "Nutze tools/yipeng_wifi_studio.py (oder rootfs1 Web-App auf 192.168.54.1)\n"
@@ -1447,11 +1461,52 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LANG] = {
                 "Men" G_u_um "sprache",
-                "Sofortige Sprache f" G_u_um "r Men" G_u_um " & [DISP]-Infos: EN / FR / ES / DE / IT",
                 "Schaltet alle 5 Tabs, HUD-Texte und [DISP]-Karten sofort um.\n"
                 "Unterst" G_u_um "tzt English, Fran" G_c_cd "ais, Espa" G_n_til "ol, Deutsch und Italiano.\n"
                 "Fn4 / Papierkorb " G_o_um "ffnet im LiveView das Men" G_u_um " und l" G_o_um "scht bei Wiedergabe!\n"
                 "Auch per --osd-lang oder in YIPENG.CFG speicherbar."
+            },
+            [ITEM_WB_MODE] = {
+                "Wei" G_sz "abgleich",
+                "Wechselt den Wei" G_sz "abgleich direkt ohne Panasonic-Men" G_u_um ".\n"
+                "AWB, AWBc, AWBw, Tageslicht, Wolken, Schatten, Kunstlicht & K1..K4.\n"
+                "SET blendet alle Icons f" G_u_um "r eine freie LiveView-Vorschau aus.\n"
+                "Doppelklick auf SET setzt auf AWB zur" G_u_um "ck."
+            },
+            [ITEM_WAVEFORM] = {
+                "Luma-Waveform",
+                "Liest die VOU0-YUV-Luma-Ebene direkt in Echtzeit aus.\n"
+                "Zeigt 0..100 IRE mit 42% (V-Log Grau) und 80% (Clip) Marken.\n"
+                "Unten-Rechts, Unten-Links oder kompakter Spot-IRE-%-Messer.\n"
+                "HDMI-Ausgang bleibt 100% sauber."
+            },
+            [ITEM_AF_MODE] = {
+                "AF-Modus",
+                "Schaltet den Autofokus-Modus direkt aus Yi Peng OS um.\n"
+                "AFS speichert den Fokus; AFC verfolgt bewegte Motive.\n"
+                "Inaktiv, wenn der Fokushebel auf MF steht.\n"
+                "Doppelklick auf SET setzt auf AFS zur" G_u_um "ck."
+            },
+            [ITEM_USER_MODE] = {
+                "Operator-Profil",
+                "PUBLIC bietet Standardverhalten f" G_u_um "r Kamera-Crews.\n"
+                "PERSONAL aktiviert deinen Solo-Workflow (Auto Stealth REC).\n"
+                "Wird in YIPENG.CFG auf der SD-Karte gespeichert.\n"
+                "Doppelklick auf SET wechselt zu PUBLIC."
+            },
+            [ITEM_ISP_ORGANIC] = {
+                "ISP-Detail-Bypass",
+                "Schaltet die digitale 2D-Kantensch" G_a_um "rfung im Venus-ASIC ab (auch in V-Log L!).\n"
+                "ORGANIC 0-SHP entfernt digitale Kanten-Halos f" G_u_um "r organischen S1H-OLPF-Look.\n"
+                "PURE 0-SHP/NR deaktiviert zus" G_a_um "tzlich die 69-100% Zwangs-Rauschunterdr" G_u_um "ckung.\n"
+                "SET f" G_u_um "r 86% Live-Vorschau; Doppelklick auf SET f" G_u_um "r STOCK."
+            },
+            [ITEM_HIRES_BURST] = {
+                "High-Res-Serie",
+                "Feste 6-, 8- oder 12-Bild Open-Gate-.RW2-Serie per Einzeldruck f" G_u_um "r Super-Res.\n"
+                "Aktiviert automatisch Serie H inkl. 100ms Beruhigungspause nach dem Klick.\n"
+                "Einmal antippen gen" G_u_um "gt: stoppt exakt nach N RAW-Aufnahmen!\n"
+                "Mit tools/superres_rw2.py zu 25,6 MP oder 45,4 MP 16-Bit-TIFF verrechnen."
             },
         },
     },
@@ -1532,7 +1587,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .items = {
             [ITEM_SENSOR_FMT] = {
                 "Formato Sensore",
-                "Lettura sensore live: Open Gate 3680" G_mul "2496, 3:2, 4:3 Anamo. o 1:1",
                 "Cambia dal vivo la geometria del sensore in 4K/A 10-bit 4:2:2.\n"
                 "Open Gate (3680" G_mul "2496) legge il 99,2% del sensore multi-aspect IMX294.\n"
                 "3:2 (3744" G_mul "2496) copre il cerchio MFT; 4:3 ideale per anamorfico 2x.\n"
@@ -1540,7 +1594,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_DUAL_ISO] = {
                 "Dual Native ISO",
-                "Circuito analogico IMX294: AUTO, LOW (400/160) o HIGH (2500/800)",
                 "Seleziona tra i due circuiti analogici nativi del sensore GH5S.\n"
                 "LOW: base ISO 400 in V-Log L (ISO 160 in Rec.709 / Pellicole 3D).\n"
                 "HIGH: base ISO 2500 in V-Log L (ISO 800 in Rec.709) a bassissimo rumore.\n"
@@ -1548,7 +1601,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SS_GAIN] = {
                 "Ottur. / Guadagno",
-                "Unit" G_a_gr " cinema: SEC/ISO, Angolo 180" G_deg " ANGLE/ISO, SEC/dB o ANGLE/dB",
                 "Passa le unit" G_a_gr " di esposizione tra standard foto e cinema.\n"
                 "ANGLE/ISO mantiene un vero angolo di 180" G_deg " tra 24p, 25p e 50p.\n"
                 "La modalit" G_a_gr " dB mostra il guadagno in decibel broadcast (0 dB = base).\n"
@@ -1556,7 +1608,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LUMINANCE] = {
                 "Liv. Luminanza",
-                "Intervallo digitale YCbCr: 16-235 (64-940), 16-255 (64-1023) o 0-255",
                 "Imposta i livelli digitali registrati in MOV e inviati via HDMI.\n"
                 "16-235 (64-940 a 10-bit) " G_e_gr " lo standard legale broadcast e cinema.\n"
                 "16-255 preserva i superbianchi; 0-255 usa l'intera gamma 8-bit.\n"
@@ -1564,7 +1615,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SILENT] = {
                 "Modo Silenzioso",
-                "Disattiva otturatore meccanico, bip AF e luce guida con un clic",
                 "Silenzio totale sul set: otturatore elettronico + altoparlante/LED spenti.\n"
                 "Essenziale per dialoghi in presa diretta, concerti, teatro e docu.\n"
                 "Aggiorna subito RAM ed EEPROM senza aprire il menu Lumix.\n"
@@ -1572,7 +1622,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_STEALTH_REC] = {
                 "Stealth REC",
-                "Spegne il display LCD in nero puro durante REC (HDMI resta pulito)",
                 "Oscura completamente il pannello LCD appena parte la registrazione.\n"
                 "Ripristina il LiveView automaticamente appena fermi la ripresa.\n"
                 "Monitor e recorder HDMI continuano a ricevere segnale 100% pulito.\n"
@@ -1580,7 +1629,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FILM_STYLE] = {
                 "Pellicola / Stile",
-                "8 pellicole 3D LUT Kodak & Fuji + LUT SD + V-Log L, HLG e B/N",
                 "Scorre 9 LUT 3D hardware 9" G_mul "9" G_mul "9 (b8=15) e profili Venus a 60fps.\n"
                 "Include Portra 400, Classic Chrome, Fuji Eterna, Classic Neg, Nostalgic Neg,\n"
                 "Kodachrome 64, CineStill 800T, Kodak 2383 + LUT personalizzata su SD (.YP3)!\n"
@@ -1588,7 +1636,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONTRAST] = {
                 "Contrasto",
-                "Curva di contrasto Venus ISP live (-5 a +5; bloccato in V-Log L)",
                 "Regola dal vivo la curva di contrasto dello stile o pellicola attiva.\n"
                 "Salvato individualmente per ogni stile (-5 morbido a +5 deciso).\n"
                 "Bloccato a 0 in V-Log L, HLG e Like709.\n"
@@ -1596,7 +1643,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SHARPNESS] = {
                 "Nitidezza",
-                "Dettaglio bordi Venus ISP (-5 a +5; negativo evita aloni digitali)",
                 "Controlla l'accentuazione dei contorni ad alta frequenza nell'ISP.\n"
                 "Valori negativi (-2..-5) eliminano gli aloni digitali per resa 35mm.\n"
                 "Bloccato automaticamente in V-Log L, HLG e Like709.\n"
@@ -1604,7 +1650,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_NR] = {
                 "Rid. Rumore (NR)",
-                "Filtro rumore Venus ISP (-5 preserva la grana naturale del film)",
                 "Regola la riduzione rumore interna prima della codifica H.264/JPEG.\n"
                 "Scendere a -2..-5 evita pelle cerosa e mantiene la texture fine.\n"
                 "Bloccato a 0 in V-Log L per non alterare il sensore.\n"
@@ -1612,7 +1657,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SATURATION] = {
                 "Saturazione",
-                "Guadagno cromatico globale ISP (-5 a +5; bloccato in B/N e Log)",
                 "Scala l'intensit" G_a_gr " colore Cr/Cb del profilo selezionato.\n"
                 "Bloccato automaticamente in Monocromo, V-Log L, HLG e Like709.\n"
                 "Le nostre LUT 3D includono protezione soft-knee anti-clipping.\n"
@@ -1620,7 +1664,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_VLOG_ASSIST] = {
                 "Assist. V-Log",
-                "Applica LUT Rec.709 su LCD/EVF durante le riprese in V-Log L",
                 "Normalizza il gamma piatto V-Log L nel mirino tramite LUT Rec.709.\n"
                 "Aiuta fuoco manuale ed esposizione senza alterare il file MOV.\n"
                 "Attivo solo quando " G_e_gr " selezionato V-Log L.\n"
@@ -1628,7 +1671,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CROPMASK] = {
                 "Guide Cinema",
-                "12 guide: XPan, 2.39, 1.85, 16:9, 9:16, 4:5, Sez. Aurea, 3" G_mul "3 e +",
                 "Disegna maschere d'aspetto e linee guida solo su LCD/EVF.\n"
                 "Include XPan 65:24, 2.39:1, 1.85:1, 16:9, 9:16, 4:5, Sez. Aurea e 3" G_mul "3.\n"
                 "Uscita HDMI mai toccata (100% pulita per recorder esterni).\n"
@@ -1636,7 +1678,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_FALSE_COLOR] = {
                 "False Color / B&N",
-                "Mappa esposizione IRE live (Rec.709 o V-Log L) o Mirino B/N",
                 "Legge il piano luma YUV dal vivo (uscita HDMI 100% pulita!).\n"
                 "False Col 709: Verde = grigio 18% (45%), Rosa = pelle (56%), Rosso = clip.\n"
                 "False Col VLog: Tarato V-Log L (Verde = 42% grigio, Rosa = 52% pelle, Rosso = 78%).\n"
@@ -1644,7 +1685,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
-                "Evidenziazione hardware dei bordi a fuoco per ottiche manuali",
                 "Attiva o spegne il Focus Peaking hardware del Venus Engine.\n"
                 "Colora i micro-contrasti a fuoco durante la messa a fuoco manuale.\n"
                 "Funziona insieme alle Guide Cinema e al Mirino B/N.\n"
@@ -1652,7 +1692,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_ZEBRA] = {
                 "Motivo Zebra",
-                "Strisce di avviso esposizione IRE live: OFF, ZEBRA 1 o ZEBRA 2",
                 "Alterna le strisce zebra hardware direttamente su LCD/EVF.\n"
                 "Zebra 1 per incarnati (55-70%), Zebra 2 per alte luci (95-100%).\n"
                 "Usa le soglie % salvate in memoria.\n"
@@ -1660,7 +1699,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_CONST_PREV] = {
                 "Anteprima Cost.",
-                "Simulazione live di tempi e diaframma in modalit" G_a_gr " foto Manuale (M)",
                 "Mostra esposizione reale ed effetto mosso continuo in Manuale (M).\n"
                 "Spegni (OFF) in sala pose con flash da studio per mirino luminoso.\n"
                 "Attiva (ON) in luce naturale, street e formato XPan.\n"
@@ -1668,7 +1706,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_BOOST] = {
                 "Boost Mirino Notte",
-                "Amplifica la luminosit" G_a_gr " del mirino al buio (OFF, MODE 1, MODE 2)",
                 "Aumenta il guadagno del mirino per inquadrare di notte o le stelle.\n"
                 "MODE 1 privilegia la fluidit" G_a_gr "; MODE 2 massimizza la visione al buio.\n"
                 "Non altera mai l'esposizione registrata in RAW/video.\n"
@@ -1676,7 +1713,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LPCM] = {
                 "Profondit" G_a_gr " LPCM",
-                "Audio MOV non compresso: Interno 16b, 48k 16b, 48k 24b o XLR 96k/24b",
                 "Sceglie il formato Linear PCM registrato nei contenitori MOV.\n"
                 "Sblocca il 48kHz 24-bit nativo su jack 3,5mm e mic interno senza XLR1!\n"
                 "Attiva automaticamente 96kHz 24-bit collegando l'adattatore DMW-XLR1.\n"
@@ -1684,7 +1720,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_GAIN] = {
                 "Guadagno Mic",
-                "Preamp microfonico live (-12 dB a +6 dB a passi 1 dB; guarda il VU!)",
                 "Regola il preamplificatore microfonico da -12 dB a +6 dB (0 dB = 12).\n"
                 "Controlla il VU-meter stereo dBFS qui sotto mentre regoli il livello!\n"
                 "Abbassa a -6..-12 dB con radiomicrofoni o shotgun alimentati.\n"
@@ -1692,7 +1727,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_MIC_LIMITER] = {
                 "Limitatore Mic",
-                "Limitatore di picco hardware contro saturazioni improvvise a 0 dBFS",
                 "Inserisce il limitatore interno prima del clipping digitale 0 dBFS.\n"
                 "Fondamentale in documentari, eventi e audio live imprevedibile.\n"
                 "Spegni solo se usi un mixer esterno gi" G_a_gr " limitato.\n"
@@ -1700,7 +1734,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIND_CUT] = {
                 "Taglia-Bassi/Vento",
-                "Filtro passa-alto contro vento e rumori: OFF, LOW, STANDARD o ALTO",
                 "Attenua le basse frequenze da vento e maneggiamento.\n"
                 "OFF mantiene i sub-bassi pieni per musica e interni.\n"
                 "LOW / STANDARD filtrano sotto 80Hz all'aperto senza svuotare le voci.\n"
@@ -1708,7 +1741,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HP_VOL] = {
                 "Volume Cuffie",
-                "Livello ascolto cuffie 3,5mm live (0 a 15; non altera l'audio REC)",
                 "Controlla il volume dell'uscita cuffie 3,5mm in tempo reale (0..15).\n"
                 "Modifica solo il tuo ascolto - il livello LPCM registrato resta fisso.\n"
                 "Regola sul set per controllare fruscio e chiarezza dialoghi.\n"
@@ -1716,7 +1748,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_AUDIO_MON] = {
                 "Monitor Audio",
-                "Sorgente cuffie: TEMPO REALE (zero latenza) o AUDIO REC (post-codec)",
                 "Seleziona il segnale inviato all'uscita cuffie da 3,5mm.\n"
                 "TEMPO REALE elimina la latenza digitale quando parli al microfono.\n"
                 "AUDIO REC fa ascoltare il flusso digitalizzato e limitato reale.\n"
@@ -1724,7 +1755,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_HUD_MODE] = {
                 "HUD LiveView",
-                "Profilo HUD video per lo schermo attivo (tieni premuto Tasto Menu >0,4s)",
                 "Seleziona il profilo HUD LiveView per lo schermo LCD o EVF attivo:\n"
                 "OFF (Lumix), CINEMA ALTO (42px + expo Lumix), TUTTO, AUDIO VU o EVF 28px.\n"
                 "Elimina le icone Panasonic sovrapposte mantenendo AF e modo Foto puliti.\n"
@@ -1732,7 +1762,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LV_OVERLAYS] = {
                 "Tasto Menu",
-                "Tasto fisico per aprire Yi Peng OS: Q.MENU (predefinito), Fn4 o Entrambi",
                 "Sceglie quale tasto fisico della GH5S apre Yi Peng OS in LiveView:\n"
                 "Q.MENU sostituisce il vecchio menu rapido Panasonic sotto il pollice destro.\n"
                 "Fn4 / Cestino ripristina il Q.MENU nativo (mantenendo Elimina in Play).\n"
@@ -1740,7 +1769,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_LUT] = {
                 "LUT SD (.YP3)",
-                "Caricatore modulare: carica LUT1.YP3 .. LUT4.YP3 da SD a 60fps!",
                 "Carica a caldo file .YP3 (2304 B) da scheda SD Slot 1 (A:\\) o 2 (B:\\).\n"
                 "Converti ogni .cube con: python3 tools/cube_to_yp3.py Mio.cube -o LUT1.YP3\n"
                 "Verifica CRC-32, inietta nell'ISP a 60fps e mostra il nome del LUT!\n"
@@ -1748,7 +1776,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_SD_CFG] = {
                 "Profilo SD (.CFG)",
-                "Config modulare su SD: " G_left " CARICA o " G_right " SALVA A:\\YIPENG.CFG",
                 "Salva o ripristina tutte le impostazioni Yi Peng OS in YIPENG.CFG su SD.\n"
                 "Include Pellicola, cursori ISP, Guide, False Color, HUD, Stealth e Lingua.\n"
                 "Protetto da firma 32-bit e CRC-32 (zero rischio per la EEPROM!).\n"
@@ -1756,7 +1783,6 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WIFI_AP] = {
                 "Wi-Fi Studio / AP",
-                "Stato Wi-Fi 5GHz live e avvio rapido per Wi-Fi / Yi Peng Studio",
                 "Mostra lo stato live del chip MT6630 802.11ac 5GHz e avvia il Wi-Fi.\n"
                 "Premi " G_left " o " G_right " per aprire la schermata Wi-Fi nativa della GH5S.\n"
                 "Usa tools/yipeng_wifi_studio.py (o Web App rootfs1 su 192.168.54.1) per\n"
@@ -1764,11 +1790,52 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_LANG] = {
                 "Lingua Menu",
-                "Lingua istantanea per menu e schede [DISP]: EN / FR / ES / DE / IT",
                 "Cambia all'istante la lingua delle 5 schede e delle info [DISP].\n"
                 "Include English, Fran" G_c_cd "ais, Espa" G_n_til "ol, Deutsch e Italiano.\n"
                 "Fn4 / Cestino apre Yi Peng OS in LiveView ed elimina in Riproduzione!\n"
                 "Impostabile anche con --osd-lang o salvabile in YIPENG.CFG."
+            },
+            [ITEM_WB_MODE] = {
+                "Bilanc. Bianco",
+                "Cambia il bilanciamento del bianco senza aprire i menu Panasonic.\n"
+                "Scorre AWB, AWBc, AWBw, Giorno, Nuvoloso, Ombra, Tungsteno e K1..K4.\n"
+                "Premi SET per un'anteprima LiveView pulita senza icone sotto le guide.\n"
+                "Doppio clic su SET ripristina AWB."
+            },
+            [ITEM_WAVEFORM] = {
+                "Waveform Luma",
+                "Legge direttamente il piano YUV hardware VOU0 in tempo reale.\n"
+                "Traccia 0..100 IRE con riferimenti 42% (Grigio V-Log) e 80% (Clip).\n"
+                "Scegli Basso-DX, Basso-SX o solo mirino Spot IRE % centrale.\n"
+                "L'uscita HDMI resta 100% pulita."
+            },
+            [ITEM_AF_MODE] = {
+                "Modo Autofocus",
+                "Cambia il modo AF direttamente da Yi Peng OS.\n"
+                "AFS blocca il fuoco; AFC segue i soggetti in movimento.\n"
+                "Disattivato quando la leva fisica posteriore " G_e_gr " su MF.\n"
+                "Doppio clic su SET ripristina AFS."
+            },
+            [ITEM_USER_MODE] = {
+                "Modo Operatore",
+                "PUBLIC mantiene controlli standard per troupe cinematografiche.\n"
+                "PERSONAL attiva il flusso personale (Stealth REC automatico).\n"
+                "Salvato in YIPENG.CFG sulla scheda SD.\n"
+                "Doppio clic su SET torna a PUBLIC."
+            },
+            [ITEM_ISP_ORGANIC] = {
+                "Bypass ISP Cine",
+                "Disattiva in hardware i 6 filtri di nitidezza digitale Venus (anche in V-Log L!).\n"
+                "ORGANIC 0-SHP elimina gli aloni digitali per una resa organica stile S1H.\n"
+                "PURE 0-SHP/NR disattiva anche il NR forzato (69-100%) per grana pura.\n"
+                "SET apre anteprima pulita 86%; doppio clic su SET ripristina STOCK."
+            },
+            [ITEM_HIRES_BURST] = {
+                "Raffica High-Res",
+                "Raffica fissa da 6, 8 o 12 .RW2 Open Gate con un solo tocco per Super-Res.\n"
+                "Attiva in automatico Raffica H con 100ms di stabilizzazione anti-vibrazione.\n"
+                "Premi una sola volta: si ferma esattamente al fotogramma RAW N!\n"
+                "Unisci con tools/superres_rw2.py in TIFF 16 bit da 25,6 MP o 45,4 MP."
             },
         },
     },
