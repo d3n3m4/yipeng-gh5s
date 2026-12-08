@@ -62,6 +62,7 @@
 #define ADDR_IS_CREATIVE_VIDEO  0x081ACE10u  /* ROM 0x061F76BA: ([+1] | [+2]) != 0 in Video/RecArea mode */
 #define ADDR_PIPE_MODE          0x0861E78Cu  /* u8:  [0x0861E684+0x108] == 2 ONLY in Movie LiveView pipeline */
 #define ADDR_EXP_MODE           0x0836FFD8u  /* u8:  exposure sub-mode (11=P,16=A,17=S,18=M, shared Photo/Video) */
+#define ADDR_STILL_QUAL         0x0836FFE0u  /* u8:  [0x0836FB40+0x4A0] 1=Fine, 2=Std, 3=RAW+Fine, 4=RAW+Std, 5=RAW */
 #define ADDR_PHOTO_STYLE_UI     0x08370014u  /* u8:  [0x0836FB40+0x4D4] live shooting UI Photo Style ID */
 #define ADDR_ISP_CONTRAST       0x08370015u  /* u8:  [+0x4D5] param #0: 0..10 (5 = 0 neutral) */
 #define ADDR_ISP_SHARPNESS      0x08370016u  /* u8:  [+0x4D6] param #1: 0..10 (5 = 0 neutral) */
@@ -148,7 +149,10 @@
 #define FN_SET_MIC_GAIN         0x06357A09u  /* SetMicPreampGain(u32 0..18) */
 #define FN_SET_SS_GAIN          0x0635A5C1u  /* SetSsGainOperation(u32 0..3) */
 #define FN_SET_MONO_LV          0x0635A67Fu  /* SetMonochromeLiveView(u32 0_or_1) */
+#define FN_GET_MOVIE_QUAL       0x062B7507u  /* u16 GetMovieRecQuality(u32 arg0=0) (ROM 0x062B7506) */
+#define FN_SET_STILL_QUAL       0x06352A49u  /* SetPictureQuality(u32 qual, u32 write_eep=1) (ROM 0x06352A48) */
 #define FN_SET_ASPECT_RATIO     0x0638AC3Fu  /* SetAspectRatio(u32 exp_mode, u32 ar_u16) -> RAM+EEP+LV */
+#define FN_SET_MOVIE_QUAL       0x0638B2DDu  /* SetMovieRecQuality(u32 qual_code) -> RAM+EEP+LV (ROM 0x0638B2DC) */
 #define FN_CAM_PROP_SYNC8       0x06395D89u  /* NotifyCamPropChanged(8) */
 #define FN_CHECK_TONE_MOD       0x063BBE43u  /* CheckPhotoStyleToneModified(u32 exp_mode) -> u32 */
 #define FN_SET_PHOTO_STYLE_PARAM 0x063BC21Du /* SetPhotoStyleParam(u32 ui_st, u32 idx_0_6, u32 val_0_10) */
@@ -1043,11 +1047,11 @@ static const FilmRingEntry FILM_RING[FILM_RING_LEN] = {
     { 3u,  0xFFu }  /* 16: Monochrome                               */
 };
 
-static const uint8_t TAB_COUNTS[NUM_TABS] = { 7u, 8u, 8u, 6u, 7u };
+static const uint8_t TAB_COUNTS[NUM_TABS] = { 8u, 8u, 8u, 6u, 7u };
 
 static const uint8_t TAB_ITEMS[NUM_TABS][8] = {
-    /* 1. SENSOR (7) */ {
-        ITEM_SENSOR_FMT, ITEM_HIRES_BURST, ITEM_DUAL_ISO, ITEM_SS_GAIN, ITEM_LUMINANCE, ITEM_SILENT, ITEM_STEALTH_REC, 0u
+    /* 1. SENSOR (8) */ {
+        ITEM_SENSOR_FMT, ITEM_REC_CODEC, ITEM_HIRES_BURST, ITEM_DUAL_ISO, ITEM_SS_GAIN, ITEM_LUMINANCE, ITEM_SILENT, ITEM_STEALTH_REC
     },
     /* 2. COLOR  (8) */ {
         ITEM_FILM_STYLE, ITEM_WB_MODE, ITEM_CONTRAST, ITEM_SHARPNESS, ITEM_NR, ITEM_ISP_ORGANIC, ITEM_SATURATION, ITEM_VLOG_ASSIST
@@ -1193,6 +1197,13 @@ static int is_wifi_active(void) {
     return (ws != 0u && ws < 16u) ? 1 : 0;
 }
 
+static inline int is_photo_wide_3x2(void) {
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    uint32_t pwh = *(volatile uint32_t *)ADDR_G_PHOTO_RAW_WH;
+    return (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u)
+        && (pwh != 0u && pwh != 0xFFFFFFFFu && (pwh & 0xFFFFu) == 4128u && ((pwh >> 16) & 0xFFFFu) == 2752u);
+}
+
 static const char *get_aspect_label(int compact) {
     uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
     if (!is_creative_video_mode()) {
@@ -1206,15 +1217,15 @@ static const char *get_aspect_label(int compact) {
                 if (pw == 4144u)                return compact ? "Open Gate" : "Open Gate 4144\x87" "2768";
                 return compact ? "Open Gate" : "Open Gate 4080\x87" "2768";
             }
-            return compact ? "4:3 RAW" : "4:3 RAW 3680\x87" "2760";
+            return compact ? "4:3" : "4:3 3680\x87" "2760";
         }
         if (ar == 0x0200u) {
             if (has_p_og && pw == 4128u && ph == 2752u) return compact ? "3:2 OG" : "3:2 OG 4128\x87" "2752";
-            return compact ? "3:2 RAW" : "3:2 RAW 3840\x87" "2560";
+            return compact ? "3:2" : "3:2 3840\x87" "2560";
         }
-        if (ar == 0x0300u) return compact ? "16:9 RAW" : "16:9 RAW 4016\x87" "2256";
-        if (ar == 0x0400u) return compact ? "1:1 RAW"  : "1:1 RAW 2752\x87" "2752";
-        return "RAW Auto";
+        if (ar == 0x0300u) return compact ? "16:9" : "16:9 4016\x87" "2256";
+        if (ar == 0x0400u) return compact ? "1:1"  : "1:1 2752\x87" "2752";
+        return "Auto";
     }
     uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
     int has_og   = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u);
@@ -1393,15 +1404,57 @@ static int get_film_ring_idx(volatile OsdCtrl *c) {
     return 0;
 }
 
+static int get_aspect_ring_cnt(void) {
+    return (!is_creative_video_mode() && is_photo_wide_3x2()) ? 3 : 4;
+}
+
 static int get_aspect_ring_idx(void) {
-    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
-    int wide_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
     static const uint16_t AR_VID[4]      = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
     static const uint16_t AR_PHO[4]      = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
-    static const uint16_t AR_PHO_WIDE[4] = { 0x0200u, 0x0100u, 0x0300u, 0x0400u };
-    const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_og ? AR_PHO_WIDE : AR_PHO);
+    static const uint16_t AR_PHO_WIDE[3] = { 0x0200u, 0x0300u, 0x0400u };
     uint16_t cur = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    if (!is_creative_video_mode() && is_photo_wide_3x2()) {
+        if (cur == 0x0100u) return 0; /* 4:3 slot also maps to 3:2 OG 4128x2752 */
+        for (int i = 0; i < 3; i++) if (AR_PHO_WIDE[i] == cur) return i;
+        return 0;
+    }
+    const uint16_t *ring = is_creative_video_mode() ? AR_VID : AR_PHO;
     for (int i = 0; i < 4; i++) if (ring[i] == cur) return i;
+    return 0;
+}
+
+/* ROM-verified 10-bit 4:2:2 Video Rec Quality LongGOP <-> ALL-I pairs (0x063E5C74 / 0x0638B2DC) */
+typedef struct { uint8_t longg; uint8_t alli; uint8_t is_fhd; } MovieQualPair;
+static const MovieQualPair MOVIE_10B_PAIRS[12] = {
+    { 0x45u, 0x46u, 0u }, /* 4K/A 25p / 29.97p */
+    { 0x48u, 0x49u, 0u }, /* 4K/A 23.98p */
+    { 0x4Bu, 0x4Cu, 0u }, /* 4K/A 24.00p CINEMA */
+    { 0x3Au, 0x3Bu, 0u }, /* UHD 25p / 29.97p */
+    { 0x3Du, 0x3Eu, 0u }, /* UHD 23.98p */
+    { 0x40u, 0x41u, 0u }, /* UHD 24.00p CINEMA */
+    { 0x2Eu, 0x33u, 0u }, /* C4K 25p / 29.97p */
+    { 0x34u, 0x35u, 0u }, /* C4K 24.00p CINEMA */
+    { 0x4Eu, 0x4Du, 1u }, /* FHD 50p / 60p */
+    { 0x51u, 0x50u, 1u }, /* FHD 25p / 29.97p */
+    { 0x54u, 0x53u, 1u }, /* FHD 23.98p */
+    { 0x57u, 0x56u, 1u }, /* FHD 24.00p CINEMA */
+};
+
+/* Returns pair index (0..11) and sets *is_alli (0=LongG, 1=ALL-I), or -1 if active mode is 8-bit/other. */
+static int find_movie_10b_pair(uint16_t raw_q, int *is_alli) {
+    uint8_t code = (uint8_t)(raw_q & 0xFFu);
+    for (int i = 0; i < 12; i++) {
+        if (code == MOVIE_10B_PAIRS[i].longg) { *is_alli = 0; return i; }
+        if (code == MOVIE_10B_PAIRS[i].alli)  { *is_alli = 1; return i; }
+    }
+    *is_alli = 0;
+    return -1;
+}
+
+static const uint8_t STILL_QUAL_RING[5] = { 5u, 3u, 4u, 1u, 2u }; /* RAW, RAW+Fine, RAW+Std, Fine, Std */
+static int get_still_qual_idx(uint8_t q) {
+    if (q == 0u) q = 1u;
+    for (int i = 0; i < 5; i++) if (STILL_QUAL_RING[i] == q) return i;
     return 0;
 }
 
@@ -1576,8 +1629,43 @@ static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrin
         case ITEM_SENSOR_FMT:
             out->val_str  = get_aspect_label(0);
             out->step_idx = get_aspect_ring_idx();
-            out->step_cnt = 4;
+            out->step_cnt = get_aspect_ring_cnt();
             out->widget   = WIDGET_CRANS;
+            break;
+        case ITEM_REC_CODEC:
+            if (is_creative_video_mode()) {
+                uint16_t mq = ((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u);
+                int is_alli = 0;
+                int pidx = find_movie_10b_pair(mq, &is_alli);
+                if (pidx < 0) {
+                    out->val_str = "8-bit LongGOP";
+                    out->widget  = WIDGET_LOCKED;
+                } else {
+                    uint32_t mbps = MOVIE_10B_PAIRS[pidx].is_fhd
+                        ? (is_alli ? 200u : 100u)
+                        : (is_alli ? get_alli_mbps() : get_longg_mbps());
+                    const char *pfx = is_alli ? "ALL-I 10b " : "LongG 10b ";
+                    int p = 0;
+                    for (int i = 0; pfx[i]; i++) tmp[p++] = pfx[i];
+                    char nb[8];
+                    fmt_uint(mbps, nb);
+                    for (int i = 0; nb[i]; i++) tmp[p++] = nb[i];
+                    tmp[p++] = 'M'; tmp[p] = '\0';
+                    out->val_str  = tmp;
+                    out->step_idx = is_alli;
+                    out->step_cnt = 2;
+                    out->widget   = WIDGET_CRANS;
+                }
+            } else {
+                static const char *const SQ_LBLS[5] = {
+                    "RAW (14-bit)", "RAW + JPG Fine", "RAW + JPG Std", "JPG Fine", "JPG Std"
+                };
+                int qi = get_still_qual_idx(*(volatile uint8_t *)ADDR_STILL_QUAL);
+                out->val_str  = SQ_LBLS[qi];
+                out->step_idx = qi;
+                out->step_cnt = 5;
+                out->widget   = WIDGET_CRANS;
+            }
             break;
         case ITEM_HIRES_BURST: {
             uint8_t hm = (c->hires_burst_mode < HIRES_COUNT) ? c->hires_burst_mode : HIRES_OFF;
@@ -3124,6 +3212,35 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
             return fr ? "Carr" G_e_ac " 1:1 natif (2496" G_mul "2496) : 16:9 + 9:16 ou format carr" G_e_ac "."
                       : "Native 1:1 square (2496" G_mul "2496): square or dual 16:9+9:16.";
         }
+        case ITEM_REC_CODEC:
+            if (is_creative_video_mode()) {
+                uint16_t mq = ((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u);
+                int is_alli = 0;
+                int pidx = find_movie_10b_pair(mq, &is_alli);
+                if (pidx < 0)
+                    return fr ? "Mode 8-bit actif (50/60p ou MP4) : passez en 24/25p 10-bit pour ALL-I."
+                              : "8-bit mode active (50/60p or MP4): pick 24/25p 10-bit for ALL-I.";
+                return is_alli
+                    ? (fr ? "ALL-I 10-bit 4:2:2 : montage ultra-fluide, chaque image ind" G_e_ac "pendante."
+                          : "ALL-I 10-bit 4:2:2: silky editing, every frame intra-coded.")
+                    : (fr ? "LongGOP 10-bit 4:2:2 : m" G_e_cf "me qualit" G_e_ac " 10-bit, fichiers ~2x plus l" G_e_ac "gers."
+                          : "LongGOP 10-bit 4:2:2: same 10-bit color, ~2x smaller SD files.");
+            } else {
+                static const char *const T[5][2] = {
+                    { "Pure 14-bit .RW2 RAW: max grading latitude & High-Res Burst.",
+                      "RAW .RW2 pur (14-bit) : latitude max & id" G_e_ac "al Rafale High-Res." },
+                    { "14-bit .RW2 + Fine JPEG: instant preview & full RAW archive.",
+                      "RAW .RW2 + JPEG Fine : partage rapide + archive RAW compl" G_e_gr "te." },
+                    { "14-bit .RW2 + Standard JPEG: compact preview + RAW archive.",
+                      "RAW .RW2 + JPEG Std : aper" G_c_cd "u l" G_e_ac "ger + archive RAW compl" G_e_gr "te." },
+                    { "JPEG Fine only: ready to share, lightweight (no .RW2 file).",
+                      "JPEG Fine seul : l" G_e_ac "ger et pr" G_e_cf "t " G_a_gr " partager (sans fichier .RW2)." },
+                    { "JPEG Standard only: smallest file size (no .RW2 file).",
+                      "JPEG Standard seul : taille minimale sur carte SD (sans RAW)." }
+                };
+                int qi = get_still_qual_idx(*(volatile uint8_t *)ADDR_STILL_QUAL);
+                return T[qi][fr];
+            }
         case ITEM_HIRES_BURST: {
             static const char *const T[4][2] = {
                 { "Off: normal single shutter capture.",
@@ -3682,6 +3799,8 @@ static uint32_t compute_menu_state(volatile OsdCtrl *c) {
     h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_PEAK_LVL))     << 4;
     h ^= get_isp_organic_mode()                                    * 1597334677u;
     h ^= ((uint32_t)c->hires_burst_mode)                           * 2246822519u;
+    h ^= ((uint32_t)(*(volatile uint8_t *)ADDR_STILL_QUAL))        << 1;
+    h ^= ((uint32_t)((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u)) * 40503u;
     return h;
 }
 
@@ -4274,15 +4393,35 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
     switch (item_id) {
         /* --- TAB 1: SENSOR --- */
         case ITEM_SENSOR_FMT: {
-            uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
-            int wide_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
             static const uint16_t AR_VID[4]      = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
             static const uint16_t AR_PHO[4]      = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
-            static const uint16_t AR_PHO_WIDE[4] = { 0x0200u, 0x0100u, 0x0300u, 0x0400u };
-            const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_og ? AR_PHO_WIDE : AR_PHO);
-            int idx = wrap_ring(get_aspect_ring_idx(), delta, 4);
+            static const uint16_t AR_PHO_WIDE[3] = { 0x0200u, 0x0300u, 0x0400u };
+            int wide_pho = (!is_creative_video_mode() && is_photo_wide_3x2());
+            const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_pho ? AR_PHO_WIDE : AR_PHO);
+            int cnt = wide_pho ? 3 : 4;
+            int idx = wrap_ring(get_aspect_ring_idx(), delta, cnt);
             set_sensor_aspect_ratio(ring[idx]);
             get_hist()->og_pair_active = (idx == 0) ? 1u : 0u;
+            break;
+        }
+        case ITEM_REC_CODEC: {
+            if (is_creative_video_mode()) {
+                uint16_t mq = ((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u);
+                int is_alli = 0;
+                int pidx = find_movie_10b_pair(mq, &is_alli);
+                if (pidx >= 0) {
+                    uint16_t nxt = (uint16_t)((mq & 0x8000u)
+                        | (is_alli ? MOVIE_10B_PAIRS[pidx].longg : MOVIE_10B_PAIRS[pidx].alli));
+                    ((void (*)(uint32_t))FN_SET_MOVIE_QUAL)((uint32_t)nxt);
+                    notify_ui_refresh();
+                }
+            } else {
+                int qi = wrap_ring(get_still_qual_idx(*(volatile uint8_t *)ADDR_STILL_QUAL), delta, 5);
+                ((void (*)(uint32_t, uint32_t))FN_SET_STILL_QUAL)((uint32_t)STILL_QUAL_RING[qi], 1u);
+                ((void (*)(void))FN_RECALC_SETTINGS)();
+                ((void (*)(void))FN_LV_NOTIFY)();
+                notify_ui_refresh();
+            }
             break;
         }
         case ITEM_HIRES_BURST: {
@@ -4607,6 +4746,23 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
             get_hist()->og_pair_active = 1u;
             break;
         }
+        case ITEM_REC_CODEC:
+            if (is_creative_video_mode()) {
+                uint16_t mq = ((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u);
+                int is_alli = 0;
+                int pidx = find_movie_10b_pair(mq, &is_alli);
+                if (pidx >= 0 && is_alli) {
+                    uint16_t nxt = (uint16_t)((mq & 0x8000u) | MOVIE_10B_PAIRS[pidx].longg);
+                    ((void (*)(uint32_t))FN_SET_MOVIE_QUAL)((uint32_t)nxt);
+                    notify_ui_refresh();
+                }
+            } else {
+                ((void (*)(uint32_t, uint32_t))FN_SET_STILL_QUAL)(5u, 1u);
+                ((void (*)(void))FN_RECALC_SETTINGS)();
+                ((void (*)(void))FN_LV_NOTIFY)();
+                notify_ui_refresh();
+            }
+            break;
         case ITEM_HIRES_BURST:
             c->hires_burst_mode = HIRES_OFF;
             sync_hires_drive_mode(HIRES_OFF);

@@ -45,9 +45,9 @@
 #define NUM_LANGS  5u
 
 #define NUM_TABS   5u
-#define NUM_ITEMS  36u
+#define NUM_ITEMS  37u
 
-/* Item indices across the 5 scrollable Cinema tabs (7 + 8 + 8 + 6 + 7 = 36 controls) */
+/* Item indices across the 5 scrollable Cinema tabs (8 + 8 + 8 + 6 + 7 = 37 controls) */
 enum {
     /* Tab 0: 1. SENSOR (0..5) */
     ITEM_SENSOR_FMT  = 0,
@@ -95,7 +95,8 @@ enum {
     ITEM_AF_MODE     = 32,
     ITEM_USER_MODE   = 33,
     ITEM_ISP_ORGANIC = 34,
-    ITEM_HIRES_BURST = 35
+    ITEM_HIRES_BURST = 35,
+    ITEM_REC_CODEC   = 36
 };
 
 typedef struct {
@@ -440,6 +441,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "1-press fixed 6, 8 or 12-frame Open Gate .RW2 sequence for Handheld Super-Res.\n"
                 "Fuse on PC via tools/superres_rw2.py into 25.6 MP (1.5x) or 45.4 MP (2.0x) 16-bit TIFF."
             },
+            [ITEM_REC_CODEC] = {
+                "Codec / Quality",
+                "Switches 10-bit Video Codec (ALL-I <-> LongGOP) or Still Quality (RAW / RAW+JPG / JPG).\n"
+                "Tip: Keeps your active framerate (23.98/24/25p); double-click SET resets to default."
+            },
         },
     },
 
@@ -706,6 +712,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "S" G_e_ac "quence fixe 6, 8 ou 12 .RW2 Open Gate en un seul clic pour Super-R" G_e_ac "solution.\n"
                 "Fusionnez via tools/superres_rw2.py en TIFF 16 bits 25,6 MP ou 45,4 MP."
             },
+            [ITEM_REC_CODEC] = {
+                "Codec / Qualit" G_e_ac,
+                "Bascule le codec Vid" G_e_ac "o 10-bit (ALL-I <-> LongGOP) ou Photo (RAW / RAW+JPG / JPG).\n"
+                "Astuce : Conserve votre cadence (23.98/24/25p) ; double-clic SET r" G_e_ac "initialise."
+            },
         },
     },
 
@@ -962,6 +973,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "R" G_a_ac "faga High-Res",
                 "R" G_a_ac "faga fija de 6, 8 o 12 .RW2 Open Gate con un solo toque para Super-Res.\n"
                 "Apile con tools/superres_rw2.py a TIFF 16 bits de 25,6 MP o 45,4 MP."
+            },
+            [ITEM_REC_CODEC] = {
+                "C" G_o_ac "dec / Calidad",
+                "Cambia c" G_o_ac "dec de V" G_i_ac "deo 10-bit (ALL-I <-> LongGOP) o Foto (RAW / RAW+JPG / JPG).\n"
+                "Consejo: Mantiene el framerate activo; doble clic en SET restablece el valor."
             },
         },
     },
@@ -1220,6 +1236,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Feste 6-, 8- oder 12-Bild Open-Gate-.RW2-Serie per Einzeldruck f" G_u_um "r Super-Res.\n"
                 "Mit tools/superres_rw2.py zu 25,6 MP oder 45,4 MP 16-Bit-TIFF verrechnen."
             },
+            [ITEM_REC_CODEC] = {
+                "Codec / Qualit" G_a_um "t",
+                "Wechselt 10-Bit-Videocodec (ALL-I <-> LongGOP) oder Fotoqualit" G_a_um "t (RAW / JPG).\n"
+                "Tipp: Beh" G_a_um "lt die aktive Bildrate (23.98/24/25p); Doppelklick SET setzt zur" G_u_um "ck."
+            },
         },
     },
 
@@ -1476,6 +1497,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Raffica High-Res",
                 "Raffica fissa da 6, 8 o 12 .RW2 Open Gate con un solo tocco per Super-Res.\n"
                 "Unisci con tools/superres_rw2.py in TIFF 16 bit da 25,6 MP o 45,4 MP."
+            },
+            [ITEM_REC_CODEC] = {
+                "Codec / Qualit" G_a_gr,
+                "Cambia codec Video 10-bit (ALL-I <-> LongGOP) o qualit" G_a_gr " Foto (RAW / RAW+JPG / JPG).\n"
+                "Suggerimento: Mantiene il framerate attivo; doppio clic su SET ripristina."
             },
         },
     },
