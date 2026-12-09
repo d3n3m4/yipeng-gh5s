@@ -198,7 +198,7 @@
 #define FLAG_INFO_OPEN          (1u << 12)   /* Magic Lantern [DISP] Technical Info Card */
 #define FLAG_USER_PERSO         (1u << 13)   /* Operator Profile: 0=PUBLIC, 1=PERSONAL */
 
-/* Cinema & Anamorphic Frame Guides (15 modes; appended so saved YIPENG.CFG values keep their meaning) */
+/* Cinema, Open Gate & M43 Overscan Frame Guides (19 modes; appended so saved YIPENG.CFG keeps meaning) */
 #define MASK_OFF                0u
 #define MASK_XPAN_65_24         1u
 #define MASK_239_BLACK          2u
@@ -209,12 +209,16 @@
 #define MASK_GOLDEN_PHI         7u
 #define MASK_GRID_3X3           8u
 #define MASK_CENTER_CROSS       9u
-#define MASK_16_9               10u  /* 16:9 delivery lines inside 3:2 / Open Gate */
+#define MASK_16_9               10u  /* OG 16:9 full-width delivery lines inside 3:2 / Open Gate */
 #define MASK_4_5_VERT           11u  /* 4:5 portrait social cut */
 #define MASK_ANA_20X            12u  /* 2.0x Anamorphic -> 2.39:1 desqueeze target */
 #define MASK_ANA_15X            13u  /* 1.5x Anamorphic -> 2.39:1 desqueeze target */
 #define MASK_ANA_133X           14u  /* 1.33x Anamorphic -> 2.39:1 desqueeze target */
-#define MASK_COUNT              15u
+#define MASK_OG_4_3             15u  /* OG 4:3 full-height extraction inside 3:2 / Open Gate */
+#define MASK_M43_3_2            16u  /* M43 3:2 stock sensor-FOV overscan box (3840x2560 inside OG) */
+#define MASK_M43_4_3            17u  /* M43 4:3 4-sided safe overscan box (3413x2560 inside OG) */
+#define MASK_M43_16_9           18u  /* M43 16:9 stock UHD 4K sensor-FOV overscan box (3840x2160 inside OG) */
+#define MASK_COUNT              19u
 
 /* Hardware YUV False Color / B&W Viewfinder Modes */
 #define FC_OFF                  0u
@@ -1306,11 +1310,15 @@ static const char *get_mask_label(uint32_t m, const UiStrings *s) {
         case MASK_GOLDEN_PHI:    return s->mask_phi;
         case MASK_GRID_3X3:      return s->mask_grid3;
         case MASK_CENTER_CROSS:  return s->mask_cross;
-        case MASK_16_9:          return "16:9";
+        case MASK_16_9:          return "OG 16:9";
         case MASK_4_5_VERT:      return "4:5";
         case MASK_ANA_20X:       return "Ana 2.0\x87 2.39";
         case MASK_ANA_15X:       return "Ana 1.5\x87 2.39";
         case MASK_ANA_133X:      return "Ana 1.33\x87 2.39";
+        case MASK_OG_4_3:        return "OG 4:3";
+        case MASK_M43_3_2:       return "M43 3:2";
+        case MASK_M43_4_3:       return "M43 4:3";
+        case MASK_M43_16_9:      return "M43 16:9";
         default:                 return "OFF";
     }
 }
@@ -2088,6 +2096,67 @@ static void draw_vu_bar16(const Canvas *cv, int32_t x, int32_t y, uint32_t level
     }
 }
 
+typedef struct {
+    int32_t ix, iy, iw, ih;  /* Active image rect inside cv->w x cv->h */
+    uint32_t sw, sh;         /* Active physical IMX294 sensor readout (px) */
+} SensorCanvasGeom;
+
+static void get_active_sensor_geom(const Canvas *cv, SensorCanvasGeom *g) {
+    uint16_t ar  = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    int has_og   = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u);
+    int wide_og  = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
+
+    uint32_t sw = 3840u, sh = 2560u;
+    if (is_creative_video_mode()) {
+        if (ar == 0x0300u && has_og) {
+            sw = wide_og ? 4128u : 4080u;
+            sh = wide_og ? 2752u : 2768u;
+        } else if (ar == 0x0100u) {
+            sw = 3680u; sh = 2760u;
+        } else if (ar == 0x0300u) {
+            sw = 3840u; sh = 2160u;
+        } else if (ar == 0x0400u) {
+            sw = 2560u; sh = 2560u;
+        }
+    } else {
+        uint32_t pwh = *(volatile uint32_t *)ADDR_G_PHOTO_RAW_WH;
+        uint32_t pw  = pwh & 0xFFFFu;
+        uint32_t ph  = (pwh >> 16) & 0xFFFFu;
+        int has_p_og = (pwh != 0u && pwh != 0xFFFFFFFFu && pw >= 4000u && ph >= 2700u);
+        if (ar == 0x0100u) {
+            sw = has_p_og ? pw : 3680u;
+            sh = has_p_og ? ph : 2760u;
+        } else if (ar == 0x0200u) {
+            if (has_p_og && pw == 4128u && ph == 2752u) {
+                sw = 4128u; sh = 2752u;
+            } else {
+                sw = 3840u; sh = 2560u;
+            }
+        } else if (ar == 0x0300u) {
+            sw = 4016u; sh = 2256u;
+        } else if (ar == 0x0400u) {
+            sw = 2752u; sh = 2752u;
+        }
+    }
+
+    int32_t iw = cv->w;
+    int32_t ih = cv->h;
+    if ((uint32_t)cv->w * sh > (uint32_t)cv->h * sw) {
+        iw = (int32_t)div_u32((uint32_t)cv->h * sw + (sh >> 1), sh);
+        if (iw > cv->w) iw = cv->w;
+    } else if ((uint32_t)cv->h * sw > (uint32_t)cv->w * sh) {
+        ih = (int32_t)div_u32((uint32_t)cv->w * sh + (sw >> 1), sw);
+        if (ih > cv->h) ih = cv->h;
+    }
+    g->iw = iw;
+    g->ih = ih;
+    g->ix = (cv->w - iw) >> 1;
+    g->iy = (cv->h - ih) >> 1;
+    g->sw = sw;
+    g->sh = sh;
+}
+
 static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
     if (cropmask == MASK_239_LINES || cropmask == MASK_239_PLUS_9_16) {
         int32_t my = 112;
@@ -2133,11 +2202,67 @@ static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
         fill_rect(cv, 0, 200, cv->w, 1, COL_CROP);
         fill_rect(cv, 0, 400, cv->w, 1, COL_CROP);
     } else if (cropmask == MASK_16_9) {
-        /* 900 / (16/9) = 506.25 px -> 47 px above and below on the 900x600 canvas */
-        int32_t my = 47;
-        fill_rect(cv, 16, my, cv->w - 32, 2, COL_CROP);
-        fill_rect(cv, 16, cv->h - my - 2, cv->w - 32, 2, COL_CROP);
-        draw_text_right(cv, &FONT_SM, cv->w - 16, my + 10, "16:9", COL_CROP, 0u);
+        /* Full-width 16:9 extraction inside active 3:2 / Open Gate frame (900x506 -> my=47 on 900x600) */
+        SensorCanvasGeom g;
+        get_active_sensor_geom(cv, &g);
+        int32_t bh = (int32_t)div_u32((uint32_t)g.iw * 9u + 8u, 16u);
+        if (bh > g.ih) bh = g.ih;
+        int32_t by = g.iy + ((g.ih - bh) >> 1);
+        int32_t pad = (g.iw > 64) ? 16 : 0;
+        fill_rect(cv, g.ix + pad, by, g.iw - (pad << 1), 2, COL_CROP);
+        fill_rect(cv, g.ix + pad, by + bh - 2, g.iw - (pad << 1), 2, COL_CROP);
+        int32_t ly = (by + 12 < 58) ? 58 : (by + 12);
+        draw_text_right(cv, &FONT_SM, g.ix + g.iw - 16, ly, "OG 16:9", COL_CROP, 0u);
+    } else if (cropmask == MASK_OG_4_3) {
+        /* Full-height 4:3 extraction inside active 3:2 / Open Gate frame (800x600 -> gx=50 on 900x600) */
+        SensorCanvasGeom g;
+        get_active_sensor_geom(cv, &g);
+        int32_t bw = (int32_t)div_u32((uint32_t)g.ih * 4u + 1u, 3u);
+        if (bw > g.iw) bw = g.iw;
+        int32_t gx = g.ix + ((g.iw - bw) >> 1);
+        fill_rect(cv, gx, g.iy, 2, g.ih, COL_CROP);
+        fill_rect(cv, gx + bw - 2, g.iy, 2, g.ih, COL_CROP);
+        draw_text(cv, &FONT_SM, gx + 10, 58, "OG 4:3", COL_CROP, 0u);
+    } else if (cropmask == MASK_M43_3_2 || cropmask == MASK_M43_4_3 || cropmask == MASK_M43_16_9) {
+        /* Interior Sensor-FOV Overscan frames ("Surround View" inside Wide 4128x2752 / Full 4080x2768 OG):
+         *   M43 3:2  -> 3840x2560 (838x558 on 900x600 = +7.5% optical overscan on all 4 sides)
+         *   M43 4:3  -> 3413x2560 (744x558 on 900x600 = exact 4:3 safe box matching +7.5% V stab margin)
+         *   M43 16:9 -> 3840x2160 (838x472 on 900x600 = stock UHD 4K FOV with +7.5% H & +27.4% V overscan) */
+        SensorCanvasGeom g;
+        get_active_sensor_geom(cv, &g);
+        uint32_t tw = (cropmask == MASK_M43_4_3) ? 3413u : 3840u;
+        uint32_t th = (cropmask == MASK_M43_16_9) ? 2160u : 2560u;
+        const char *mlbl = (cropmask == MASK_M43_3_2) ? "M43 3:2"
+                         : ((cropmask == MASK_M43_4_3) ? "M43 4:3" : "M43 16:9");
+        int32_t bw = (int32_t)div_u32((uint32_t)g.iw * tw + (g.sw >> 1), g.sw);
+        int32_t bh = (int32_t)div_u32((uint32_t)g.ih * th + (g.sh >> 1), g.sh);
+        if (bw > g.iw || bh > g.ih) {
+            if ((uint32_t)g.iw * th > (uint32_t)g.ih * tw) {
+                bh = g.ih;
+                bw = (int32_t)div_u32((uint32_t)g.ih * tw + (th >> 1), th);
+            } else {
+                bw = g.iw;
+                bh = (int32_t)div_u32((uint32_t)g.iw * th + (tw >> 1), tw);
+            }
+        }
+        if (((g.iw - bw) & 1) != 0 && bw < g.iw) bw++;
+        if (((g.ih - bh) & 1) != 0 && bh < g.ih) bh++;
+        int32_t bx = g.ix + ((g.iw - bw) >> 1);
+        int32_t by = g.iy + ((g.ih - bh) >> 1);
+        draw_box(cv, bx, by, bw, bh, 2, COL_CROP);
+        if (bw > 40 && bh > 40) {
+            const int32_t tk = 16;
+            fill_rect(cv, bx,           by,           tk, 2, COL_AMBER);
+            fill_rect(cv, bx,           by,           2, tk, COL_AMBER);
+            fill_rect(cv, bx + bw - tk, by,           tk, 2, COL_AMBER);
+            fill_rect(cv, bx + bw - 2,  by,           2, tk, COL_AMBER);
+            fill_rect(cv, bx,           by + bh - 2,  tk, 2, COL_AMBER);
+            fill_rect(cv, bx,           by + bh - tk, 2, tk, COL_AMBER);
+            fill_rect(cv, bx + bw - tk, by + bh - 2,  tk, 2, COL_AMBER);
+            fill_rect(cv, bx + bw - 2,  by + bh - tk, 2, tk, COL_AMBER);
+        }
+        int32_t ly = (by + 14 < 58) ? 58 : (by + 14);
+        draw_text_right(cv, &FONT_SM, bx + bw - 10, ly, mlbl, COL_AMBER, 0u);
     } else if (cropmask == MASK_4_5_VERT) {
         /* 600 * 4/5 = 480 px wide -> 210 px left and right on the 900x600 canvas */
         int32_t gx = 210;
@@ -2154,33 +2279,19 @@ static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
     } else if (cropmask == MASK_ANA_20X || cropmask == MASK_ANA_15X || cropmask == MASK_ANA_133X) {
         /* Aspect-aware Anamorphic 2.39:1 extraction box inside active 3:2 / Open Gate / 4:3 / 16:9 / 1:1 frame:
          * Squeezed target aspect R_sq = 2.39 / S -> 1.195:1 (2.0x), 1.5933:1 (1.5x), 1.7925:1 (1.33x). */
-        uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
-        uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
-        int has_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u);
-        int32_t iw = cv->w, ih = cv->h;
-        if (ar == 0x0100u && is_creative_video_mode()) {
-            /* 4:3 Anamorphic pillarboxed inside 3:2 900x600 -> 800x600 */
-            iw = (int32_t)div_u32((uint32_t)cv->h * 4u, 3u);
-        } else if (ar == 0x0300u && !has_og) {
-            /* 16:9 letterboxed inside 900x600 -> 900x506 */
-            ih = (int32_t)div_u32((uint32_t)cv->w * 9u, 16u);
-        } else if (ar == 0x0400u) {
-            /* 1:1 pillarboxed inside 900x600 -> 600x600 */
-            iw = cv->h;
-        }
-        int32_t ix = (cv->w - iw) >> 1;
-        int32_t iy = (cv->h - ih) >> 1;
+        SensorCanvasGeom g;
+        get_active_sensor_geom(cv, &g);
         uint32_t r_num = (cropmask == MASK_ANA_20X) ? 1195u : ((cropmask == MASK_ANA_15X) ? 1593u : 1793u);
         const char *albl = (cropmask == MASK_ANA_20X) ? "ANA 2.0\x87 \x89 2.39"
                          : ((cropmask == MASK_ANA_15X) ? "ANA 1.5\x87 \x89 2.39" : "ANA 1.33\x87 \x89 2.39");
-        int32_t bw = iw, bh = ih;
-        if ((uint32_t)iw * 1000u > (uint32_t)ih * r_num) {
-            bw = (int32_t)div_u32((uint32_t)ih * r_num + 500u, 1000u);
+        int32_t bw = g.iw, bh = g.ih;
+        if ((uint32_t)g.iw * 1000u > (uint32_t)g.ih * r_num) {
+            bw = (int32_t)div_u32((uint32_t)g.ih * r_num + 500u, 1000u);
         } else {
-            bh = (int32_t)div_u32((uint32_t)iw * 1000u + (r_num >> 1), r_num);
+            bh = (int32_t)div_u32((uint32_t)g.iw * 1000u + (r_num >> 1), r_num);
         }
-        int32_t bx = ix + ((iw - bw) >> 1);
-        int32_t by = iy + ((ih - bh) >> 1);
+        int32_t bx = g.ix + ((g.iw - bw) >> 1);
+        int32_t by = g.iy + ((g.ih - bh) >> 1);
         draw_box(cv, bx, by, bw, bh, 2, COL_AMBER);
         draw_text_right(cv, &FONT_SM, bx + bw - 10, by + 16, albl, COL_AMBER, 0u);
     }
@@ -2850,7 +2961,7 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
         wrote = 1;
     }
 
-    if ((redraw_chrome || fc_active || wf_active) && c->cropmask != MASK_OFF) {
+    if ((from_flip || redraw_chrome || fc_active || wf_active) && c->cropmask != MASK_OFF) {
         draw_cropmasks(cv, c->cropmask);
         wrote = 1;
     }
@@ -3435,6 +3546,18 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
             uint32_t m = c->cropmask;
             if (m == MASK_OFF) return fr ? "Aucun guide de cadrage superpos" G_e_ac " sur le LiveView."
                                          : "No frame guide overlay on LiveView.";
+            if (m == MASK_M43_3_2)
+                return fr ? "Cadre Lumix 3:2 (3840" G_mul "2560) : +7,5% de marge optique 4 c" G_o_cf "t" G_e_ac "s !"
+                          : "Stock Lumix 3:2 (3840" G_mul "2560): +7.5% optical overscan all around!";
+            if (m == MASK_M43_4_3)
+                return fr ? "Cadre 4:3 int" G_e_ac "rieur (3413" G_mul "2560) : marge stab. 4 c" G_o_cf "t" G_e_ac "s."
+                          : "4-sided 4:3 safe box (3413" G_mul "2560) matching +7.5% V stab margin.";
+            if (m == MASK_M43_16_9)
+                return fr ? "Cadre UHD 16:9 (3840" G_mul "2160) : +7,5% H & +27% V d'overscan !"
+                          : "Stock UHD 16:9 (3840" G_mul "2160): +7.5% H & +27% V overscan!";
+            if (m == MASK_16_9 || m == MASK_OG_4_3)
+                return fr ? "D" G_e_ac "coupe plein bord (100% largeur/hauteur) dans l'Open Gate."
+                          : "Full-extent 16:9 or 4:3 extraction inside Open Gate.";
             if (m == MASK_ANA_20X || m == MASK_ANA_15X || m == MASK_ANA_133X)
                 return fr ? "Cadre 2.39:1 calcul" G_e_ac " pour ton objectif anamorphique."
                           : "2.39:1 target frame for your anamorphic squeeze ratio.";
@@ -3916,7 +4039,7 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
                         c->fc_dirty = 2u;
                     }
                 }
-                if (c->cropmask != MASK_OFF && (is_vid_lv || is_rec || iid == ITEM_CROPMASK)) {
+                if (c->cropmask != MASK_OFF && (is_any_lv || is_rec || iid == ITEM_CROPMASK)) {
                     draw_cropmasks(cv, c->cropmask);
                 }
                 if (!fc_on && c->cropmask != MASK_239_BLACK && c->cropmask != MASK_XPAN_65_24
@@ -4001,6 +4124,16 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
         if (is_vid_lv || is_rec) {
             const UiStrings *s = &UI_LANGS[get_lang_idx(c)];
             if (draw_liveview_overlays(cv, c, s, fb, is_rec, force_full || just_closed, from_flip)) {
+                drew = 1;
+            }
+        } else if (is_any_lv && c->cropmask != MASK_OFF) {
+            uint32_t phash = (c->cropmask << 16)
+                           ^ ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO))
+                           ^ 0x50484F54u;
+            if (from_flip || force_full || just_closed || fb != c->last_hud_fb || phash != c->last_hud_hash) {
+                draw_cropmasks(cv, c->cropmask);
+                c->last_hud_fb = fb;
+                c->last_hud_hash = phash;
                 drew = 1;
             }
         }
