@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://d3n3m4.github.io/yipeng-gh5s/sitemap.xml
