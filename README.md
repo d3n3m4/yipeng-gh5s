@@ -152,6 +152,18 @@ python3 tools/persistent_flasher.py --uninstall --confirm-flash
 
 ---
 
+## Roadmap & Other Lumix Cameras
+
+Yi Peng is — and will always remain — **100% free and open-source (MIT)**, with zero paywalled features.
+
+* **GH5S Internal RAW Video (Active R&D):** Phase-1 tooling is already live in this repository (`tools/raw_video_probe.py` for flash-safe Venus Engine 10 Bayer/`CMP` DMA inspection & Dual-UHS-II `bench-sd`, and `tools/ypr2dng.py` for offline `.YPR`/`.RW2` → 16-bit Bayer **CinemaDNG 1.4** conversion in `NOCMP` 12/14-bit and lossless Panasonic `CMP` v4/v5 for DaVinci Resolve). Phase-2 research is actively exploring continuous internal RAW recording (12-bit / lossless `CMP` v4/v5) to **Dual UHS-II SD** or the camera's free **`1.74 GiB` `Pool #1` DRAM** burst buffer — targeting **Full-Width `3:2` Open Gate (`4128×2752 @ 23.976p`)**, **`16:9` UHD**, and **`2.39:1` scope** crops depending on sustained UHS-II throughput.
+* **Next Planned Body — Panasonic Lumix S5IIX (`Yi Peng OS`):** Bringing Yi Peng OS to the **Lumix S5IIX** is the next personal hardware target once GH5S v5.x / RAW R&D settles.
+* **Supporting Other Lumix Bodies (GH5, GH5 II, G9, BGH1, S5, S1H…):** Every firmware port is tested and qualified on real hardware — nothing is shipped blind without a physical body on the bench. Because I don't own other Lumix models, there are two completely optional ways to help expand support:
+  * **Community contributors & testers:** If you own another Lumix body and want to collaborate on firmware analysis, testing, or lending a spare body, feel free to open a GitHub Issue.
+  * **Voluntary support:** If Yi Peng is useful to you and you want to help fund R&D time — and eventually used Lumix bodies to port Yi Peng to — you can optionally chip in on **[Ko-fi](https://ko-fi.com/denema)** or **[Patreon](https://www.patreon.com/cw/d3n3m4)**. Zero obligation, pure open-source sharing.
+
+---
+
 ## Disclaimer & License
 
 Yi Peng is an independent open-source project unaffiliated with Panasonic. LUMIX and GH5S are trademarks of Panasonic Holdings Corporation. This repository contains **zero** Panasonic firmware binaries, decrypted partitions, or cryptographic keys.
