@@ -69,32 +69,32 @@ class PatchSet:
     patches: list[HalfwordPatch] = field(default_factory=list)
     _seen: set[int] = field(default_factory=set, repr=False)
 
-    def add_u16(self, addr: int, old_u16: int, new_u16: int, desc: str, module: str) -> None:
+    def add_u16(self, addr: int, old_u16: int, new_u16: int, desc: str, module: str, keep_noop: bool = False) -> None:
         assert addr % 2 == 0, f"Unaligned VA 0x{addr:08x} ({desc})"
         assert addr != SD_ROLLBACK_FLAG_VA, "SD rollback flag must be added explicitly by UPD builder only"
-        if old_u16 == new_u16:
+        if not keep_noop and old_u16 == new_u16:
             return
         assert addr not in self._seen, f"Patch collision @ 0x{addr:08x} ({desc})"
         self._seen.add(addr)
         self.patches.append(HalfwordPatch(addr, old_u16 & 0xFFFF, new_u16 & 0xFFFF, desc, module))
 
-    def add_bytes(self, addr: int, old_b: bytes, new_b: bytes, desc: str, module: str) -> None:
+    def add_bytes(self, addr: int, old_b: bytes, new_b: bytes, desc: str, module: str, keep_noop: bool = False) -> None:
         assert len(old_b) == len(new_b) and len(old_b) % 2 == 0, f"Bad length for {desc}"
         for off in range(0, len(old_b), 2):
             o = struct.unpack_from("<H", old_b, off)[0]
             n = struct.unpack_from("<H", new_b, off)[0]
-            self.add_u16(addr + off, o, n, desc, module)
+            self.add_u16(addr + off, o, n, desc, module, keep_noop=keep_noop)
 
     def add_u32(self, addr: int, old_v: int, new_v: int, desc: str, module: str) -> None:
         self.add_bytes(addr, struct.pack("<I", old_v & 0xFFFFFFFF), struct.pack("<I", new_v & 0xFFFFFFFF), desc, module)
 
     def add_cave_bytes(self, addr: int, payload: bytes, desc: str, module: str) -> None:
-        """Write payload into verified 0xFF cave padding."""
+        """Write payload into verified 0xFF cave padding (emits 0xFFFF halfwords too so --ram-hotswap overwrites stale RAM)."""
         assert len(payload) % 2 == 0, f"Cave payload must be halfword-aligned ({desc})"
         in_prog = PROG_CAVE_BASE <= addr and addr + len(payload) <= PROG_CAVE_END
         in_pb2 = PB2_CAVE_BASE <= addr and addr + len(payload) <= PB2_CAVE_END
         assert in_prog or in_pb2, f"Cave write 0x{addr:08x}..0x{addr+len(payload):08x} outside reserved cave!"
-        self.add_bytes(addr, b"\xFF" * len(payload), payload, desc, module)
+        self.add_bytes(addr, b"\xFF" * len(payload), payload, desc, module, keep_noop=True)
 
     def verify_against_stock(self, stock_prog: bytes, stock_pb2: bytes) -> None:
         """Verify EVERY patch matches the exact expected stock V2.5 bytes before touching RAM or flash."""
