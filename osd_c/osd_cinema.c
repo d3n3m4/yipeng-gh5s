@@ -2356,6 +2356,34 @@ static int get_live_pic_plane(LiveYPlane *out) {
     return 0;
 }
 
+/* Returns 1 iff at least one VOU0 LCD/EVF LiveView picture plane (selPlane 2 or 3) is active & unmuted.
+ * Drops to 0 during LUMIX power-off splash, sleep, and LCD blackout so OSD markers/HUD never linger. */
+static int is_live_pic_visible(void) {
+    LiveYPlane tmp;
+    return get_live_pic_plane(&tmp);
+}
+
+/* Detects full-screen opaque Panasonic GFX screens (LUMIX power-off logo, boot splash, black Info
+ * display, modal dialogs) by probing 6 points inside the central y=[3/8..5/8] band that is ALWAYS
+ * transparent in LiveView (even with XPan 65:24 / 2.39:1 letterbox bars active!). */
+static int is_opaque_stock_screen(const Canvas *cv) {
+    int32_t w = cv->w, h = cv->h;
+    if (w < 320 || h < 200) return 0;
+    int32_t qx = w >> 2, rx = (w * 3) >> 2;
+    int32_t y1 = (h * 3) >> 3, y2 = (h * 5) >> 3;
+    int32_t pts[6][2] = {
+        { 12, y1 }, { w - 13, y1 },
+        { 12, y2 }, { w - 13, y2 },
+        { qx, y1 }, { rx, y2 }
+    };
+    int opaque = 0;
+    for (int i = 0; i < 6; i++) {
+        uint32_t px = ((const volatile uint32_t *)(cv->base + pts[i][1] * cv->stride))[pts[i][0]];
+        if ((px & 0xFFu) >= 0xE0u) opaque++;
+    }
+    return (opaque >= 5);
+}
+
 static inline uint32_t y_to_ire(uint8_t y, int full_scale) {
     uint32_t ire;
     if (full_scale) {
@@ -3989,7 +4017,7 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
     int is_vid_lv = is_video_liveview_screen(scr);
     int is_rec    = is_movie_recording();
 
-    if ((c->flags & FLAG_MENU_OPEN) && scr >= 0x3000u) {
+    if ((c->flags & FLAG_MENU_OPEN) && (scr < 0x1000u || scr >= 0x3000u)) {
         c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
     }
 
@@ -4121,12 +4149,13 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
             just_closed = 1;
         }
 
-        if (is_vid_lv || is_rec) {
+        int live_ok = is_any_lv && (is_rec || (is_live_pic_visible() && !is_opaque_stock_screen(cv)));
+        if (live_ok && (is_vid_lv || is_rec)) {
             const UiStrings *s = &UI_LANGS[get_lang_idx(c)];
             if (draw_liveview_overlays(cv, c, s, fb, is_rec, force_full || just_closed, from_flip)) {
                 drew = 1;
             }
-        } else if (is_any_lv && c->cropmask != MASK_OFF) {
+        } else if (live_ok && c->cropmask != MASK_OFF) {
             uint32_t phash = (c->cropmask << 16)
                            ^ ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO))
                            ^ 0x50484F54u;
@@ -4136,6 +4165,16 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
                 c->last_hud_hash = phash;
                 drew = 1;
             }
+        } else {
+            /* Left LiveView or entered LUMIX shutdown/opaque screen: never paint overlays; if we
+             * still own an unflipped transparent front-buffer, wipe our stale marker cleanly. */
+            if (!from_flip && c->last_hud_fb == fb && (!is_opaque_stock_screen(cv) || c->fc_dirty > 0u)) {
+                fill_rect(cv, 0, 0, cv->w, cv->h, 0x00000000u);
+                drew = 1;
+            }
+            c->last_hud_fb   = 0u;
+            c->last_hud_hash = 0u;
+            c->fc_dirty      = 0u;
         }
         return drew;
     }
@@ -4165,8 +4204,20 @@ static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t
     int menu_open = (c->flags & FLAG_MENU_OPEN) != 0u;
     if (scr != (uint16_t)c->last_ui_screen) {
         c->last_ui_screen = scr;
+        if (!from_flip && !menu_open && c->last_hud_fb == fb && !is_movie_recording()
+            && (scr < 0x1000u || scr >= 0x3000u || !is_live_pic_visible())) {
+            Canvas cv_clr;
+            cv_clr.base   = (uint8_t *)(fb | 0x80000000u);
+            cv_clr.w      = (int32_t)w;
+            cv_clr.h      = (int32_t)h;
+            cv_clr.stride = (int32_t)st;
+            if (!is_opaque_stock_screen(&cv_clr) || c->fc_dirty > 0u) {
+                fill_rect(&cv_clr, 0, 0, cv_clr.w, cv_clr.h, 0x00000000u);
+            }
+        }
         c->last_hud_fb = 0u;
-        if (menu_open && scr >= 0x3000u) {
+        c->fc_dirty    = 0u;
+        if (menu_open && (scr < 0x1000u || scr >= 0x3000u)) {
             c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
             c->last_menu_fb = 0u;
             c->clear_pending_fb = 0u;
@@ -4177,7 +4228,7 @@ static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t
             c->ui_settle = 12u;
             return;
         }
-        /* While Yi Peng menu is open (scr < 0x3000), NEVER skip painting during ISP commits -> ZERO strobe! */
+        /* While Yi Peng menu is open (0x1000..0x2FFF), NEVER skip painting during ISP commits -> ZERO strobe! */
     }
     if (!menu_open && c->ui_settle > 0u) {
         if (from_flip) c->ui_settle--;
@@ -5122,6 +5173,36 @@ static inline int is_vou0_idle(volatile OsdCtrl *c) {
         && (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u);
 }
 
+/* Immediately wipes any stale LiveView marker/HUD we painted onto the currently displayed GFX
+ * front-buffer when LiveView stops (LUMIX shutdown screen, sleep, Playback/Menu) without ever
+ * touching an opaque stock Panasonic screen (LUMIX logo, Info screen, Menu). */
+static void clear_stale_overlay_fb(volatile OsdCtrl *c) {
+    if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY != 0u) return;
+    if (!try_lock_task_ctx(c)) return;
+    if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u) {
+        uint32_t fb = (*(volatile uint32_t *)ADDR_VOU0_GFX_FB) & 0x7FFFFFFFu;
+        uint32_t w  = *(volatile uint32_t *)ADDR_VOU0_GFX_W;
+        uint32_t h  = *(volatile uint32_t *)ADDR_VOU0_GFX_H;
+        uint32_t st = *(volatile uint32_t *)ADDR_VOU0_GFX_STRIDE;
+        if (st < 2560u || st > 8192u) st = c->last_stride ? c->last_stride : 5120u;
+        if (fb == c->last_hud_fb && fb >= 0x0A000000u && fb < 0x10000000u
+            && w >= 320u && w <= 1920u && h >= 200u && h <= 1200u && st >= (w << 2)) {
+            Canvas cv;
+            cv.base   = (uint8_t *)(fb | 0x80000000u);
+            cv.w      = (int32_t)w;
+            cv.h      = (int32_t)h;
+            cv.stride = (int32_t)st;
+            if (!is_opaque_stock_screen(&cv) || c->fc_dirty > 0u) {
+                fill_rect(&cv, 0, 0, cv.w, cv.h, 0x00000000u);
+            }
+        }
+        c->last_hud_fb   = 0u;
+        c->last_hud_hash = 0u;
+        c->fc_dirty      = 0u;
+    }
+    unlock_task_ctx(c);
+}
+
 static inline void draw_front_if_vou0_idle(volatile OsdCtrl *c, int force_full) {
     if (c->ui_settle > 0u) return;
     if (!is_vou0_idle(c)) return;
@@ -5246,11 +5327,18 @@ int osd_key_hook_impl(UiMsg *msg) {
             }
         }
         uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+        if (!(c->flags & FLAG_MENU_OPEN) && c->last_hud_fb != 0u && !is_movie_recording()) {
+            int lv_gone = (!is_live_pic_visible()) || (scr < 0x1000u) || (scr >= 0x3000u)
+                       || (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u);
+            if (lv_gone) {
+                clear_stale_overlay_fb(c);
+            }
+        }
         if (scr != (uint16_t)c->last_ui_screen) {
             c->last_ui_screen = scr;
             c->last_hud_fb = 0u;
             hh->fn4_hold = 0u;
-            if ((c->flags & FLAG_MENU_OPEN) && scr >= 0x3000u) {
+            if ((c->flags & FLAG_MENU_OPEN) && (scr < 0x1000u || scr >= 0x3000u)) {
                 c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
                 c->last_menu_fb = 0u;
                 c->clear_pending_fb = 0u;
