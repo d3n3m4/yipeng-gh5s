@@ -55,6 +55,7 @@
 #define ADDR_VOU0_GFX_W         0x081B9548u  /* u32: 900 */
 #define ADDR_VOU0_GFX_H         0x081B954Cu  /* u32: 600 */
 #define ADDR_VOU0_GFX_DIRTY     0x081BB344u  /* u32: [0x081B93DC + 0x1F68] 1 while flip awaits VSync */
+#define ADDR_VOU0_LCD_VIS       0x0819D6DCu  /* u8:  ROM 0x0633104E latched VOU0 LCD/EVF vis mask (b7=en,b4=P2,b5=P3) */
 #define ADDR_VOU0_PIC_PLANE2    0x082D46FCu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=2) */
 #define ADDR_VOU0_PIC_PLANE3    0x082D474Cu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=3) */
 #define ADDR_DRIVE_STATE_W      0x08361B50u  /* u32: [0x08361B20+0x30] bits[7:4] = Drive Dial (0=Burst,2=Single) */
@@ -2315,14 +2316,26 @@ typedef struct {
     uint32_t y_off;
 } LiveYPlane;
 
+/* Returns 1 iff VOU0 LCD/EVF master output (bit 7) AND at least one LiveView video plane
+ * (bit 4 = selPlane 2 or bit 5 = selPlane 3) are enabled in the hardware visibility mask
+ * latched by ApplyVisibility (ROM 0x06330FB0 -> 0x0819D6DC). Drops to 0 on LUMIX power-off,
+ * LCD blackout, sleep, and USB Service Mode while staying 1 in active Photo/Video LiveView. */
+static inline int is_vou0_pic_visible(void) {
+    uint8_t vis = *(volatile uint8_t *)ADDR_VOU0_LCD_VIS;
+    return ((vis & 0x80u) != 0u) && ((vis & 0x30u) != 0u);
+}
+
 static int get_live_pic_plane(LiveYPlane *out) {
+    uint8_t vis = *(volatile uint8_t *)ADDR_VOU0_LCD_VIS;
+    if ((vis & 0x80u) == 0u) return 0;
     static const uint32_t PLANE_ADDRS[2] = {
         ADDR_VOU0_PIC_PLANE2 | 0x80000000u,
         ADDR_VOU0_PIC_PLANE3 | 0x80000000u
     };
     for (int i = 0; i < 2; i++) {
+        if ((vis & ((i == 0) ? 0x10u : 0x20u)) == 0u) continue; /* Plane must be visible in VOU0 */
         const volatile uint32_t *p = (const volatile uint32_t *)PLANE_ADDRS[i];
-        if (p[0] != 0u || p[14] != 0u) continue; /* Must be LCD/EVF (0) and unmuted (0) */
+        if (p[0] != 0u) continue; /* Must be LCD/EVF (output 0); note p[14] is YUV buffer-mode flag (=1 in LiveView!) */
         uint32_t y_raw = (p[16] != 0u) ? p[16] : p[2];
         uint32_t y_phys = y_raw & 0x7FFFFFFFu;
         uint32_t w = p[8];
@@ -4143,9 +4156,10 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
         }
 
         int opaque   = is_opaque_stock_screen(cv);
+        int pic_vis  = is_vou0_pic_visible();
         int rec_ok   = is_rec && (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE != 2u)
                     && (scr >= 0x1000u && scr < 0x3000u) && !opaque;
-        int live_ok  = rec_ok || (is_any_lv && !opaque);
+        int live_ok  = rec_ok || (is_any_lv && pic_vis && !opaque);
         if (live_ok && (is_vid_lv || is_rec)) {
             const UiStrings *s = &UI_LANGS[get_lang_idx(c)];
             if (draw_liveview_overlays(cv, c, s, fb, is_rec, force_full || just_closed, from_flip)) {
@@ -4201,7 +4215,7 @@ static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t
     if (scr != (uint16_t)c->last_ui_screen) {
         c->last_ui_screen = scr;
         if (!from_flip && !menu_open && c->last_hud_fb == fb && !is_movie_recording()
-            && (scr < 0x1000u || scr >= 0x3000u)) {
+            && (scr < 0x1000u || scr >= 0x3000u || !is_vou0_pic_visible())) {
             Canvas cv_clr;
             cv_clr.base   = (uint8_t *)(fb | 0x80000000u);
             cv_clr.w      = (int32_t)w;
@@ -5324,7 +5338,7 @@ int osd_key_hook_impl(UiMsg *msg) {
         }
         uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
         if (!(c->flags & FLAG_MENU_OPEN) && c->last_hud_fb != 0u && !is_movie_recording()) {
-            int lv_gone = (scr < 0x1000u) || (scr >= 0x3000u)
+            int lv_gone = (!is_vou0_pic_visible()) || (scr < 0x1000u) || (scr >= 0x3000u)
                        || (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u);
             if (lv_gone) {
                 clear_stale_overlay_fb(c);
