@@ -569,6 +569,16 @@
     <div id="progLabel" class="progress-label">Ready. Connect your GH5S in USB Service Mode to begin.</div>
   </section>
 
+  <!-- STEP 4 -->
+  <section class="card">
+    <h2>4. Quick Start on Camera <span class="sub">Open Gate Video · Yi Peng Cinema OS</span></h2>
+    <ol class="steps">
+      <li>Unplug USB and turn the physical <strong>Mode Dial</strong> to <strong>Creative Video (<span class="kbd">🎥M</span>)</strong>. <em>(Pressing Record from Photo modes <span class="kbd">P/A/S/M</span> starts stock 16:9 video instead of Open Gate.)</em></li>
+      <li>In Panasonic's <strong>Motion Picture → Rec Quality</strong> menu, select a <strong>10-bit 4:2:2 4K Anamorphic (<span class="kbd">4K/A</span>)</strong> mode at <strong>23.98p</strong>, <strong>24.00p</strong>, or <strong>25.00p</strong> (<code>MOV</code> or <code>MP4 LPCM</code>). Standard 4K 16:9, C4K, FHD, 8-bit 50/60p, and 29.97p stay stock for H.264 L5.1 safety.</li>
+      <li>Press <span class="kbd">Fn4</span> (Delete / Trash) in LiveView to open <strong>Yi Peng Cinema OS</strong> → <strong>1. SENSOR → Sensor Format</strong> to switch live between <strong>Open Gate</strong> (<code>16:9</code> slot), <strong>3:2 MFT</strong>, <strong>4:3 Ana</strong>, and <strong>1:1</strong>, or <strong>3. ASSIST → Cinema Guides</strong> for framing overlays.</li>
+    </ol>
+  </section>
+
   <!-- LOG -->
   <section class="card">
     <h2>Live Activity Log <span class="sub"><a href="#" id="btnClearLog">Clear</a></span></h2>
@@ -1705,11 +1715,19 @@
         throw new Error(`Post-apply hook mismatch @ ${hex(p.addr)}: cached=${hex(gc, 4)} uncached=${hex(gu, 4)} exp=${hex(target, 4)}`);
       }
     }
-    const uncAddrs = passive.map((p) => (p.addr | 0x80000000) >>> 0);
+    // Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7, OsdHist 0x06AC7C00..0x06AC7DFF)
+    // which Yi Peng Cinema OS initializes on the very first 60Hz VSync flip after hooks are enabled.
+    const verifyPassive = isRestore
+      ? passive
+      : passive.filter((p) => !(
+          (p.addr >= 0x06AA5F00 && p.addr < 0x06AA5FF8) ||
+          (p.addr >= 0x06AC7C00 && p.addr < 0x06AC7E00)
+        ));
+    const uncAddrs = verifyPassive.map((p) => (p.addr | 0x80000000) >>> 0);
     const liveUnc = await cam.readManyU16(uncAddrs, (done, total) => {
       setProgress(86 + Math.round((done / total) * 14), `Verifying uncached DRAM (${done}/${total} pages)…`);
     });
-    for (const p of passive) {
+    for (const p of verifyPassive) {
       const target = isRestore ? p.old : p.val;
       const gu = liveUnc.get((p.addr | 0x80000000) >>> 0);
       if (gu !== target) {
@@ -1724,7 +1742,7 @@
     );
     log(
       `VERIFIED 100% (${hooks.length}/${hooks.length} hooks cached==uncached, ` +
-      `${passive.length}/${passive.length} passive DRAM halfwords) in ${totalSec}s!`,
+      `${verifyPassive.length}/${verifyPassive.length} passive DRAM halfwords) in ${totalSec}s!`,
       "log-ok"
     );
     await checkCompatibility();
