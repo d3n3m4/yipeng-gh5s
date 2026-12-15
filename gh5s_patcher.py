@@ -173,7 +173,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     feat.add_argument("--no-video-menu-aspect", action="store_true", help="Do not add Aspect Ratio directly into the Motion Picture menu tab")
     feat.add_argument("--enable-1x1", action="store_true", help="Enable 1:1 Square (2496x2496) when Aspect Ratio == 1:1")
     feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.2%% of 4096x2778 (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
-    feat.add_argument("--wide-open-gate", action="store_true", help="Full-Width 3:2 Open Gate across 4176-col IMX294 bus: 4128x2752 -> 3744x2496 3:2 10-bit 4:2:2 video (+ 4128x2752 11.36 MP 3:2 RAW when paired with --photo-full-raw)")
+    feat.add_argument("--wide-open-gate", action="store_true", help="Wide 3:2 Open Gate: 4080x2720 -> 3744x2496 3:2 10-bit 4:2:2 video (LDC-safe margin; + 4128x2752 11.36 MP 3:2 RAW when paired with --photo-full-raw)")
     feat.add_argument("--photo-3x2-og", action="store_true", help="Also override Still Photo 3:2 slot (3840x2560) to Full-Width 3:2 Open Gate RAW (4128x2752, 11.36 MP)")
     feat.add_argument("--allow-2997p", action="store_true", help="[Experimental] Enable 3744x2496 on 29.97p (exceeds H.264 L5.1)")
     feat.add_argument("--lpcm24-menu", action="store_true", help="Native 16-bit / 24-bit LPCM toggle via unlocked XLR Mic Adaptor menu")

@@ -25,21 +25,21 @@ Unlike standard 4:3 Micro Four Thirds sensors (`17.3 × 13.0 mm` = `225 mm²`), 
 
 ### 10-bit 4:2:2 Video Modes (`23.98p / 24.00p / 25.00p` in 4K/A)
 
-| Aspect Slot | Encoded Video | Sensor Readout | Ratio | Active Area & Optical Notes |
-|---|---|---|---|---|
-| **Open Gate** (`16:9` slot, default) | **`3680 × 2496`** | **`4080 × 2768`** | `1.474:1` | **`242 mm²` (99.3% of 4096 env)** — `+7.6%` larger than standard MFT 4:3 Open Gate |
-| **Full-Width `3:2` Open Gate** (`16:9` slot + `--wide-open-gate`) | **`3744 × 2496`** | **`4128 × 2752`** | **`1.500:1`** | **`243.5 mm²` (full width)** — unlocks lateral IMX294 columns (`34..4161`), exact `3:2` homothetic scaling to `99.0%` of H.264 L5.1 |
-| **`3:2` MFT** (`3:2` slot) | **`3744 × 2496`** | `3840 × 2560` | `1.500:1` | `211 mm²` — widest `3:2` strictly inside the standard MFT image circle (0% corner vignette) |
-| **`4:3` Anamorphic** (`4:3` slot) | **`3328 × 2496`** *(stock)* | `3680 × 2760` | `1.333:1` | `218 mm²` — native 4:3 anamorphic capture |
-| **`1:1` Square** (`1:1` slot) | **`2496 × 2496`** | `2752 × 2752` | `1.000:1` | `162 mm²` — native 1:1 square capture |
+| Aspect Slot | Encoded Video | Sensor Readout | Ratio | FF Crop (Diag.) | Active Area & Optical Notes |
+|---|---|---|---|---|---|
+| **Open Gate** (`16:9` slot, default) | **`3680 × 2496`** | **`4080 × 2768`** | `1.474:1` | **`1.90×`** *(stock `2.02×`)* | **`242 mm²` (99.3% of 4096 env)** — `+7.6%` larger than standard MFT 4:3 Open Gate |
+| **Wide `3:2` Open Gate** (`16:9` slot + `--wide-open-gate`) | **`3744 × 2496`** | **`4080 × 2720`** | **`1.500:1`** | **`1.91×`** *(12 mm = 22.9 mm FF)* | **`238 mm²` (LDC-safe full width)** — exact `3:2` homothetic scaling to `99.0%` of H.264 L5.1 |
+| **`3:2` MFT** (`3:2` slot) | **`3744 × 2496`** | `3840 × 2560` | `1.500:1` | `2.02×` | `211 mm²` — widest `3:2` strictly inside the standard MFT image circle (0% corner vignette) |
+| **`4:3` Anamorphic** (`4:3` slot) | **`3328 × 2496`** *(stock)* | `3680 × 2760` | `1.333:1` | `2.03×` | `218 mm²` — native 4:3 anamorphic capture |
+| **`1:1` Square** (`1:1` slot) | **`2496 × 2496`** | `2752 × 2752` | `1.000:1` | `2.40×` | `162 mm²` — native 1:1 square capture |
 
 ### Still Photo 14-bit / 12-bit `.RW2` Modes (`--photo-full-raw`)
 
-| Profile | `.RW2` Active Dimensions | Resolution | Aspect Ratio | Slot Mapping |
-|---|---|---|---|---|
-| **`4080x2768`** *(default)* | **`4080 × 2768`** | **`11.29 MP`** | `1.474:1` | `4:3` Still Photo slot (`RAW` & `RAW+JPEG`) |
-| **`4128x2752`** *(`--wide-open-gate` / `--photo-3x2-og`)* | **`4128 × 2752`** | **`11.36 MP`** | **`1.500:1` (`3:2`)** | `4:3` slot, plus `3:2` Still Photo slot when `--photo-3x2-og` is enabled |
-| **`4144x2768`** *(max silicon)* | **`4144 × 2768`** | **`11.47 MP`** | `1.497:1` | `4:3` Still Photo slot (maximum 4176-bus horizontal readout) |
+| Profile | `.RW2` Active Dimensions | Resolution | Aspect Ratio | FF Crop (Diag.) | Slot Mapping |
+|---|---|---|---|---|---|
+| **`4080x2768`** *(default)* | **`4080 × 2768`** | **`11.29 MP`** | `1.474:1` | **`1.90×`** | `4:3` Still Photo slot (`RAW` & `RAW+JPEG`) |
+| **`4128x2752`** *(`--wide-open-gate` / `--photo-3x2-og`)* | **`4128 × 2752`** | **`11.36 MP`** | **`1.500:1` (`3:2`)** | **`1.88×`** *(12 mm = 22.6 mm FF)* | `4:3` slot, plus `3:2` Still Photo slot when `--photo-3x2-og` is enabled |
+| **`4144x2768`** *(max silicon)* | **`4144 × 2768`** | **`11.47 MP`** | `1.497:1` | **`1.87×`** | `4:3` Still Photo slot (maximum 4176-bus horizontal readout) |
 
 * **Handheld `25.6 MP` / `45.4 MP` Photo Super-Resolution (`1-Press High-Res Burst` + `tools/superres_rw2.py`):** Enable **`1. SENSOR → High-Res Burst`** (`6 / 8 / 12 RAW`): a single shutter click lets shot #1 fire natively (zero Drive Dial change, zero LiveView crop jump) and automatically schedules `N - 1` discrete `30 ms` shutter taps tracked against the hardware shot counter (`0x081AC706`). Because the GH5S has a rigid non-IBIS cinema sensor mount, natural handheld micro-tremor provides sub-pixel dither: `python3 tools/superres_rw2.py <DCIM_folder_or_RW2s> -o out_16bit.tiff --scale 1.5` (or `--scale 2.0`) crops each `.RW2` to its exact active `SensorBorders`, aligns tiles via sub-pixel FFT phase correlation with motion-robustness de-ghosting, and outputs a **`25.6 MP` (`6192×4128`)** or **`45.4 MP` (`8256×5504`, `3:2` Open Gate)** 16-bit linear TIFF (`-8..-12 dB` ISO noise) ready for Darktable / Lightroom. Remote `4×` / `8×` Super-Res bursts can also be triggered over 5 GHz Wi-Fi via `tools/yipeng_wifi_studio.py`.
 
@@ -48,14 +48,15 @@ Unlike standard 4:3 Micro Four Thirds sensors (`17.3 × 13.0 mm` = `225 mm²`), 
 ## Yi Peng Cinema OS v5.0 (37 Live Controls)
 
 From shooting LiveView, press **`Fn4` (Delete / Trash)** (configurable to **`Q.MENU`** or **Both**) to open Yi Peng Cinema OS:
-* **Front Dial:** switch tabs (`1 SENSOR` .. `5 OSD`) · **Rear Dial / `◄ ►`:** adjust value live · **`▲ ▼` / Wheel:** scroll rows (multi-page tabs show `P1/2 ▼` / `P2/2 ▲` + right scroll rail) · **Physical Mode Dial (`M ↔ Video M ↔ C1..C3`):** refreshes active controls live while the menu stays open.
+* **Front Dial:** switch tabs (`1 SENSOR` .. `5 OSD` + **`★` Favorites**) · **Rear Dial / `◄ ►`:** adjust value live · **`▲ ▼` / Wheel:** scroll rows (multi-page tabs show `P1/2 ▼` / `P2/2 ▲` + right scroll rail) · **Physical Mode Dial (`M ↔ Video M ↔ C1..C3`):** refreshes active controls live while the menu stays open.
 * **`MENU/SET`:** enter **86% Naked LiveView Preview** on any visual/exposure/color/assist setting (wipes 100% of Panasonic's stock LiveView icons so you judge framing, LUTs, WB, False Color, and Waveform on a clean image).
 * **Double-press `MENU/SET`:** reset the highlighted control to its factory/neutral default.
+* **Hold `MENU/SET` (`0.5 s`):** pin / unpin any control to the **`★` Favorites** tab (up to 12 controls, persisted in `A:\YIPENG.CFG`).
 * **`DISP.`:** open the live **`[DISP]` Active-Option Spotlight** help card tailored to the currently selected value across all 37 controls.
 
 ![Yi Peng Cinema Menu — Sensor & Color Tabs](assets/yipeng_menu.jpg)
 
-1. **`1. SENSOR` (8, scrollable):** Sensor Format (`3:2 OG / Open Gate / 3:2 / 4:3 / 1:1`, instant 20 ms auto-bridge across Video ↔ Still Photo), **Live Codec / Quality** (`ALL-I 10b ↔ LongG 10b` for `.MOV` & `MP4-LPCM` + `8b/10b` in Video; `RAW / RAW+Fine / RAW+Std / Fine / Std` in Still Photo), **1-Press High-Res Burst** (`OFF / 6 RAW 25MP / 8 RAW 45MP / 12 RAW MAX`, discrete 30 ms shutter taps), Dual Native ISO (`AUTO / LOW 400 / HIGH 2500`), Shutter/Gain (`SEC` or `180° Angle` / `ISO` or `dB`), Luminance (`16-235 / 16-255 / 0-255`), Silent Mode, Stealth REC (blackout LCD during REC while keeping HDMI clean).
+1. **`1. SENSOR` (8, scrollable):** Sensor Format (`3:2 OG / Open Gate / 3:2 / 4:3 / 1:1`, instant 20 ms auto-bridge across Video ↔ Still Photo), **Live Codec / Quality** (`ALL-I 10b ↔ LongG 10b` for `.MOV` & `MP4-LPCM` + `8b/10b` in Video; `RAW / RAW+Fine / RAW+Std / Fine / Std` in Still Photo), **1-Press High-Res Burst** (`OFF / 6 RAW 25MP / 8 RAW 45MP / 12 RAW MAX`, discrete 30 ms shutter taps), Dual Native ISO (`AUTO / LOW 400 / HIGH 2500`), Shutter/Gain (`SEC` or `180° Angle` / `ISO` or `dB`), Luminance (`64-940 / 64-1023 / 0-1023` in 10-bit; `16-235 / 16-255 / 0-255` in 8-bit), Silent Mode, Stealth REC (blackout LCD during REC while keeping HDMI clean).
 2. **`2. COLOR` (8, scrollable):** 17-entry 3D Film & Photo Style ring (`Kodak Portra 400`, `Fuji Classic Chrome`, `Fuji Eterna`, `Fuji Classic Neg.`, `Fuji Nostalgic Neg.`, `Kodachrome 64`, `CineStill 800T`, `Kodak 2383 Print`, `SD Custom LUT` + stock styles), **Live White Balance** (`AWB / AWBc / AWBw / Daylight / Cloudy / Shade / Tungsten 3200K / K1..K4 Kelvin`), live `-5..+5` ISP sliders (`Contrast`, `Sharpness`, `NR`, `Saturation`), **ISP Detail Bypass** (`STOCK` / `ORGANIC 0-SHP` / `PURE 0-SHP/NR`, live even in `V-Log L` & `HLG`), V-Log View Assist.
 3. **`3. ASSIST` (8, scrollable):** **18 Cinema, Open Gate & M43 Overscan Guides** (`XPan 65:24`, `2.39:1` matte/lines, `2.39 + 9:16`, `1.85:1`, `OG 16:9`, `OG 4:3`, `M43 3:2`, `M43 4:3`, `M43 16:9`, `9:16`, `4:5`, `Golden Phi`, `3×3`, `Center +`, plus aspect-aware **`Ana 2.0× → 2.39`**, **`Ana 1.5× → 2.39`**, **`Ana 1.33× → 2.39`** — active in both Photo & Video LiveView and cleanly cleared on the LUMIX shutdown screen), **Hardware YUV False Color** (`V-Log L` `42%/52%/80%`, `Rec.709`, `Mono B&W`), **60 fps YUV Luma Waveform & Spot `IRE %`** (`Bottom-Right`, `Bottom-Left`, `Spot IRE %`), **Focus Mode** (`AFS / AFF / AFC`), **3-Step Focus Peaking** (`OFF / LOW / HIGH`), Zebra (`OFF / Z1 / Z2`), Constant Preview, Night LV Boost.
 4. **`4. AUDIO` (6 + live 8s stereo graph):** `16 / 24-bit` LPCM (`96 kHz` auto-exposed with DMW-XLR1), Mic Preamp Gain (`-12..+6 dB`), Limiter, Wind Cut, Headphone Volume (`0..15`), Audio Monitor (`Realtime / Rec Sound`), plus calibrated 16-step Peak-Hold stereo VU & 8-second history.

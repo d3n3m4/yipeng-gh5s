@@ -385,6 +385,20 @@ def dump_live_status(r) -> None:
     print(f"  [LIVE] XLR setting  [0x05fcf25c] : {xlr_eep} (0=OFF, 1=48k/16b, 2=48k/24b, 3=96k/24b)")
     print(f"  [LIVE] XLR hw eff   [0x0837369c] : {xlr_eff} (0 without physical DMW-XLR1)")
     print(f"  [LIVE] Container    [0x08373512] : {container} (6=MOV)")
+    isp_w = read_u32(r, 0x081ACF54)
+    isp_h = read_u32(r, 0x081ACF58)
+    a4k_m = read_u16(r, 0x083736A0) >> 8
+    a4k_q = read_u16(r, 0x08373766)
+    a4k_en = read_u16(r, 0x08373768) >> 8
+    mov_q = read_u16(r, 0x083735A2)
+    lum_e = read_u16(r, 0x05FCF220) & 0xFF
+    m2c_e = read_u16(r, 0x05FCF0B0) & 0xFF
+    m2c_f = read_u16(r, 0x05FCF15A) & 0xFF
+    m2c_r = read_u16(r, 0x083734F0) & 0xFF
+    pipe_m = read_u16(r, 0x0861E78C) & 0xFF
+    vid_m = read_u16(r, 0x081ACE10)
+    print(f"  [LIVE] ISP Crop     [0x081acf54] : {isp_w}x{isp_h} | A4K_MODE={a4k_m} A4K_QUAL=0x{a4k_q:04x} A4K_EN={a4k_en} MOV_QUAL=0x{mov_q:04x}")
+    print(f"  [LIVE] LUM/M002C/PIPE            : LUM={lum_e} M002C(eep={m2c_e}/{m2c_f}, ram={m2c_r}) PIPE={pipe_m} VID=0x{vid_m:04x}")
     print(f"  [LIVE] G_ACTIVE_A4K_W            : {active_w} (0x{active_w:08x})")
     rcp_w = read_u32(r, 0x06538D80)
     chan_wmb1 = read_u32(r, 0x0819488C)

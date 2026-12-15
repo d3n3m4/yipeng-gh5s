@@ -27,7 +27,7 @@
  * Verified GH5S V2.5 EEPROM / RAM State Addresses
  * ------------------------------------------------------------------------- */
 #define ADDR_EEP_BURST_RATE     0x05FCF004u  /* u8:  EEPROM Burst Rate (7=H, 6=M, 2=L, 1=SH) */
-#define ADDR_EEP_LUMINANCE      0x05FCF0B0u  /* u8:  0=16-235(64-940), 2=16-255(64-1023), 1=0-255 */
+#define ADDR_EEP_LUMINANCE      0x05FCF220u  /* u8:  0=0-255(0-1023), 1=16-235(64-940), 2=16-255(64-1023) */
 #define ADDR_EEP_ASPECT_RATIO   0x05FCF0D0u  /* u16: 0x0100=4:3, 0x0200=3:2, 0x0300=16:9(OG), 0x0400=1:1 */
 #define ADDR_EEP_CONST_PREVIEW  0x05FCF0DCu  /* u32: bit 31 = Constant Preview (0=OFF, 1=ON) */
 #define ADDR_EEP_CUST_BITS      0x05FCF0E0u  /* u32: bit 27 = Focus Peaking, bit 28 = Mic Limiter */
@@ -100,6 +100,7 @@
 #define ADDR_RAM_A4K_MODE       0x083736A1u  /* u8:  Anamorphic (4:3) enum: 0=OFF, 11..14=10b LongG, 15..18=10b ALL-I */
 #define ADDR_RAM_A4K_QUAL       0x08373766u  /* u16: live 4K Anamorphic Rec Quality mirror */
 #define ADDR_RAM_HP_VOL_MIRROR  0x083738B4u  /* u8:  RAM mirror of Headphone Volume */
+#define ADDR_RAM_CONTAINER      0x08373512u  /* u8:  0=AVCHD, 5=MP4-AAC, 6=MOV, 7=MP4-LPCM */
 #define ADDR_RAM_ASPECT_MIRROR  0x08373510u  /* u16: live RAM mirror of ADDR_EEP_ASPECT_RATIO */
 #define ADDR_MOVIE_REC_STATE    0x0819FE7Cu  /* u32: [0x0819FE50+0x2C] 4/6/8=REC, 3/5=Standby, 0/1=Off (ROM 0x062CDE08) */
 #define ADDR_LUT_SLOT27_DESC    0x069C89ECu  /* u32: master_tbl[27].desc_ptr (Portrait dynamic bank!) */
@@ -142,7 +143,7 @@
 #define FN_AF_RESOLVE_SUB1      0x062B6EC3u  /* ResolveAfSubMode1(af) -> u32 */
 #define FN_APPLY_WB_MODE        0x0634A0F3u  /* ApplyLiveWhiteBalance(u32 is_sep_movie_wb) */
 #define FN_RECALC_SETTINGS      0x06352989u  /* RecalculateDependentSettings() */
-#define FN_SET_LUMINANCE        0x0635587Fu  /* SetLuminanceLevel(u32 0_2_1) */
+#define FN_SET_LUMINANCE        0x0635638Fu  /* SetLuminanceLevel(u32 0=Full, 1=Legal, 2=Superwhite) -> 0x05FCF220 / 0x08373660 */
 #define FN_SET_BURST_RATE       0x06355B45u  /* SetBurstRate(u32 rate_id: 7=H, 6=M, 2=L, 1=SH) */
 #define FN_SET_PEAKING          0x0635627Fu  /* SetFocusPeaking(u32 0_or_1) */
 #define FN_SET_MIC_LIMITER      0x063562FDu  /* SetMicLimiter(u32 0_or_1) */
@@ -313,6 +314,9 @@
 #define COL_VIOLET              RGBA(0x9E, 0x86, 0xF8, 0xFF)
 #define COL_RED                 RGBA(0xEF, 0x44, 0x44, 0xFF)
 #define COL_YELLOW              RGBA(0xFA, 0xCC, 0x15, 0xFF)
+#define COL_TEAL                RGBA(0x20, 0xDF, 0xC8, 0xFF)  /* Tab 1 SENSOR: cool turquoise (contrasts with gold ★) */
+#define COL_AZURE               RGBA(0x4A, 0x90, 0xFF, 0xFF)  /* Tab 3 ASSIST: vivid azure blue */
+#define COL_FAV                 COL_YELLOW                    /* Tab 6 FAV ★: sole gold/yellow accent in the OSD */
 #define COL_CROP                RGBA(0xFF, 0xFF, 0xFF, 0xC8)
 #define COL_CROSSHAIR           RGBA(0xFF, 0xFF, 0xFF, 0xB9)
 #define COL_PHI                 RGBA(0xF5, 0xA6, 0x23, 0xB8)
@@ -457,6 +461,15 @@ typedef struct {
     uint8_t  sr_saved_rate;          /* original BurstRate byte */
     uint16_t sr_start_seq;           /* baseline ADDR_STILL_SHOT_SEQ */
     uint16_t sr_timer;               /* 100Hz countdown ticks */
+    uint32_t fav_lo;                 /* Favorite item bitmask (items 0..31) */
+    uint32_t fav_hi;                 /* Favorite item bitmask (items 32..36) */
+    uint32_t set_hold_start;         /* tick_cnt when MENU/SET press started */
+    uint8_t  set_holding;            /* 1 while MENU/SET is held down in menu */
+    uint8_t  set_long_fired;         /* 1 once long-press toggled Favorite on this hold */
+    uint8_t  set_hold_item;          /* item_id captured at MENU/SET press */
+    uint8_t  fav_toast_timer;        /* 100Hz countdown for header +FAV/-FAV toast */
+    uint8_t  fav_toast_added;        /* 1 = pinned (+FAV), 0 = unpinned (-FAV) */
+    uint8_t  fav_init_magic;         /* 0xFA once Favorites + hold state initialized (hotswap-safe!) */
     uint8_t  hist_l[VU_HIST_COLS];   /* 0..16 quantized L history */
     uint8_t  hist_r[VU_HIST_COLS];   /* 0..16 quantized R history */
 } OsdHist;
@@ -757,11 +770,24 @@ static inline volatile OsdHist *get_hist(void) {
         h->sr_saved_rate = 7u;
         h->sr_start_seq = 0u;
         h->sr_timer = 0u;
+        h->fav_init_magic = 0u;
         for (uint32_t i = 0u; i < VU_HIST_COLS; i++) {
             h->hist_l[i] = 0u;
             h->hist_r[i] = 0u;
         }
         h->magic = OSD_MAGIC;
+    }
+    if (h->fav_init_magic != 0xFAu) {
+        h->fav_lo = (1u << ITEM_SENSOR_FMT) | (1u << ITEM_FILM_STYLE)
+                  | (1u << ITEM_CROPMASK)   | (1u << ITEM_FALSE_COLOR);
+        h->fav_hi = (1u << (ITEM_ISP_ORGANIC - 32u)) | (1u << (ITEM_REC_CODEC - 32u));
+        h->set_hold_start  = 0u;
+        h->set_holding     = 0u;
+        h->set_long_fired  = 0u;
+        h->set_hold_item   = 0u;
+        h->fav_toast_timer = 0u;
+        h->fav_toast_added = 0u;
+        h->fav_init_magic  = 0xFAu;
     }
     return h;
 }
@@ -1032,11 +1058,12 @@ static void fmt_signed(int32_t v, const char *suffix, char *buf) {
  * Tab & Item Topology (5 Uniform 6-Row Full-Width 900px Tabs = 30 Controls)
  * ------------------------------------------------------------------------- */
 static const uint32_t TAB_ACCENTS[NUM_TABS] = {
-    COL_AMBER,   /* 1. SENSOR */
+    COL_TEAL,    /* 1. SENSOR */
     COL_ROSE,    /* 2. COLOR  */
-    COL_CYAN,    /* 3. ASSIST */
+    COL_AZURE,   /* 3. ASSIST */
     COL_GREEN,   /* 4. AUDIO  */
-    COL_VIOLET   /* 5. SYSTEM */
+    COL_VIOLET,  /* 5. OSD    */
+    COL_FAV      /* 6. FAV ★  */
 };
 
 /*
@@ -1069,9 +1096,12 @@ static const FilmRingEntry FILM_RING[FILM_RING_LEN] = {
     { 3u,  0xFFu }  /* 16: Monochrome                               */
 };
 
-static const uint8_t TAB_COUNTS[NUM_TABS] = { 8u, 8u, 8u, 6u, 7u };
+#define NUM_NATIVE_TABS 5u
+#define FAV_MAX_ROWS    12u
 
-static const uint8_t TAB_ITEMS[NUM_TABS][8] = {
+static const uint8_t TAB_COUNTS[NUM_NATIVE_TABS] = { 8u, 8u, 8u, 6u, 7u };
+
+static const uint8_t TAB_ITEMS[NUM_NATIVE_TABS][8] = {
     /* 1. SENSOR (8) */ {
         ITEM_SENSOR_FMT, ITEM_REC_CODEC, ITEM_HIRES_BURST, ITEM_DUAL_ISO, ITEM_SS_GAIN, ITEM_LUMINANCE, ITEM_SILENT, ITEM_STEALTH_REC
     },
@@ -1089,16 +1119,74 @@ static const uint8_t TAB_ITEMS[NUM_TABS][8] = {
     }
 };
 
-static inline uint32_t tab_row_count(uint32_t tab) {
-    if (tab >= NUM_TABS) return 6u;
+static inline int is_item_fav(uint32_t iid) {
+    volatile OsdHist *hh = get_hist();
+    if (iid < 32u) return ((hh->fav_lo >> iid) & 1u) != 0u;
+    if (iid < NUM_ITEMS) return ((hh->fav_hi >> (iid - 32u)) & 1u) != 0u;
+    return 0;
+}
+
+static uint32_t tab_row_count(uint32_t tab) {
+    if (tab == TAB_FAV) {
+        uint32_t cnt = 0u;
+        for (uint32_t t = 0u; t < NUM_NATIVE_TABS; t++) {
+            for (uint32_t r = 0u; r < TAB_COUNTS[t]; r++) {
+                if (is_item_fav(TAB_ITEMS[t][r])) {
+                    cnt++;
+                    if (cnt >= FAV_MAX_ROWS) return FAV_MAX_ROWS;
+                }
+            }
+        }
+        return cnt;
+    }
+    if (tab >= NUM_NATIVE_TABS) return 6u;
     return (uint32_t)TAB_COUNTS[tab];
 }
 
-static inline uint32_t flat_item_id(uint32_t tab, uint32_t row) {
-    if (tab >= NUM_TABS) tab = 0u;
+static uint32_t flat_item_id(uint32_t tab, uint32_t row) {
+    if (tab == TAB_FAV) {
+        uint32_t idx = 0u;
+        for (uint32_t t = 0u; t < NUM_NATIVE_TABS; t++) {
+            for (uint32_t r = 0u; r < TAB_COUNTS[t]; r++) {
+                uint32_t iid = TAB_ITEMS[t][r];
+                if (is_item_fav(iid)) {
+                    if (idx == row) return iid;
+                    idx++;
+                }
+            }
+        }
+        return ITEM_SENSOR_FMT;
+    }
+    if (tab >= NUM_NATIVE_TABS) tab = 0u;
     uint32_t rcnt = (uint32_t)TAB_COUNTS[tab];
     if (row >= rcnt) row = 0u;
     return (uint32_t)TAB_ITEMS[tab][row];
+}
+
+static void toggle_item_fav(volatile OsdCtrl *c, uint32_t iid) {
+    if (iid >= NUM_ITEMS) return;
+    volatile OsdHist *hh = get_hist();
+    int was_fav = is_item_fav(iid);
+    if (!was_fav && tab_row_count(TAB_FAV) >= FAV_MAX_ROWS) {
+        /* Cap at 12 Favorites (2 clean 6-row pages) */
+        hh->fav_toast_added = 2u; /* FULL */
+        hh->fav_toast_timer = 120u;
+        c->last_menu_tab = 0xFFFFFFFFu;
+        return;
+    }
+    if (iid < 32u) hh->fav_lo ^= (1u << iid);
+    else           hh->fav_hi ^= (1u << (iid - 32u));
+    hh->fav_toast_added = was_fav ? 0u : 1u;
+    hh->fav_toast_timer = 120u;
+    uint32_t cur_tab = (c->menu_cursor >> 16);
+    if (cur_tab == TAB_FAV) {
+        uint32_t ncnt = tab_row_count(TAB_FAV);
+        uint32_t crow = (c->menu_cursor & 0xFFFFu);
+        if (ncnt == 0u) crow = 0u;
+        else if (crow >= ncnt) crow = ncnt - 1u;
+        c->menu_cursor = (cur_tab << 16) | crow;
+    }
+    c->last_menu_tab = 0xFFFFFFFFu;
 }
 
 /* Pure shift-subtract unsigned division (zero __aeabi_uidiv / zero libgcc!) */
@@ -1503,6 +1591,13 @@ static int find_movie_10b_pair(uint16_t raw_q, int *is_alli) {
     return -1;
 }
 
+static int is_active_movie_10bit(void) {
+    if (!is_creative_video_mode()) return 0;
+    uint16_t mq = ((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u);
+    int is_ai = 0;
+    return (find_movie_10b_pair(mq, &is_ai) >= 0) ? 1 : 0;
+}
+
 static const uint8_t STILL_QUAL_RING[5] = { 5u, 3u, 4u, 1u, 2u }; /* RAW, RAW+Fine, RAW+Std, Fine, Std */
 static int get_still_qual_idx(uint8_t q) {
     if (q == 0u) q = 1u;
@@ -1763,8 +1858,15 @@ static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrin
                 out->widget  = WIDGET_LOCKED;
             } else {
                 uint8_t v = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
-                int idx = (v == 2u) ? 1 : ((v == 1u) ? 2 : 0);
-                out->val_str  = (idx == 1) ? "16-255 (64-1023)" : ((idx == 2) ? "0-255 (Full 8b)" : "16-235 (64-940)");
+                /* True ROM enum @ 0x05FCF220 (0x0634B5E4): 1=Legal, 2=Superwhite, 0=Full */
+                int idx = (v == 2u) ? 1 : ((v == 0u) ? 2 : 0);
+                if (is_active_movie_10bit()) {
+                    out->val_str = (idx == 1) ? "64-1023 (10b)"
+                                 : ((idx == 2) ? "0-1023 (Full 10b)" : "64-940 (Legal 10b)");
+                } else {
+                    out->val_str = (idx == 1) ? "16-255 (8b)"
+                                 : ((idx == 2) ? "0-255 (Full 8b)" : "16-235 (Legal 8b)");
+                }
                 out->step_idx = idx;
                 out->step_cnt = 3;
                 out->widget   = WIDGET_CRANS;
@@ -2111,8 +2213,8 @@ static void get_active_sensor_geom(const Canvas *cv, SensorCanvasGeom *g) {
     uint32_t sw = 3840u, sh = 2560u;
     if (is_creative_video_mode()) {
         if (ar == 0x0300u && has_og) {
-            sw = wide_og ? 4128u : 4080u;
-            sh = wide_og ? 2752u : 2768u;
+            sw = 4080u;
+            sh = wide_og ? 2720u : 2768u;
         } else if (ar == 0x0100u) {
             sw = 3680u; sh = 2760u;
         } else if (ar == 0x0300u) {
@@ -2467,7 +2569,7 @@ static void draw_spot_ire_pill(const Canvas *cv, uint32_t ire, int is_vlog, int3
 static void draw_false_color_overlay(const Canvas *cv, volatile OsdCtrl *c, const LiveYPlane *pl,
                                      int32_t y_top, int32_t y_bot) {
     int is_vlog = (c->false_color_mode == FC_VLOG_L);
-    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 0u);
+    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 1u);
 
     int32_t vx0 = (int32_t)pl->dst_x;
     int32_t vy0 = (int32_t)pl->dst_y;
@@ -2560,7 +2662,7 @@ static void draw_waveform_overlay(const Canvas *cv, volatile OsdCtrl *c, const L
     uint8_t wf = c->waveform_mode;
     if (wf == WF_OFF || wf >= WF_COUNT) return;
     int is_vlog = (*(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR == 14u) || (c->false_color_mode == FC_VLOG_L);
-    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 0u);
+    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 1u);
     uint32_t sire = sample_center_spot_ire(pl, full_scale);
     c->spot_ire = (uint8_t)sire;
 
@@ -3059,56 +3161,117 @@ static void draw_centered_footer(const Canvas *cv, int32_t fy, int32_t fh,
     }
 }
 
+/* Smooth 2-bit anti-aliased 5-pointed star sprites (15x15 header tab, 11x11 pinned row) */
+static void draw_star_icon(const Canvas *cv, int32_t cx, int32_t cy, int large, uint32_t col, uint32_t bg) {
+    static const uint32_t STAR_LG_ROWS[15] = {
+        0x00000000u, 0x00008000u, 0x0001d000u, 0x0002e000u, 0x0003f000u,
+        0x05abfa94u, 0x07fffff4u, 0x00bfff80u, 0x002ffe00u, 0x002ffe00u,
+        0x002ffe00u, 0x003d1f00u, 0x00640640u, 0x00400040u, 0x00000000u
+    };
+    static const uint32_t STAR_SM_ROWS[11] = {
+        0x00000000u, 0x00000800u, 0x00000c00u, 0x00001d00u, 0x000abfa8u,
+        0x0002ffe0u, 0x0000bf80u, 0x0000bf80u, 0x0000e2c0u, 0x00014050u,
+        0x00000000u
+    };
+    const uint32_t *rows = large ? STAR_LG_ROWS : STAR_SM_ROWS;
+    int32_t sz = large ? 15 : 11;
+    int32_t x0 = cx - (sz >> 1);
+    int32_t y0 = cy - (sz >> 1);
+    uint32_t pal[4];
+    make_aa_pal(col, bg, pal);
+    for (int32_t r = 0; r < sz; r++) {
+        uint32_t bits = rows[r];
+        if (!bits) continue;
+        int32_t py = y0 + r;
+        if (py < 0 || py >= cv->h) continue;
+        volatile uint32_t *dst = (volatile uint32_t *)(cv->base + (uint32_t)py * cv->stride);
+        for (int32_t x = 0; x < sz; x++) {
+            uint32_t v = (bits >> (uint32_t)(x << 1)) & 3u;
+            if (!v) continue;
+            int32_t px = x0 + x;
+            if (px >= 0 && px < cv->w) dst[px] = pal[v];
+        }
+    }
+}
+
 static void draw_menu_chrome(const Canvas *cv, volatile OsdCtrl *c, uint32_t active_tab,
                              int tab_focused, const UiStrings *s) {
     if (active_tab >= NUM_TABS) active_tab = 0u;
     uint32_t acc = TAB_ACCENTS[active_tab];
     int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+    volatile OsdHist *hh = get_hist();
 
-    /* 58px XL Single-Row Header with Option 1 Directional Active Tab (26px Noto Sans Medium!) */
+    /* 58px XL Single-Row Header with 5 Cinema Tabs + Compact FAV Star Pill */
     fill_rect(cv, 0, 0, cv->w, 57, COL_HDR_BG);
     fill_rect(cv, 0, 57, cv->w, 1, COL_BORDER);
 
-    int32_t x = 12;
+    int32_t x = 8;
     for (uint32_t t = 0u; t < NUM_TABS; t++) {
+        int is_fav_tab = (t == TAB_FAV);
         const char *lab = s->tabs[t];
-        int32_t tw = text_w(&FONT_MD, lab) + 22;
+        int32_t tw = is_fav_tab ? 40 : (text_w(&FONT_MD, lab) + 12);
         int is_act = (t == active_tab);
         if (is_act) {
             fill_rect(cv, x + 1, 5, tw - 2, 48, COL_CARD_SEL);
             draw_box(cv, x, 4, tw, 53, 1, COL_STEEL);
             fill_rect(cv, x, 53, tw, 5, tab_focused ? COL_WHITE : acc);
-            draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_WHITE, COL_CARD_SEL);
+            if (is_fav_tab) {
+                draw_star_icon(cv, x + (tw >> 1), 29, 1, COL_FAV, COL_CARD_SEL);
+            } else {
+                draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_WHITE, COL_CARD_SEL);
+            }
         } else {
-            draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_MUTED, COL_HDR_BG);
+            if (is_fav_tab) {
+                draw_star_icon(cv, x + (tw >> 1), 29, 1,
+                               (tab_row_count(TAB_FAV) > 0u) ? COL_FAV : COL_MUTED, COL_HDR_BG);
+            } else {
+                draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_MUTED, COL_HDR_BG);
+            }
         }
-        x += tw + 4;
+        x += tw + 2;
     }
 
-    char hdr[32];
-    int p = 0;
     uint32_t rcnt_hdr = tab_row_count(active_tab);
     uint32_t cur_row_hdr = (c->menu_cursor & 0xFFFFu);
     if (cur_row_hdr == TAB_BAR_ROW || cur_row_hdr >= rcnt_hdr) cur_row_hdr = 0u;
-    if (!info_open && rcnt_hdr > 6u) {
-        hdr[p++] = 'P';
-        hdr[p++] = (cur_row_hdr >= 6u) ? '2' : '1';
-        hdr[p++] = '/';
-        hdr[p++] = '2';
-        hdr[p++] = ' ';
-        hdr[p++] = (cur_row_hdr >= 6u) ? '\x8F' : '\x90';
-        hdr[p++] = ' ';
-        hdr[p++] = '\x8B';
-        hdr[p++] = ' ';
+
+    if (hh->fav_toast_timer > 0u) {
+        const char *tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
+                         : ((hh->fav_toast_added == 1u) ? "+ FAVORIS" : "- FAVORIS");
+        if (get_lang_idx(c) != LANG_FR) {
+            tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
+                 : ((hh->fav_toast_added == 1u) ? "+ FAVORITE" : "- FAVORITE");
+        }
+        uint32_t tbg = (hh->fav_toast_added == 1u) ? COL_FAV
+                     : ((hh->fav_toast_added == 2u) ? COL_RED : COL_STEEL);
+        uint32_t tfg = (hh->fav_toast_added == 1u) ? COL_BG_PURE : COL_WHITE;
+        int32_t bw = text_w(&FONT_SM, tlbl) + 22;
+        int32_t bx = cv->w - 14 - bw;
+        fill_rect(cv, bx, 13, bw, 32, tbg);
+        draw_text_mid(cv, &FONT_SM, bx + (bw >> 1), 29, tlbl, tfg, tbg);
+    } else {
+        char hdr[32];
+        int p = 0;
+        if (!info_open && rcnt_hdr > 6u) {
+            hdr[p++] = 'P';
+            hdr[p++] = (cur_row_hdr >= 6u) ? '2' : '1';
+            hdr[p++] = '/';
+            hdr[p++] = '2';
+            hdr[p++] = ' ';
+            hdr[p++] = (cur_row_hdr >= 6u) ? '\x8F' : '\x90';
+            hdr[p++] = ' ';
+            hdr[p++] = '\x8B';
+            hdr[p++] = ' ';
+        }
+        char n1[12], n2[12];
+        fmt_uint(get_alli_mbps(), n1);
+        fmt_uint(get_longg_mbps(), n2);
+        for (int i = 0; n1[i]; i++) hdr[p++] = n1[i];
+        hdr[p++] = 'A'; hdr[p++] = '/';
+        for (int i = 0; n2[i]; i++) hdr[p++] = n2[i];
+        hdr[p++] = 'L'; hdr[p] = '\0';
+        draw_text_right(cv, &FONT_SM, cv->w - 14, 29, hdr, (!info_open && rcnt_hdr > 6u) ? acc : COL_MUTED, COL_HDR_BG);
     }
-    char n1[12], n2[12];
-    fmt_uint(get_alli_mbps(), n1);
-    fmt_uint(get_longg_mbps(), n2);
-    for (int i = 0; n1[i]; i++) hdr[p++] = n1[i];
-    hdr[p++] = 'A'; hdr[p++] = '/';
-    for (int i = 0; n2[i]; i++) hdr[p++] = n2[i];
-    hdr[p++] = 'L'; hdr[p] = '\0';
-    draw_text_right(cv, &FONT_SM, cv->w - 14, 29, hdr, (!info_open && rcnt_hdr > 6u) ? acc : COL_MUTED, COL_HDR_BG);
 
     /* Zero-Overdraw Gutters ONLY (y = 58..556) + Multi-Page Scroll Rail in Right Gutter */
     fill_rect(cv, 0,   58, 12,          498, COL_BG_DARK);
@@ -3276,13 +3439,21 @@ static void draw_card_row(const Canvas *cv, int32_t y, int32_t ch,
     fill_rect(cv, vx, vy + vh, (rx + rw - 1) - vx, (y + ch - 1) - (vy + vh), card_bg);
     fill_rect(cv, vx + vw, vy, (rx + rw - 1) - (vx + vw), vh, card_bg);
 
-    /* Option 1 Directional Borders & Status Indicator */
+    /* Option 1 Directional Borders & Status / Favorite Star Indicator */
+    int is_fav = is_item_fav(item_id);
     if (selected) {
         draw_box(cv, rx, y, rw, ch, 1, COL_STEEL);
         fill_rect(cv, rx, y, 6, ch, accent);
+        if (is_fav) {
+            draw_star_icon(cv, rx + 18, cy, 0, COL_FAV, card_bg);
+        }
     } else {
         draw_box(cv, rx, y, rw, ch, 1, COL_BORDER);
-        fill_rect(cv, rx + 15, cy - 3, 6, 6, (is_mod && !locked) ? accent : COL_VU_OFF);
+        if (is_fav) {
+            draw_star_icon(cv, rx + 18, cy, 0, COL_FAV, card_bg);
+        } else {
+            fill_rect(cv, rx + 15, cy - 3, 6, 6, (is_mod && !locked) ? accent : COL_VU_OFF);
+        }
     }
 
     /* XL 32px SemiBold Title */
@@ -3386,28 +3557,28 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
             int wide = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
             if (!is_creative_video_mode()) {
                 if (ar == 0x0100u || (wide && ar == 0x0200u))
-                    return fr ? "RAW 14-bit 4128" G_mul "2752 (11,36 MP) + pont auto Vid" G_e_ac "o OG."
-                              : "14-bit RAW 4128" G_mul "2752 (11.36 MP) + auto Video OG bridge.";
-                if (ar == 0x0200u) return fr ? "Photo 3:2 classique (3840" G_mul "2560, cercle MFT)."
-                                             : "Standard 3:2 still (3840" G_mul "2560, MFT circle).";
-                if (ar == 0x0300u) return fr ? "Photo 16:9 (4016" G_mul "2256) : cadrage vid" G_e_ac "o direct."
-                                             : "Widescreen 16:9 still (4016" G_mul "2256) for video framing.";
-                return fr ? "Photo carr" G_e_ac "e native 1:1 (2752" G_mul "2752, 7,6 MP)."
-                          : "Native 1:1 square still (2752" G_mul "2752, 7.6 MP).";
+                    return fr ? "RAW 14b 4128" G_mul "2752 (11,36 MP) " G_mid " Crop 1,88" G_mul " FF (stock 2,02" G_mul ")."
+                              : "14b RAW 4128" G_mul "2752 (11.36 MP) " G_mid " 1.88" G_mul " FF crop (stock 2.02" G_mul ").";
+                if (ar == 0x0200u) return fr ? "Photo 3:2 3840" G_mul "2560 " G_mid " Crop 2,02" G_mul " FF (cercle MFT stock)."
+                                             : "Standard 3:2 3840" G_mul "2560 " G_mid " 2.02" G_mul " FF crop (stock MFT circle).";
+                if (ar == 0x0300u) return fr ? "Photo 16:9 4016" G_mul "2256 " G_mid " Crop 2,03" G_mul " FF (1,94" G_mul " larg.)."
+                                             : "Photo 16:9 4016" G_mul "2256 " G_mid " 2.03" G_mul " FF crop (1.94" G_mul " horiz.).";
+                return fr ? "Photo carr" G_e_ac "e 1:1 2752" G_mul "2752 (7,6 MP) " G_mid " Crop 2,40" G_mul " FF."
+                          : "Native 1:1 2752" G_mul "2752 (7.6 MP) " G_mid " 2.40" G_mul " FF crop.";
             }
             if (ar == 0x0300u) {
                 return wide
-                    ? (fr ? "Plein capteur 4128" G_mul "2752 -> 3744" G_mul "2496 (10b 4:2:2). Champ max !"
-                          : "Full-width 4128" G_mul "2752 -> 3744" G_mul "2496 (10b 4:2:2). Max FOV!")
-                    : (fr ? "Plein capteur 4080" G_mul "2768 -> 3680" G_mul "2496 (99,2% capteur)."
-                          : "Full-sensor 4080" G_mul "2768 -> 3680" G_mul "2496 (99.2% sensor).");
+                    ? (fr ? "4080" G_mul "2720 -> 3744" G_mul "2496 (10b 4:2:2) " G_mid " Crop 1,91" G_mul " FF (stock 2,02" G_mul ")."
+                          : "4080" G_mul "2720 -> 3744" G_mul "2496 (10b 4:2:2) " G_mid " 1.91" G_mul " FF crop (stock 2.02" G_mul ").")
+                    : (fr ? "4080" G_mul "2768 -> 3680" G_mul "2496 (99,2%) " G_mid " Crop 1,90" G_mul " FF (stock 2,02" G_mul ")."
+                          : "4080" G_mul "2768 -> 3680" G_mul "2496 (99.2%) " G_mid " 1.90" G_mul " FF crop (stock 2.02" G_mul ").");
             }
-            if (ar == 0x0200u) return fr ? "3:2 classique 3840" G_mul "2560 -> 3744" G_mul "2496 (z" G_e_ac "ro vignettage MFT)."
-                                         : "Classic 3:2 3840" G_mul "2560 -> 3744" G_mul "2496 (tight MFT lenses).";
-            if (ar == 0x0100u) return fr ? "4:3 anamorphique (3328" G_mul "2496) : ratio natif anamo 2x."
-                                         : "4:3 Anamorphic (3328" G_mul "2496): native 2x anamorphic ratio.";
-            return fr ? "Carr" G_e_ac " 1:1 natif (2496" G_mul "2496) : 16:9 + 9:16 ou format carr" G_e_ac "."
-                      : "Native 1:1 square (2496" G_mul "2496): square or dual 16:9+9:16.";
+            if (ar == 0x0200u) return fr ? "3840" G_mul "2560 -> 3744" G_mul "2496 " G_mid " Crop 2,02" G_mul " FF (cercle MFT stock)."
+                                         : "3840" G_mul "2560 -> 3744" G_mul "2496 " G_mid " 2.02" G_mul " FF crop (stock MFT circle).";
+            if (ar == 0x0100u) return fr ? "3680" G_mul "2760 -> 3328" G_mul "2496 " G_mid " Crop 2,03" G_mul " FF (anamo 2" G_mul ")."
+                                         : "3680" G_mul "2760 -> 3328" G_mul "2496 " G_mid " 2.03" G_mul " FF crop (2" G_mul " anamo).";
+            return fr ? "2752" G_mul "2752 -> 2496" G_mul "2496 " G_mid " Crop 2,40" G_mul " FF (carr" G_e_ac " / 16:9+9:16)."
+                      : "2752" G_mul "2752 -> 2496" G_mul "2496 " G_mid " 2.40" G_mul " FF crop (square / dual).";
         }
         case ITEM_REC_CODEC:
             if (is_creative_video_mode()) {
@@ -3492,15 +3663,15 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
         }
         case ITEM_LUMINANCE: {
             static const char *const T[3][2] = {
-                { "Legal video 16-235 (64-940): universal Rec.709 standard.",
-                  "Plage vid" G_e_ac "o 16-235 (64-940) : standard universel Rec.709." },
-                { "Full 0-255 range: widest code values (check NLE levels).",
-                  "Plage compl" G_e_gr "te 0-255 : amplitude max (v" G_e_ac "rifier montage)." },
-                { "16-255 (64-1023): keeps super-whites & true video black.",
-                  "Plage 16-255 (64-1023) : garde super-blancs sans d" G_e_ac "laver." }
+                { "Full range 0-1023 (10b) / 0-255 (8b): full code values (check NLE levels).",
+                  "Plage compl" G_e_gr "te 0-1023 (10b) / 0-255 (8b) : amplitude max en 8b et 10b." },
+                { "Legal video 64-940 (10b) / 16-235 (8b): universal Rec.709 standard.",
+                  "Plage l" G_e_ac "gale 64-940 (10b) / 16-235 (8b) : standard universel Rec.709." },
+                { "Super-white 64-1023 (10b) / 16-255 (8b): keeps highlights & video black.",
+                  "Super-blanc 64-1023 (10b) / 16-255 (8b) : garde hautes lumi" G_e_gr "res." }
             };
             uint32_t v = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
-            return T[v < 3u ? v : 0u][fr];
+            return T[v < 3u ? v : 1u][fr];
         }
         case ITEM_SILENT:
             return (*(volatile uint8_t *)ADDR_EEP_SILENT_MODE)
@@ -3516,18 +3687,20 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
                       : "Normal LCD display stays active during recording.");
         case ITEM_FILM_STYLE: {
             uint8_t st = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
-            if (st == 13u) return fr ? "V-Log L 12 stops : courbe plate pour " G_e_ac "talonnage (+1 EV)."
+            if (st == 14u) return fr ? "V-Log L 12 stops : courbe plate pour " G_e_ac "talonnage (+1 EV)."
                                      : "12-stop V-Log L flat log curve for grading (ETTR +1 EV).";
             if (st == 15u) return fr ? "HLG HDR (Rec.2020) : grande dynamique pour HDR ou SDR."
                                      : "HLG HDR (Rec.2020): wide dynamic range for HDR or SDR.";
+            if (st == 13u) return fr ? "Like709 : rendu Rec.709 " G_e_ac "quilibr" G_e_ac " avec roulement doux des blancs."
+                                     : "Like709: balanced Rec.709 look with smooth highlight roll-off.";
             if (st == 11u) return fr ? "Cin" G_e_ac "-D : dynamique " G_e_ac "tendue douce, sans LUT obligatoire."
                                      : "Cine-D: wide dynamic range & soft highlights, no LUT needed.";
-            if (st == 12u) return fr ? "Cin" G_e_ac "-V : contraste cin" G_e_ac "ma pr" G_e_cf "t " G_a_gr " diffuser directement."
-                                     : "Cine-V: punchy filmic contrast ready straight out of camera.";
-            if (st == 6u)  return fr ? "LUT 3D 9" G_mul "9" G_mul "9 mat" G_e_ac "rielle Venus Engine (rendu pellicule !)."
-                                     : "Hardware 9" G_mul "9" G_mul "9 Venus 3D LUT (baked film emulation!).";
-            if (st == 4u || st == 14u) return fr ? "Noir & Blanc mat" G_e_ac "riel contrast" G_e_ac " directement en bo" G_i_cf "tier."
-                                                 : "Hardware monochrome look with rich tonal contrast.";
+            if (st == 6u || st == 5u || st == 1u || st == 12u)
+                return fr ? "LUT 3D 9" G_mul "9" G_mul "9 mat" G_e_ac "rielle Venus Engine (rendu pellicule !)."
+                          : "Hardware 9" G_mul "9" G_mul "9 Venus 3D LUT (baked film emulation!).";
+            if (st == 3u || st == 4u || st == 16u)
+                return fr ? "Noir & Blanc mat" G_e_ac "riel contrast" G_e_ac " directement en bo" G_i_cf "tier."
+                          : "Hardware monochrome look with rich tonal contrast.";
             return fr ? "Profil couleur Panasonic natif (SET = aper" G_c_cd "u nu 86%)."
                       : "Native Panasonic color profile (SET = 86% naked preview).";
         }
@@ -3878,6 +4051,24 @@ static void draw_menu_content(const Canvas *cv, volatile OsdCtrl *c, uint32_t ta
     int32_t step  = (tab == 3u) ? 58 : 82;
 
     int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+    if (rcnt == 0u) {
+        fill_rect(cv, 12, 64, 876, 487, COL_BG_DARK);
+        fill_rect(cv, 100, 210, 700, 170, COL_CARD_BG);
+        draw_box(cv, 100, 210, 700, 170, 1, COL_BORDER);
+        fill_rect(cv, 100, 210, 700, 4, COL_FAV);
+        draw_star_icon(cv, 450, 250, 1, COL_FAV, COL_CARD_BG);
+        int is_fr = (get_lang_idx(c) == LANG_FR);
+        draw_text_mid(cv, &FONT_MD, 450, 296,
+                      is_fr ? "Aucun favori " G_e_ac "pingl" G_e_ac : "No pinned favorites yet",
+                      COL_WHITE, COL_CARD_BG);
+        draw_text_mid(cv, &FONT_SM, 450, 338,
+                      is_fr ? "Maintenez MENU/SET (0,5s) sur un r" G_e_ac "glage pour l'ajouter ici."
+                            : "Hold MENU/SET (0.5s) on any item to pin it here.",
+                      COL_MUTED, COL_CARD_BG);
+        c->last_info_open = 0u;
+        c->last_menu_row  = 0u;
+        return;
+    }
     if (info_open) {
         draw_disp_info_card(cv, c, tab, (row < rcnt) ? row : 0u, s);
         c->last_info_open = 1u;
@@ -4014,6 +4205,9 @@ static uint32_t compute_menu_state(volatile OsdCtrl *c) {
     h ^= ((uint32_t)is_creative_video_mode() << 31)
        ^ ((uint32_t)(*(volatile uint8_t *)ADDR_PIPE_MODE) * 65537u)
        ^ ((uint32_t)(*(volatile uint8_t *)ADDR_EXP_MODE) << 8);
+    volatile OsdHist *hh = get_hist();
+    h ^= hh->fav_lo ^ (hh->fav_hi * 2654435761u)
+       ^ ((hh->fav_toast_timer > 0u) ? (0xA5000000u ^ ((uint32_t)hh->fav_toast_added << 20)) : 0u);
     return h;
 }
 
@@ -4028,26 +4222,29 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
     }
 
     if (c->flags & FLAG_MENU_OPEN) {
+        volatile OsdHist *hh = get_hist();
         uint32_t tab = (c->menu_cursor >> 16);
         if (tab >= NUM_TABS) tab = 0u;
         uint32_t rcnt = tab_row_count(tab);
         uint32_t row = (c->menu_cursor & 0xFFFFu);
         int tab_focused = (row == TAB_BAR_ROW);
-        if (!tab_focused && row >= rcnt) row = 0u;
+        if (!tab_focused && (rcnt == 0u || row >= rcnt)) row = 0u;
         uint32_t eff_row = tab_focused ? 0u : row;
-        uint32_t iid = flat_item_id(tab, eff_row);
+        uint32_t iid = (rcnt > 0u) ? flat_item_id(tab, eff_row) : ITEM_SENSOR_FMT;
         uint32_t lang = get_lang_idx(c);
         const UiStrings *s = &UI_LANGS[lang];
         uint32_t st_hash = compute_menu_state(c);
         uint32_t page = (eff_row >= 6u) ? 1u : 0u;
-        int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
-        int is_prev = (!tab_focused) && ((c->flags & FLAG_LIVE_PREVIEW) != 0u) && !info_open
+        int info_open = (rcnt > 0u) && ((c->flags & FLAG_INFO_OPEN) != 0u);
+        int is_prev = (rcnt > 0u) && (!tab_focused) && ((c->flags & FLAG_LIVE_PREVIEW) != 0u) && !info_open
                    && is_item_live_previewable(iid);
+        uint32_t toast_k = (hh->fav_toast_timer > 0u) ? (((uint32_t)hh->fav_toast_added + 1u) << 28) : 0u;
         uint32_t mode_key = tab | (tab_focused ? 0x80u : 0u)
                           | (is_prev ? (0x100u | (iid << 19)) : 0u)
                           | (lang << 10) | ((uint32_t)c->trig_mode << 14)
                           | (info_open ? 0x20000u : 0u)
                           | (page << 18)
+                          | toast_k
                           | (is_creative_video_mode() ? 0x40000000u : 0u);
 
         c->last_hud_fb = 0u; /* Force fresh HUD chrome when returning to LiveView */
@@ -4438,9 +4635,17 @@ static void set_isp_organic_mode(uint32_t m) {
  * Updates BOTH RAM mirror (0x08373510) + EEPROM (0x05FCF0D0) + Live shooting ratio (0x0836FFE8),
  * Picture Size, remaining shots, and LiveView crop in both Video AND Still Photo modes! */
 static void set_sensor_aspect_ratio(uint16_t ar) {
+    uint16_t prev_ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
     uint32_t exp_m = *(volatile uint8_t *)ADDR_EXP_MODE;
     ((void (*)(uint32_t, uint32_t))FN_SET_ASPECT_RATIO)(exp_m, (uint32_t)ar);
     ((void (*)(void))FN_RECALC_SETTINGS)();
+    /* 3:2 OG (0x0300) and 3:2 MFT (0x0200) share lv_aspect=0x021B & profile_w=3744 under --wide-open-gate:
+     * lightweight FN_LV_NOTIFY (0x000CA000) skips ISP crop 0x061C3246 unless FN_QMENU_QUAL_NOTIFY(1)
+     * (ROM 0x061B2F60 -> 0x061B2CE4 -> 0x000CA003) forces a full LiveView/ISP pipeline reconfigure! */
+    if (is_creative_video_mode()
+        && ((prev_ar == 0x0300u && ar == 0x0200u) || (prev_ar == 0x0200u && ar == 0x0300u))) {
+        ((void (*)(uint32_t))FN_QMENU_QUAL_NOTIFY)(1u);
+    }
     ((void (*)(void))FN_LV_NOTIFY)();
     notify_ui_refresh();
 }
@@ -4597,6 +4802,9 @@ static void save_sd_cfg(volatile OsdCtrl *c) {
     cfg.reserved[1]      = (uint32_t)c->waveform_mode + 1u;
     cfg.reserved[2]      = get_isp_organic_mode() + 1u;
     cfg.reserved[3]      = (uint32_t)c->hires_burst_mode + 1u;
+    volatile OsdHist *hh = get_hist();
+    cfg.reserved[4]      = hh->fav_lo;
+    cfg.reserved[5]      = (hh->fav_hi & 0x00FFFFFFu) | 0x80000000u;
     cfg.crc32            = calc_crc32(raw, 60u);
 
     int ok = (sd_write_exact("A:\\YIPENG.CFG", &cfg, 64u) == 0)
@@ -4674,6 +4882,12 @@ static void load_sd_cfg(volatile OsdCtrl *c) {
         c->hires_burst_mode = (uint8_t)(cfg.reserved[3] - 1u);
         sync_hires_drive_mode(c->hires_burst_mode);
     }
+    if ((cfg.reserved[5] & 0x80000000u) != 0u) {
+        volatile OsdHist *hh = get_hist();
+        hh->fav_lo = cfg.reserved[4];
+        hh->fav_hi = cfg.reserved[5] & 0x1Fu;
+        c->last_menu_tab = 0xFFFFFFFFu;
+    }
     notify_ui_refresh();
     c->sd_status    = SD_STAT_CFG_LOADED;
     c->status_timer = 75u;
@@ -4684,6 +4898,7 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
     uint32_t tab = (c->menu_cursor >> 16);
     if (tab >= NUM_TABS) tab = 0u;
     uint32_t rcnt = tab_row_count(tab);
+    if (rcnt == 0u) return 0;
     uint32_t row = (c->menu_cursor & 0xFFFFu);
     if (row >= rcnt) row = 0u;
     uint32_t item_id = flat_item_id(tab, row);
@@ -4744,10 +4959,12 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
         }
         case ITEM_LUMINANCE: {
             if (is_luminance_locked()) break;
-            static const uint8_t LUM_RING[3] = { 0u, 2u, 1u };
+            static const uint8_t LUM_RING[3] = { 1u, 2u, 0u }; /* 1=Legal, 2=Superwhite, 0=Full */
             uint8_t cur = *(volatile uint8_t *)ADDR_EEP_LUMINANCE;
-            int idx = (cur == 2u) ? 1 : ((cur == 1u) ? 2 : 0);
-            idx = wrap_ring(idx, delta, 3);
+            int idx = (cur == 2u) ? 1 : ((cur == 0u) ? 2 : 0);
+            uint8_t cont = *(volatile uint8_t *)ADDR_RAM_CONTAINER;
+            int cnt = (cont == 0u || cont == 5u) ? 2 : 3; /* AVCHD/MP4-AAC disallow Full 0-255 */
+            idx = wrap_ring(idx, delta, cnt);
             ((void (*)(uint32_t))FN_SET_LUMINANCE)(LUM_RING[idx]);
             notify_ui_refresh();
             break;
@@ -5073,7 +5290,7 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
             break;
         case ITEM_LUMINANCE:
             if (!is_luminance_locked()) {
-                ((void (*)(uint32_t))FN_SET_LUMINANCE)(0u);
+                ((void (*)(uint32_t))FN_SET_LUMINANCE)(1u); /* 1=Legal (64-940 / 16-235) */
                 notify_ui_refresh();
             }
             break;
@@ -5318,6 +5535,26 @@ int osd_key_hook_impl(UiMsg *msg) {
                     hh->sr_release_sent = 0u;
                 }
             }
+        }
+        if (hh->fav_toast_timer > 0u) {
+            hh->fav_toast_timer--;
+            if (hh->fav_toast_timer == 0u && (c->flags & FLAG_MENU_OPEN)) {
+                c->last_menu_tab = 0xFFFFFFFFu;
+                wake_ui_frame(c, 1);
+            }
+        }
+        if ((c->flags & FLAG_MENU_OPEN) && hh->set_holding && !hh->set_long_fired) {
+            if ((uint32_t)(c->tick_cnt - hh->set_hold_start) >= 50u) {
+                hh->set_long_fired = 1u;
+                hh->last_set_tick  = 0u;
+                hh->last_set_item  = 0xFFFFFFFFu;
+                c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                toggle_item_fav(c, hh->set_hold_item);
+                wake_ui_frame(c, 1);
+            }
+        } else if (!(c->flags & FLAG_MENU_OPEN)) {
+            hh->set_holding    = 0u;
+            hh->set_long_fired = 0u;
         }
         if (!(c->flags & FLAG_MENU_OPEN) && hh->fn4_hold > 0u && hh->fn4_hold < 200u) {
             hh->fn4_hold++;
@@ -5588,79 +5825,106 @@ int osd_key_hook_impl(UiMsg *msg) {
         }
 
         if (c->flags & FLAG_MENU_OPEN) {
+            volatile OsdHist *hh = get_hist();
             uint32_t tab = (c->menu_cursor >> 16);
             if (tab >= NUM_TABS) tab = 0u;
+            uint32_t rcnt = tab_row_count(tab);
+            uint32_t row = (c->menu_cursor & 0xFFFFu);
+            if (rcnt == 0u || row >= rcnt) row = 0u;
 
             if (w0_press & KEY_DISPLAY) {
-                c->flags &= ~FLAG_LIVE_PREVIEW;
-                c->flags ^= FLAG_INFO_OPEN;
-                wake_ui_frame(c, 0);
+                hh->set_holding = 0u;
+                hh->set_long_fired = 0u;
+                if (rcnt > 0u) {
+                    c->flags &= ~FLAG_LIVE_PREVIEW;
+                    c->flags ^= FLAG_INFO_OPEN;
+                    wake_ui_frame(c, 0);
+                }
                 ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
                 return 1;
             }
 
-            uint32_t rcnt = tab_row_count(tab);
-            uint32_t row = (c->menu_cursor & 0xFFFFu);
-            if (row >= rcnt) row = 0u;
+            uint32_t w2_jrel = msg->payload[11];
             int launch_wifi = 0;
             int handled = 1;
 
             if (tab_jump != 0u && (w0_press & tab_jump)) {
-                /* Quick 1-thumb Tab Jump across Tabs 1..5 using the complementary button */
+                /* Quick 1-thumb Tab Jump across Tabs 1..5 + FAV using the complementary button */
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
                 tab = (tab + 1u >= NUM_TABS) ? 0u : (tab + 1u);
                 row = 0u;
             } else if (w1_dials & DIAL_FRONT_RIGHT) {
                 /* Front Dial Right -> Next Tab */
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
                 tab = (tab + 1u >= NUM_TABS) ? 0u : (tab + 1u);
                 row = 0u;
             } else if (w1_dials & DIAL_FRONT_LEFT) {
                 /* Front Dial Left -> Previous Tab */
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
                 tab = (tab == 0u) ? (NUM_TABS - 1u) : (tab - 1u);
                 row = 0u;
             } else if ((w0_step & (KEY_DOWN | KEY_CTRL_DIAL_R)) || (w2_joy & JOY_DOWN)) {
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 if (c->flags & FLAG_LIVE_PREVIEW) {
                     c->flags &= ~FLAG_LIVE_PREVIEW;
                     c->last_menu_fb = 0u;
                     ((void (*)(void))FN_UI_REFRESH_2)();
-                } else {
+                } else if (rcnt > 0u) {
                     row = (row + 1u >= rcnt) ? 0u : (row + 1u);
                 }
             } else if ((w0_step & (KEY_UP | KEY_CTRL_DIAL_L)) || (w2_joy & JOY_UP)) {
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 if (c->flags & FLAG_LIVE_PREVIEW) {
                     c->flags &= ~FLAG_LIVE_PREVIEW;
                     c->last_menu_fb = 0u;
                     ((void (*)(void))FN_UI_REFRESH_2)();
-                } else {
+                } else if (rcnt > 0u) {
                     row = (row == 0u) ? (rcnt - 1u) : (row - 1u);
                 }
             } else if ((w0_press & KEY_CENTER) || (w2_jpress & JOY_CENTER)) {
-                volatile OsdHist *hh = get_hist();
-                uint32_t cur_iid = flat_item_id(tab, row);
+                uint32_t cur_iid = (rcnt > 0u) ? flat_item_id(tab, row) : ITEM_SENSOR_FMT;
                 if (c->flags & FLAG_INFO_OPEN) {
                     c->flags &= ~FLAG_INFO_OPEN;
                     hh->last_set_tick = 0u;
-                } else if (hh->last_set_item == cur_iid && hh->last_set_tick != 0u
+                    hh->set_holding = 0u; hh->set_long_fired = 0u;
+                } else if (rcnt > 0u && hh->last_set_item == cur_iid && hh->last_set_tick != 0u
                            && (uint32_t)(c->tick_cnt - hh->last_set_tick) <= 45u) {
                     hh->last_set_tick = 0u;
                     hh->last_set_item = 0xFFFFFFFFu;
+                    hh->set_holding = 0u; hh->set_long_fired = 0u;
                     c->flags &= ~FLAG_LIVE_PREVIEW;
                     apply_menu_reset_default(c);
                 } else if (c->flags & FLAG_LIVE_PREVIEW) {
                     c->flags &= ~FLAG_LIVE_PREVIEW;
                     c->last_menu_fb = 0u;
                     hh->last_set_tick = 0u;
+                    hh->set_holding = 0u; hh->set_long_fired = 0u;
                     ((void (*)(void))FN_UI_REFRESH_2)();
-                } else {
+                } else if (rcnt > 0u) {
+                    /* Arm long-press (500ms -> Pin/Unpin Favorite); short release runs OK/Live-Preview! */
+                    hh->set_holding    = 1u;
+                    hh->set_long_fired = 0u;
+                    hh->set_hold_start = c->tick_cnt;
+                    hh->set_hold_item  = (uint8_t)cur_iid;
+                }
+            } else if (((w0_rel & KEY_CENTER) || (w2_jrel & JOY_CENTER)) && hh->set_holding) {
+                int was_long = hh->set_long_fired;
+                hh->set_holding    = 0u;
+                hh->set_long_fired = 0u;
+                if (!was_long && rcnt > 0u) {
+                    uint32_t cur_iid = flat_item_id(tab, row);
                     hh->last_set_tick = c->tick_cnt ? c->tick_cnt : 1u;
                     hh->last_set_item = cur_iid;
                     launch_wifi = apply_menu_ok_action(c);
                 }
             } else if ((w0_step & KEY_RIGHT) || (w1_dials & DIAL_REAR_RIGHT) || (w2_joy & JOY_RIGHT)) {
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 launch_wifi = apply_menu_delta(c, +1);
             } else if ((w0_step & KEY_LEFT) || (w1_dials & DIAL_REAR_LEFT) || (w2_joy & JOY_LEFT)) {
+                hh->set_holding = 0u; hh->set_long_fired = 0u;
                 launch_wifi = apply_menu_delta(c, -1);
             } else {
                 handled = 0;

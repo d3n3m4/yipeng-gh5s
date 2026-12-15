@@ -53,7 +53,6 @@ from .common import (
     PROG_DATA_DELTA,
     PatchSet,
 )
-from .photo_full_raw import apply_wide_sensor_envelope
 from .playback_fix import apply_playback_fix
 
 MODULE = "open_gate"
@@ -209,7 +208,7 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.label("w_full_og")
     tb.mov32(1, G_CONFIG_FLAGS)
     tb.ldr(1, 1, 0)
-    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4128x2752 -> 3744x2496 3:2 Full Open Gate)
+    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4080x2720 -> 3744x2496 3:2 Open Gate, LDC-safe)
     tb.b("w_wide_og", cond="ne")
     tb.movw(0, 3680)
     tb.pop([1], pc=True)
@@ -341,16 +340,16 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.label("crop_n_full_og")
     tb.mov32(1, G_CONFIG_FLAGS)
     tb.ldr(1, 1, 0)
-    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4128x2752 exact 3:2 Full Open Gate)
+    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4080x2720 exact 3:2 Open Gate, LDC-safe right margin)
     tb.b("crop_n_wide_og", cond="ne")
     tb.movw(0, 4080)                    # Open Gate: 16x16-aligned sensor field (4080x2768, 99.2% of IMX294)
     tb.str_(0, 4, 0)
     tb.movw(0, 2768)
     tb.b_w(0x061C33CE)
     tb.label("crop_n_wide_og")
-    tb.movw(0, 4128)                    # Full-Width 3:2 Open Gate: 4128x2752 (258x16 x 172x16, exact 1.500:1)
+    tb.movw(0, 4080)                    # Wide 3:2 Open Gate: 4080x2720 (255x16 x 170x16, exact 1.500:1, LDC-safe)
     tb.str_(0, 4, 0)
-    tb.movw(0, 2752)
+    tb.movw(0, 2720)
     tb.b_w(0x061C33CE)
 
     # -----------------------------------------------------------------------
@@ -397,16 +396,16 @@ def build_program_og_cave(base_va: int = G_OG_CODE_BASE) -> tuple[bytes, dict[st
     tb.label("crop_e_full_og")
     tb.mov32(1, G_CONFIG_FLAGS)
     tb.ldr(1, 1, 0)
-    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4128x2752 exact 3:2 Full Open Gate)
+    tb.tst_imm(1, 64)                   # bit6 = wide_open_gate (4080x2720 exact 3:2 Open Gate, LDC-safe right margin)
     tb.b("crop_e_wide_og", cond="ne")
     tb.movw(0, 4080)                    # Open Gate: 16x16-aligned sensor field in LiveView/ExTele
     tb.str_(0, 4, 0)
     tb.movw(0, 2768)
     tb.b_w(0x061C33CE)
     tb.label("crop_e_wide_og")
-    tb.movw(0, 4128)                    # Full-Width 3:2 Open Gate in LiveView/ExTele
+    tb.movw(0, 4080)                    # Wide 3:2 Open Gate in LiveView/ExTele (LDC-safe)
     tb.str_(0, 4, 0)
-    tb.movw(0, 2752)
+    tb.movw(0, 2720)
     tb.b_w(0x061C33CE)
 
     # -----------------------------------------------------------------------
@@ -1044,13 +1043,12 @@ def apply_open_gate(
 ) -> tuple[dict[str, int], dict[str, int]]:
     """
     Install the dynamic 3:2 / Anamorphic 4:3 (/ Square 1:1 / Open Gate 4080x2768->3680x2496
-    or Full-Width 3:2 Open Gate 4128x2752->3744x2496) patch set across 23.98p, 24.00p, and 25.00p.
+    or Wide 3:2 Open Gate 4080x2720->3744x2496, LDC-safe) patch set across 23.98p, 24.00p, and 25.00p.
     """
     assert longg_bitrate in LONGG_BITRATE_CHOICES, f"Unsupported longg_bitrate: {longg_bitrate}"
     assert alli_bitrate in ALLI_BITRATE_CHOICES, f"Unsupported alli_bitrate: {alli_bitrate}"
     if wide_open_gate:
         enable_full_og = True
-        apply_wide_sensor_envelope(ps, active_w=4128, module=MODULE)
 
     # 1. Shared runtime state header at 0x06AA1000..0x06AA1007
     cfg_flags = (

@@ -44,7 +44,8 @@
 #define LANG_IT    4u
 #define NUM_LANGS  5u
 
-#define NUM_TABS   5u
+#define NUM_TABS   6u
+#define TAB_FAV    5u
 #define NUM_ITEMS  37u
 
 /* Item indices across the 5 scrollable Cinema tabs (8 + 8 + 8 + 6 + 7 = 37 controls) */
@@ -183,7 +184,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
      * ===================================================================== */
     {
         .lang_name      = "English",
-        .tabs           = { "1 SENSOR", "2 COLOR", "3 ASSIST", "4 AUDIO", "5 OSD" },
+        .tabs           = { "1 SENSOR", "2 COLOR", "3 ASSIST", "4 AUDIO", "5 OSD", "FAV" },
         .hdr_raw_hdmi   = "CLEAN HDMI",
         .hdr_hdmi       = "CLEAN HDMI",
         .disp_badge     = "DISP " G_mid " INFO",
@@ -454,7 +455,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
      * ===================================================================== */
     {
         .lang_name      = "Fran" G_c_cd "ais",
-        .tabs           = { "1 CAPTEUR", "2 COULEUR", "3 ASSIST", "4 AUDIO", "5 OSD" },
+        .tabs           = { "1 CAPTEUR", "2 COULEUR", "3 ASSIST", "4 AUDIO", "5 OSD", "FAV" },
         .hdr_raw_hdmi   = "HDMI PROPRE",
         .hdr_hdmi       = "HDMI PROPRE",
         .disp_badge     = "DISP " G_mid " INFO",
@@ -725,7 +726,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
      * ===================================================================== */
     {
         .lang_name      = "Espa" G_n_til "ol",
-        .tabs           = { "1 SENSOR", "2 COLOR", "3 ASIST", "4 AUDIO", "5 OSD" },
+        .tabs           = { "1 SENSOR", "2 COLOR", "3 ASIST", "4 AUDIO", "5 OSD", "FAV" },
         .hdr_raw_hdmi   = "HDMI LIMPIO",
         .hdr_hdmi       = "HDMI LIMPIO",
         .disp_badge     = "DISP " G_mid " INFO",
@@ -987,7 +988,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
      * ===================================================================== */
     {
         .lang_name      = "Deutsch",
-        .tabs           = { "1 SENSOR", "2 FARBE", "3 ASSIST", "4 AUDIO", "5 OSD" },
+        .tabs           = { "1 SENSOR", "2 FARBE", "3 ASSIST", "4 AUDIO", "5 OSD", "FAV" },
         .hdr_raw_hdmi   = "HDMI SAUBER",
         .hdr_hdmi       = "HDMI SAUBER",
         .disp_badge     = "DISP " G_mid " INFO",
@@ -1249,7 +1250,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
      * ===================================================================== */
     {
         .lang_name      = "Italiano",
-        .tabs           = { "1 SENSORE", "2 COLORE", "3 ASSIST", "4 AUDIO", "5 OSD" },
+        .tabs           = { "1 SENSORE", "2 COLORE", "3 ASSIST", "4 AUDIO", "5 OSD", "FAV" },
         .hdr_raw_hdmi   = "HDMI PULITO",
         .hdr_hdmi       = "HDMI PULITO",
         .disp_badge     = "DISP " G_mid " INFO",
