@@ -43,6 +43,8 @@
 #define ADDR_EEP_SS_GAIN        0x05FCF313u  /* u8:  0=SEC/ISO, 1=ANGLE/ISO, 2=SEC/dB, 3=ANGLE/dB */
 #define ADDR_EEP_MONO_LV        0x05FCF31Fu  /* u8:  0=OFF, 1=B&W Finder ON */
 #define ADDR_EEP_HP_VOL         0x05FCF474u  /* u8:  0..15 (RAM mirror 0x083738B4) */
+#define ADDR_CCD_TEMP_K         0x05FC9222u  /* u16: [0x05FC9000+546] smoothed IMX294 thermistor (Kelvin) */
+#define ADDR_BODY_TEMP_K        0x05FC9226u  /* u16: [0x05FC9000+550] smoothed body/overheat thermistor (Kelvin) */
 
 #define ADDR_WIFI_STATE         0x0819907Cu  /* u32: [0x08199074 + 0x08] live net/Wi-Fi state (0=OFF) */
 #define ADDR_UI_SCREEN_ID       0x08196D68u  /* u16: 0x1001=LiveView, 0x2xxx=MovieLV, 0x3xxx=Play */
@@ -161,6 +163,8 @@
 #define FN_CLEAR_MOVIE_VFR      0x062B8445u  /* SyncMovieVfrFlags(u32 is_vfr) (ROM 0x063055FC -> 0x062B8444) */
 #define FN_MOVIE_QUAL_SYNC      0x062CC227u  /* SyncMovieRecQualPipeline(u32 1, u32 1) (ROM 0x062CC226) */
 #define FN_MOVIE_QUAL_PRESYNC   0x062CC263u  /* u32 PreSyncMovieRecQual(void) (ROM 0x062CC262) */
+#define FN_AVIO_SET_VISIBILITY  0x06331385u  /* u32 AVIO_PLANE_SetVisibility(u32 out, u32 slot, u32 mask, u32 cb) */
+#define FN_AVIO_VIS_NOOP_CB     0x06156395u  /* Panasonic stock sentinel no-op callback for AVIO_PLANE_SetVisibility */
 #define FN_SET_STILL_QUAL       0x06352A49u  /* SetPictureQuality(u32 qual, u32 write_eep=1) (ROM 0x06352A48) */
 #define FN_SET_ASPECT_RATIO     0x0638AC3Fu  /* SetAspectRatio(u32 exp_mode, u32 ar_u16) -> RAM+EEP+LV */
 #define FN_SET_MOVIE_QUAL       0x0638B2DDu  /* SetMovieRecQuality(u32 qual_code) -> RAM+EEP+LV (ROM 0x0638B2DC) */
@@ -287,7 +291,7 @@
 /* GH5S OSD pixel format: 0xRRGGBBAA (alpha in low byte) */
 #define RGBA(r, g, b, a) ((((uint32_t)(r)) << 24) | (((uint32_t)(g)) << 16) | (((uint32_t)(b)) << 8) | ((uint32_t)(a)))
 
-/* Matte Hardware Carbon v4.4 Palette (Option 1 "A+" — neutral broadcast monitor calibration) */
+/* Matte Hardware Carbon v4.4 Menu Palette (100% opaque) + Frameless Glass LiveView HUD */
 #define COL_BG_PURE             RGBA(0x0A, 0x0A, 0x0C, 0xFF)
 #define COL_BG_DARK             RGBA(0x0D, 0x0E, 0x10, 0xFF)
 #define COL_VAL_BOX             RGBA(0x0D, 0x0E, 0x11, 0xFF)
@@ -301,7 +305,12 @@
 #define COL_LINE                RGBA(0x2A, 0x2C, 0x34, 0xFF)
 #define COL_STEEL               RGBA(0x4A, 0x4F, 0x5A, 0xFF)
 #define COL_GREY_BAR            RGBA(0x52, 0x56, 0x62, 0xFF)
-#define COL_HUD_BG              RGBA(0x0D, 0x0E, 0x10, 0xE6)
+#define COL_HUD_BG              0x00000000u                  /* 100% transparent Glass HUD (full-screen OG) */
+#define COL_HUD_SHADOW          RGBA(0x00, 0x00, 0x00, 0xC8) /* 1px broadcast halo + drop-shadow for glass text */
+#define COL_HUD_PILL_BG         RGBA(0x0D, 0x0E, 0x10, 0x98) /* Translucent smoked pill for YP5.0 / idle CLIP */
+#define COL_HUD_VU_OFF          RGBA(0x0D, 0x0E, 0x10, 0x72) /* Subtle translucent inactive VU segment on video */
+#define COL_PREV_STRIP_BG       RGBA(0x0D, 0x0E, 0x10, 0x8C) /* Airy 55% smoked veil for MENU/SET Live-Preview */
+#define COL_PREV_FOOT_BG        RGBA(0x0D, 0x0E, 0x10, 0x9E) /* Translucent 62% footer bar under Live-Preview */
 #define COL_WHITE               RGBA(0xF8, 0xF9, 0xFA, 0xFF)
 #define COL_TEXT                RGBA(0xE0, 0xE2, 0xE6, 0xFF)
 #define COL_MUTED               RGBA(0x92, 0x96, 0x9E, 0xFF)
@@ -957,6 +966,72 @@ static inline void draw_text_right(const Canvas *cv, const AaFont *font, int32_t
     draw_text_n(cv, font, rx - w, font_y_for_cy(font, cy), s, 256, 0, fg, bg);
 }
 
+/* Write-only 2-pass broadcast shadowed text for 100% transparent Glass HUD over live video:
+ * Pass 1 paints a 1px cardinal halo + (+1,+1) drop shadow across the whole string (zero VRAM reads);
+ * Pass 2 draws smooth 2-bit AA glyphs blended onto shadow_col for crisp edges on bright skies & darks. */
+static int32_t draw_text_shadow_n(const Canvas *cv, const AaFont *font, int32_t x, int32_t y,
+                                  const char *s, int32_t max_chars, int32_t max_x,
+                                  uint32_t fg, uint32_t shadow_col) {
+    int32_t cx = x, cnt = 0;
+    const char *sp = s;
+    while (*sp && *sp != '\n' && cnt < max_chars) {
+        const AaGlyph *g = &font->glyphs[map_osd_char((uint8_t)*sp++)];
+        cnt++;
+        if (max_x > 0 && cx + (int32_t)g->adv > max_x) break;
+        int32_t gw = (int32_t)g->w;
+        int32_t gh = (int32_t)g->h;
+        if (gw > 0 && gh > 0) {
+            const uint8_t *dp = font->data + g->off;
+            uint32_t p = 0u;
+            int32_t px0 = cx + (int32_t)g->xoff;
+            for (int32_t row = 0; row < gh; row++) {
+                int32_t py = y + (int32_t)g->yoff + row;
+                if (py < -1 || py > cv->h) {
+                    p += (uint32_t)gw;
+                    continue;
+                }
+                volatile uint32_t *r_up  = (py > 0 && py - 1 < cv->h)      ? (volatile uint32_t *)(cv->base + (py - 1) * cv->stride) : 0;
+                volatile uint32_t *r_mid = (py >= 0 && py < cv->h)         ? (volatile uint32_t *)(cv->base + py * cv->stride)       : 0;
+                volatile uint32_t *r_dn  = (py + 1 >= 0 && py + 1 < cv->h) ? (volatile uint32_t *)(cv->base + (py + 1) * cv->stride) : 0;
+                for (int32_t col = 0; col < gw; col++) {
+                    uint32_t lv = (dp[p >> 2] >> (6u - ((p & 3u) << 1))) & 3u;
+                    p++;
+                    if (lv >= 2u) {
+                        int32_t px = px0 + col;
+                        if (r_mid) {
+                            if (px - 1 >= 0 && px - 1 < cv->w) r_mid[px - 1] = shadow_col;
+                            if (px + 1 >= 0 && px + 1 < cv->w) r_mid[px + 1] = shadow_col;
+                        }
+                        if (r_up && px >= 0 && px < cv->w) r_up[px] = shadow_col;
+                        if (r_dn) {
+                            if (px >= 0 && px < cv->w)         r_dn[px]     = shadow_col;
+                            if (px + 1 >= 0 && px + 1 < cv->w) r_dn[px + 1] = shadow_col;
+                        }
+                    }
+                }
+            }
+        }
+        cx += (int32_t)g->adv;
+    }
+    return draw_text_n(cv, font, x, y, s, max_chars, max_x, fg, shadow_col);
+}
+
+static inline int32_t draw_text_hud(const Canvas *cv, const AaFont *font, int32_t x, int32_t cy,
+                                    const char *s, uint32_t fg) {
+    return draw_text_shadow_n(cv, font, x, font_y_for_cy(font, cy), s, 256, 0, fg, COL_HUD_SHADOW);
+}
+
+static inline int32_t draw_text_hud_clip(const Canvas *cv, const AaFont *font, int32_t x, int32_t cy,
+                                         int32_t max_x, const char *s, uint32_t fg) {
+    return draw_text_shadow_n(cv, font, x, font_y_for_cy(font, cy), s, 256, max_x, fg, COL_HUD_SHADOW);
+}
+
+static inline void draw_text_hud_right(const Canvas *cv, const AaFont *font, int32_t rx, int32_t cy,
+                                       const char *s, uint32_t fg) {
+    int32_t w = text_w(font, s);
+    draw_text_shadow_n(cv, font, rx - w, font_y_for_cy(font, cy), s, 256, 0, fg, COL_HUD_SHADOW);
+}
+
 /* Word-wrap up to 2 lines vertically centered inside a [DISP] info block! */
 static void draw_text_wrap2(const Canvas *cv, const AaFont *font, int32_t x, int32_t box_cy,
                             int32_t max_w, int32_t line_step, const char *s, int32_t len,
@@ -996,16 +1071,19 @@ static int32_t measure_keycap_pair(const char *key, const char *lab, int32_t kpa
     return (text_w(&FONT_SM, key) + kpad) + 6 + text_w(&FONT_SM, lab);
 }
 
-static int32_t draw_keycap_pair(const Canvas *cv, int32_t x, int32_t cy,
-                                const char *key, const char *lab, int32_t kpad, int32_t gap_after) {
+static int32_t draw_keycap_pair_bg(const Canvas *cv, int32_t x, int32_t cy,
+                                   const char *key, const char *lab, int32_t kpad, int32_t gap_after,
+                                   uint32_t key_bg, uint32_t lab_bg, int shadowed) {
     int32_t kw = text_w(&FONT_SM, key) + kpad;
     int32_t kh = 28;
     int32_t ky = cy - (kh >> 1);
-    fill_rect(cv, x, ky, kw, kh, COL_KEYCAP_BG);
+    fill_rect(cv, x, ky, kw, kh, key_bg);
     draw_box(cv, x, ky, kw, kh, 1, COL_STEEL);
-    draw_text_mid(cv, &FONT_SM, x + (kw >> 1), cy, key, COL_WHITE, COL_KEYCAP_BG);
+    draw_text_mid(cv, &FONT_SM, x + (kw >> 1), cy, key, COL_WHITE, key_bg);
     int32_t lx = x + kw + 6;
-    int32_t lw = draw_text(cv, &FONT_SM, lx, cy, lab, COL_MUTED, COL_HDR_BG);
+    int32_t lw = shadowed
+        ? draw_text_hud(cv, &FONT_SM, lx, cy, lab, COL_TEXT)
+        : draw_text(cv, &FONT_SM, lx, cy, lab, COL_MUTED, lab_bg);
     return lx + lw + gap_after;
 }
 
@@ -2187,16 +2265,21 @@ static void update_vu_peaks(volatile OsdCtrl *c, uint32_t *out_l, uint32_t *out_
     *out_r = vr;
 }
 
-static void draw_vu_bar16(const Canvas *cv, int32_t x, int32_t y, uint32_t level, uint32_t peak,
-                          int32_t seg_w, int32_t seg_h, int32_t gap) {
+static void draw_vu_bar16_bg(const Canvas *cv, int32_t x, int32_t y, uint32_t level, uint32_t peak,
+                             int32_t seg_w, int32_t seg_h, int32_t gap, uint32_t off_col) {
     int32_t step = seg_w + gap;
     for (uint32_t i = 0u; i < 16u; i++) {
-        uint32_t col = (i < level) ? ((i >= 14u) ? COL_RED : ((i >= 10u) ? COL_YELLOW : COL_GREEN)) : COL_VU_OFF;
+        uint32_t col = (i < level) ? ((i >= 14u) ? COL_RED : ((i >= 10u) ? COL_YELLOW : COL_GREEN)) : off_col;
         if (peak > 0u && i == (peak - 1u) && i >= level) {
             col = COL_WHITE;
         }
         fill_rect(cv, x + (int32_t)(i * (uint32_t)step), y, seg_w, seg_h, col);
     }
+}
+
+static inline void draw_vu_bar16(const Canvas *cv, int32_t x, int32_t y, uint32_t level, uint32_t peak,
+                                 int32_t seg_w, int32_t seg_h, int32_t gap) {
+    draw_vu_bar16_bg(cv, x, y, level, peak, seg_w, seg_h, gap, COL_VU_OFF);
 }
 
 typedef struct {
@@ -2398,6 +2481,10 @@ static void draw_cropmasks(const Canvas *cv, uint32_t cropmask) {
         draw_box(cv, bx, by, bw, bh, 2, COL_AMBER);
         draw_text_right(cv, &FONT_SM, bx + bw - 10, by + 16, albl, COL_AMBER, 0u);
     }
+}
+
+static inline int is_letterbox_mask(uint32_t m) {
+    return (m == MASK_239_BLACK || m == MASK_XPAN_65_24 || m == MASK_185_FLAT);
 }
 
 /* -------------------------------------------------------------------------
@@ -2750,8 +2837,41 @@ static void draw_waveform_overlay(const Canvas *cv, volatile OsdCtrl *c, const L
 }
 
 /* -------------------------------------------------------------------------
- * Yi Peng OS v4.4 — Unified Noto Sans LiveView HUD (LCD 42px & EVF 28px)
+ * Yi Peng OS v5.1 — Frameless Glass LiveView HUD (LCD 46px & EVF 34px) + Live CCD Temp
  * ------------------------------------------------------------------------- */
+/* ROM-verified smoothed IMX294 sensor thermistor (0x05FC9222, Kelvin) with body fallback (0x05FC9226).
+ * Returns integer Celsius (-20..120), or -999 if sensor reading is outside plausible Kelvin bounds. */
+static int32_t read_sensor_temp_c(void) {
+    uint32_t k = (uint32_t)(*(volatile uint16_t *)ADDR_CCD_TEMP_K);
+    if (k < 253u || k > 393u) {
+        k = (uint32_t)(*(volatile uint16_t *)ADDR_BODY_TEMP_K);
+    }
+    if (k < 253u || k > 393u) return -999;
+    return (int32_t)k - 273;
+}
+
+static const char *fmt_temp_badge(char *buf, uint32_t *out_col, uint32_t normal_col) {
+    int32_t raw_tc = read_sensor_temp_c();
+    if (raw_tc <= -900) {
+        *out_col = COL_DIM;
+        return "--\x86""C";
+    }
+    int32_t tc = raw_tc;
+    int n = 0;
+    if (tc < 0) {
+        buf[n++] = '-';
+        tc = -tc;
+    }
+    char num[8];
+    fmt_uint((uint32_t)tc, num);
+    for (int i = 0; num[i]; i++) buf[n++] = num[i];
+    buf[n++] = '\x86';
+    buf[n++] = 'C';
+    buf[n] = '\0';
+    *out_col = (raw_tc >= 55) ? COL_RED : ((raw_tc >= 45) ? COL_AMBER : normal_col);
+    return buf;
+}
+
 static uint32_t compute_hud_hash(volatile OsdCtrl *c, int is_rec, uint8_t prof) {
     volatile OsdHist *hh = get_hist();
     uint32_t h = (c->flags & 0x3FFFu) ^ (c->cropmask << 12) ^ ((uint32_t)is_rec << 17);
@@ -2768,6 +2888,7 @@ static uint32_t compute_hud_hash(volatile OsdCtrl *c, int is_rec, uint8_t prof) 
     h ^= ((uint32_t)read_live_wb_mode())                           * 2654435761u;
     h ^= ((uint32_t)(*(volatile uint16_t *)ADDR_WB_K_TABLE))       * 40503u;
     h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_WB_K_SLOT))        * 65537u;
+    h ^= ((uint32_t)(read_sensor_temp_c() + 1000))                 * 2246822519u;
     if (is_rec) {
         h ^= ((uint32_t)hh->rec_sec * 131u) ^ ((uint32_t)hh->rec_min * 8191u);
     }
@@ -2849,58 +2970,93 @@ static void fmt_rec_badge(char *buf, int with_rec_word) {
     buf[p] = '\0';
 }
 
+static void draw_hud_sep(const Canvas *cv, int32_t x, int32_t cy) {
+    fill_rect(cv, x + 1, cy - 6, 1, 14, COL_HUD_SHADOW);
+    fill_rect(cv, x,     cy - 7, 1, 14, RGBA(0xFF, 0xFF, 0xFF, 0x5A));
+}
+
 static void draw_hud_top_42px(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
-                              uint32_t vl, uint32_t vr, int is_rec, int show_mini_vu) {
-    int32_t h = 46, cy = 23;
-    fill_rect(cv, 0, 0, cv->w, h - 1, COL_HUD_BG);
-    fill_rect(cv, 0, h - 1, cv->w, 1, COL_BORDER);
+                              uint32_t vl, uint32_t vr, int is_rec, int show_mini_vu, int redraw_chrome) {
+    int32_t cy = 20;
+    if (redraw_chrome) {
+        /* 1. LEFT ZONE: Status pill + Format · Bitrate */
+        int32_t lx;
+        if (is_rec) {
+            char rbuf[16];
+            fmt_rec_badge(rbuf, 1);
+            int32_t bw = text_w(&FONT_SM, rbuf) + 16;
+            fill_rect(cv, 12, 6, bw, 28, COL_RED);
+            draw_text_mid(cv, &FONT_SM, 12 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
+            lx = 12 + bw + 12;
+        } else {
+            int32_t bw = 80;
+            fill_rect(cv, 12, 6, bw, 28, COL_HUD_PILL_BG);
+            draw_box(cv, 12, 6, bw, 28, 1, COL_STEEL);
+            draw_text_mid(cv, &FONT_SM, 12 + (bw >> 1), cy, "\x8A YP5.0", COL_CYAN, COL_HUD_PILL_BG);
+            lx = 12 + bw + 12;
+        }
 
-    int32_t x;
-    if (is_rec) {
-        char rbuf[16];
-        fmt_rec_badge(rbuf, 1);
-        int32_t bw = text_w(&FONT_SM, rbuf) + 18;
-        fill_rect(cv, 8, 7, bw, 32, COL_RED);
-        draw_text_mid(cv, &FONT_SM, 8 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
-        x = 8 + bw + 12;
-    } else {
-        int32_t bw = 82;
-        fill_rect(cv, 8, 7, bw, 32, COL_CARD_SEL);
-        draw_box(cv, 8, 7, bw, 32, 1, COL_STEEL);
-        draw_text_mid(cv, &FONT_SM, 8 + (bw >> 1), cy, "\x8A YP5.0", COL_CYAN, COL_CARD_SEL);
-        x = 8 + bw + 12;
-    }
+        const char *ar_s = get_hud_ar_short();
+        lx += draw_text_hud(cv, &FONT_SM, lx, cy, ar_s, COL_WHITE);
+        lx += draw_text_hud(cv, &FONT_SM, lx, cy, " \x8B ", COL_MUTED);
 
-    uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
-    int is_vlog = (st_cur == 14u);
+        char mbuf[10];
+        fmt_uint(get_alli_mbps(), mbuf);
+        int ml = str_len(mbuf);
+        mbuf[ml++] = 'M'; mbuf[ml] = '\0';
+        lx += draw_text_hud(cv, &FONT_SM, lx, cy, mbuf, COL_TEXT);
 
-    const char *ar_s = get_hud_ar_short();
-    x += draw_text(cv, &FONT_MD, x, cy, ar_s, COL_WHITE, COL_HUD_BG) + 14;
+        /* 2. RIGHT ZONE (thermal badge grouped with VU telemetry) */
+        char tbuf[10];
+        uint32_t t_col = COL_TEXT;
+        const char *t_s = fmt_temp_badge(tbuf, &t_col, COL_TEXT);
+        int32_t t_w = text_w(&FONT_SM, t_s);
+        int32_t right_lim;
+        if (show_mini_vu) {
+            draw_hud_sep(cv, 699, cy);
+            draw_text_hud_right(cv, &FONT_SM, 690, cy, t_s, t_col);
+            right_lim = 690 - t_w - 14;
+        } else {
+            draw_text_hud_right(cv, &FONT_SM, cv->w - 14, cy, t_s, t_col);
+            right_lim = cv->w - 14 - t_w - 14;
+        }
 
-    char mbuf[10];
-    fmt_uint(get_alli_mbps(), mbuf);
-    int ml = str_len(mbuf);
-    mbuf[ml++] = 'M'; mbuf[ml] = '\0';
-    x += draw_text(cv, &FONT_MD, x, cy, mbuf, COL_TEXT, COL_HUD_BG) + 14;
+        /* 3. CENTER ZONE: Dual ISO | WB | Film Profile (mathematically centered!) */
+        uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+        int is_vlog = (st_cur == 14u);
 
-    uint8_t ssg = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
-    const char *sh_s = (ssg & 1u) ? "180\x86" : "SEC";
-    x += draw_text(cv, &FONT_MD, x, cy, sh_s, COL_TEXT, COL_HUD_BG) + 14;
+        uint32_t iso_col = COL_GREEN;
+        const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
+        if (iso_col == COL_MUTED) iso_col = COL_TEXT;
 
-    uint32_t iso_col = COL_GREEN;
-    const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
-    x += draw_text(cv, &FONT_MD, x, cy, iso_s, iso_col, COL_HUD_BG) + 14;
+        char wbuf[12];
+        uint32_t wb_col = COL_AMBER;
+        const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
+        if (wb_col == COL_MUTED) wb_col = COL_TEXT;
 
-    char wbuf[12];
-    uint32_t wb_col = COL_AMBER;
-    const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
-    x += draw_text(cv, &FONT_MD, x, cy, wb_s, wb_col, COL_HUD_BG) + 14;
+        const char *film_s = get_film_label(c, 1, s);
+        uint32_t fcol = is_vlog ? COL_WHITE : COL_ROSE;
 
-    const char *film_s = get_film_label(c, 1, s);
-    uint32_t fcol = (st_cur == 14u) ? COL_TEXT : COL_ROSE;
-    int32_t right_lim = show_mini_vu ? (cv->w - 196) : (cv->w - 12);
-    if (x + 40 < right_lim) {
-        draw_text_clip(cv, &FONT_MD, x, cy, right_lim, film_s, fcol, COL_HUD_BG);
+        int32_t w_iso  = text_w(&FONT_SM, iso_s);
+        int32_t w_wb   = text_w(&FONT_SM, wb_s);
+        int32_t w_film = text_w(&FONT_SM, film_s);
+        const int32_t sgap = 20; /* 9px + 1px sep + 10px */
+        int32_t avail = right_lim - (lx + 14);
+        int32_t tot_c = w_iso + sgap + w_wb + sgap + w_film;
+        int32_t cx_start = (tot_c < avail) ? (lx + 14 + ((avail - tot_c) >> 1)) : (lx + 14);
+
+        if (avail > 80) {
+            int32_t x = cx_start;
+            x += draw_text_hud(cv, &FONT_SM, x, cy, iso_s, iso_col);
+            draw_hud_sep(cv, x + 9, cy);
+            x += sgap;
+            x += draw_text_hud(cv, &FONT_SM, x, cy, wb_s, wb_col);
+            if (x + sgap + 24 < right_lim) {
+                draw_hud_sep(cv, x + 9, cy);
+                x += sgap;
+                draw_text_hud_clip(cv, &FONT_SM, x, cy, right_lim, film_s, fcol);
+            }
+        }
     }
 
     if (show_mini_vu) {
@@ -2911,20 +3067,20 @@ static void draw_hud_top_42px(const Canvas *cv, volatile OsdCtrl *c, const UiStr
         int32_t vx = cv->w - 190;
         for (uint32_t i = 0u; i < 8u; i++) {
             uint32_t cl = (i < vl8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
-                        : ((pl8 > 0u && i == (pl8 - 1u)) ? COL_WHITE : COL_VU_OFF);
+                        : ((pl8 > 0u && i == (pl8 - 1u)) ? COL_WHITE : COL_HUD_VU_OFF);
             uint32_t cr = (i < vr8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
-                        : ((pr8 > 0u && i == (pr8 - 1u)) ? COL_WHITE : COL_VU_OFF);
-            fill_rect(cv, vx + (int32_t)(i * 15u), 10, 12, 11, cl);
-            fill_rect(cv, vx + (int32_t)(i * 15u), 25, 12, 11, cr);
+                        : ((pr8 > 0u && i == (pr8 - 1u)) ? COL_WHITE : COL_HUD_VU_OFF);
+            fill_rect(cv, vx + (int32_t)(i * 15u), 8,  12, 10, cl);
+            fill_rect(cv, vx + (int32_t)(i * 15u), 22, 12, 10, cr);
         }
         int32_t cx_clip = cv->w - 62;
         if (c->vu_clip_timer > 0u) {
-            fill_rect(cv, cx_clip, 9, 54, 28, COL_RED);
-            draw_text_mid(cv, &FONT_SM, cx_clip + 27, cy, "CLIP", COL_WHITE, COL_RED);
+            fill_rect(cv, cx_clip, 7, 50, 26, COL_RED);
+            draw_text_mid(cv, &FONT_SM, cx_clip + 25, cy, "CLIP", COL_WHITE, COL_RED);
         } else {
-            fill_rect(cv, cx_clip, 9, 54, 28, COL_VU_OFF);
-            draw_box(cv, cx_clip, 9, 54, 28, 1, COL_BORDER);
-            draw_text_mid(cv, &FONT_SM, cx_clip + 27, cy, "CLIP", COL_DIM, COL_VU_OFF);
+            fill_rect(cv, cx_clip, 7, 50, 26, COL_HUD_PILL_BG);
+            draw_box(cv, cx_clip, 7, 50, 26, 1, COL_BORDER);
+            draw_text_mid(cv, &FONT_SM, cx_clip + 25, cy, "CLIP", COL_MUTED, COL_HUD_PILL_BG);
         }
     }
 }
@@ -2934,19 +3090,17 @@ static void draw_hud_bottom_42px(const Canvas *cv, volatile OsdCtrl *c, const Ui
     int32_t y0 = cv->h - 46;
     int32_t cy = y0 + 23;
     if (redraw_chrome) {
-        fill_rect(cv, 0, y0 + 1, cv->w, 45, COL_HUD_BG);
-        fill_rect(cv, 0, y0, cv->w, 1, COL_BORDER);
-        draw_text(cv, &FONT_SM, 10, y0 + 13, "L", COL_TEXT, COL_HUD_BG);
-        draw_text(cv, &FONT_SM, 10, y0 + 32, "R", COL_TEXT, COL_HUD_BG);
+        draw_text_hud(cv, &FONT_SM, 10, y0 + 13, "L", COL_WHITE);
+        draw_text_hud(cv, &FONT_SM, 10, y0 + 32, "R", COL_WHITE);
 
         uint8_t g = *(volatile uint8_t *)ADDR_EEP_MIC_GAIN;
         if (g > 18u) g = 12u;
         char gstr[16];
         fmt_signed((int32_t)g - 12, " dB", gstr);
-        draw_text(cv, &FONT_MD, 326, cy, gstr, COL_TEXT, COL_HUD_BG);
+        draw_text_hud(cv, &FONT_MD, 326, cy, gstr, COL_WHITE);
 
         int lim = (((*(volatile uint32_t *)ADDR_EEP_CUST_BITS) >> 28) & 1u) ? 1 : 0;
-        draw_text(cv, &FONT_SM, 412, cy, lim ? "LIM ON" : "LIM OFF", lim ? COL_GREEN : COL_DIM, COL_HUD_BG);
+        draw_text_hud(cv, &FONT_SM, 412, cy, lim ? "LIM ON" : "LIM OFF", lim ? COL_GREEN : COL_MUTED);
 
         char rinfo[48];
         int p = 0;
@@ -2955,61 +3109,81 @@ static void draw_hud_bottom_42px(const Canvas *cv, volatile OsdCtrl *c, const Ui
         rinfo[p++] = ' '; rinfo[p++] = '\x8B'; rinfo[p++] = ' ';
         for (int i = 0; s->hdr_hdmi[i]; i++) rinfo[p++] = s->hdr_hdmi[i];
         rinfo[p] = '\0';
-        draw_text_right(cv, &FONT_SM, cv->w - 12, cy, rinfo, COL_MUTED, COL_HUD_BG);
+        draw_text_hud_right(cv, &FONT_SM, cv->w - 12, cy, rinfo, COL_TEXT);
     }
 
-    draw_vu_bar16(cv, 30, y0 + 7,  vl, c->vu_peak_l, 16, 13, 2);
-    draw_vu_bar16(cv, 30, y0 + 25, vr, c->vu_peak_r, 16, 13, 2);
+    draw_vu_bar16_bg(cv, 30, y0 + 7,  vl, c->vu_peak_l, 16, 13, 2, COL_HUD_VU_OFF);
+    draw_vu_bar16_bg(cv, 30, y0 + 25, vr, c->vu_peak_r, 16, 13, 2, COL_HUD_VU_OFF);
     fill_rect(cv, 30 + 10 * 18 - 1, y0 + 5, 2, 36, COL_YELLOW);
 
     if (c->vu_clip_timer > 0u) {
         fill_rect(cv, 502, y0 + 9, 60, 28, COL_RED);
         draw_text_mid(cv, &FONT_SM, 532, cy, "CLIP", COL_WHITE, COL_RED);
     } else {
-        fill_rect(cv, 502, y0 + 9, 60, 28, COL_VU_OFF);
+        fill_rect(cv, 502, y0 + 9, 60, 28, COL_HUD_PILL_BG);
         draw_box(cv, 502, y0 + 9, 60, 28, 1, COL_BORDER);
-        draw_text_mid(cv, &FONT_SM, 532, cy, "CLIP", COL_DIM, COL_VU_OFF);
+        draw_text_mid(cv, &FONT_SM, 532, cy, "CLIP", COL_MUTED, COL_HUD_PILL_BG);
     }
 }
 
 static void draw_hud_evf_minimal_28px(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
-                                      uint32_t vl, uint32_t vr, int is_rec) {
+                                      uint32_t vl, uint32_t vr, int is_rec, int redraw_chrome) {
     int32_t cy = 17;
-    fill_rect(cv, 0, 0, cv->w, 33, COL_HUD_BG);
-    fill_rect(cv, 0, 33, cv->w, 1, COL_BORDER);
+    if (redraw_chrome) {
+        int32_t lx;
+        if (is_rec) {
+            char rbuf[12];
+            fmt_rec_badge(rbuf, 0);
+            int32_t bw = text_w(&FONT_SM, rbuf) + 14;
+            fill_rect(cv, 10, 4, bw, 26, COL_RED);
+            draw_text_mid(cv, &FONT_SM, 10 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
+            lx = 10 + bw + 10;
+        } else {
+            lx = 12 + draw_text_hud(cv, &FONT_SM, 12, cy, "\x8A YP5.0", COL_CYAN) + 10;
+        }
 
-    int32_t x;
-    if (is_rec) {
-        char rbuf[12];
-        fmt_rec_badge(rbuf, 0);
-        int32_t bw = text_w(&FONT_SM, rbuf) + 14;
-        fill_rect(cv, 10, 4, bw, 26, COL_RED);
-        draw_text_mid(cv, &FONT_SM, 10 + (bw >> 1), cy, rbuf, COL_WHITE, COL_RED);
-        x = 10 + bw + 12;
-    } else {
-        x = 12 + draw_text(cv, &FONT_SM, 12, cy, "\x8A YP5.0", COL_CYAN, COL_HUD_BG) + 12;
-    }
+        lx += draw_text_hud(cv, &FONT_SM, lx, cy, get_hud_ar_short(), COL_WHITE);
 
-    uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
-    int is_vlog = (st_cur == 14u);
+        char tbuf[10];
+        uint32_t t_col = COL_TEXT;
+        const char *t_s = fmt_temp_badge(tbuf, &t_col, COL_TEXT);
+        int32_t t_w = text_w(&FONT_SM, t_s);
+        draw_hud_sep(cv, 605, cy);
+        draw_text_hud_right(cv, &FONT_SM, 596, cy, t_s, t_col);
+        int32_t right_lim = 596 - t_w - 12;
 
-    x += draw_text(cv, &FONT_SM, x, cy, get_hud_ar_short(), COL_WHITE, COL_HUD_BG) + 12;
+        uint8_t st_cur = *(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR;
+        int is_vlog = (st_cur == 14u);
 
-    uint8_t ssg = *(volatile uint8_t *)ADDR_EEP_SS_GAIN;
-    x += draw_text(cv, &FONT_SM, x, cy, (ssg & 1u) ? "180\x86" : "SEC", COL_MUTED, COL_HUD_BG) + 12;
+        uint32_t iso_col = COL_GREEN;
+        const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
+        if (iso_col == COL_MUTED) iso_col = COL_TEXT;
 
-    uint32_t iso_col = COL_GREEN;
-    const char *iso_s = get_hud_iso_badge(is_vlog, &iso_col);
-    x += draw_text(cv, &FONT_SM, x, cy, iso_s, iso_col, COL_HUD_BG) + 12;
+        char wbuf[12];
+        uint32_t wb_col = COL_AMBER;
+        const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
+        if (wb_col == COL_MUTED) wb_col = COL_TEXT;
 
-    char wbuf[12];
-    uint32_t wb_col = COL_AMBER;
-    const char *wb_s = fmt_wb_badge(wbuf, &wb_col);
-    x += draw_text(cv, &FONT_SM, x, cy, wb_s, wb_col, COL_HUD_BG) + 12;
+        const char *film_s = get_film_label(c, 1, s);
+        uint32_t fcol = is_vlog ? COL_WHITE : COL_ROSE;
 
-    const char *film_s = get_film_label(c, 1, s);
-    if (x + 36 < 600) {
-        draw_text_clip(cv, &FONT_SM, x, cy, 600, film_s, (st_cur == 14u) ? COL_TEXT : COL_ROSE, COL_HUD_BG);
+        const int32_t sgap = 18;
+        int32_t tot_c = text_w(&FONT_SM, iso_s) + sgap + text_w(&FONT_SM, wb_s) + sgap + text_w(&FONT_SM, film_s);
+        int32_t avail = right_lim - (lx + 12);
+        int32_t x = (tot_c < avail) ? (lx + 12 + ((avail - tot_c) >> 1)) : (lx + 12);
+        if (avail > 72) {
+            x += draw_text_hud(cv, &FONT_SM, x, cy, iso_s, iso_col);
+            draw_hud_sep(cv, x + 8, cy);
+            x += sgap;
+            x += draw_text_hud(cv, &FONT_SM, x, cy, wb_s, wb_col);
+            if (x + sgap + 24 < right_lim) {
+                draw_hud_sep(cv, x + 8, cy);
+                x += sgap;
+                draw_text_hud_clip(cv, &FONT_SM, x, cy, right_lim, film_s, fcol);
+            }
+        }
+
+        draw_text_hud_right(cv, &FONT_SM, cv->w - 12, cy, (c->last_lcdevf != 0u) ? "EVF" : "LCD", COL_MUTED);
     }
 
     uint32_t vmax = (vl > vr) ? vl : vr;
@@ -3018,7 +3192,7 @@ static void draw_hud_evf_minimal_28px(const Canvas *cv, volatile OsdCtrl *c, con
     uint32_t p8   = (pmax + 1u) >> 1;
     for (uint32_t i = 0u; i < 8u; i++) {
         uint32_t bcol = (i < v8) ? ((i >= 7u) ? COL_RED : ((i >= 5u) ? COL_YELLOW : COL_GREEN))
-                      : ((p8 > 0u && i == (p8 - 1u)) ? COL_WHITE : COL_VU_OFF);
+                      : ((p8 > 0u && i == (p8 - 1u)) ? COL_WHITE : COL_HUD_VU_OFF);
         fill_rect(cv, 616 + (int32_t)(i * 15u), 9, 12, 16, bcol);
     }
 
@@ -3026,10 +3200,10 @@ static void draw_hud_evf_minimal_28px(const Canvas *cv, volatile OsdCtrl *c, con
         fill_rect(cv, 746, 4, 54, 26, COL_RED);
         draw_text_mid(cv, &FONT_SM, 773, cy, "CLIP", COL_WHITE, COL_RED);
     } else {
-        fill_rect(cv, 746, 4, 54, 26, COL_VU_OFF);
-        draw_text_mid(cv, &FONT_SM, 773, cy, "CLIP", COL_DIM, COL_VU_OFF);
+        fill_rect(cv, 746, 4, 54, 26, COL_HUD_PILL_BG);
+        draw_box(cv, 746, 4, 54, 26, 1, COL_BORDER);
+        draw_text_mid(cv, &FONT_SM, 773, cy, "CLIP", COL_MUTED, COL_HUD_PILL_BG);
     }
-    draw_text_right(cv, &FONT_SM, cv->w - 10, cy, (c->last_lcdevf != 0u) ? "EVF" : "LCD", COL_DIM, COL_HUD_BG);
 }
 
 static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s,
@@ -3039,7 +3213,7 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
 
     uint32_t hhash = compute_hud_hash(c, is_rec, prof);
     int prof_changed = (prof != c->last_hud_prof);
-    int redraw_chrome = force_full || prof_changed || (fb != c->last_hud_fb) || (hhash != c->last_hud_hash);
+    int redraw_chrome = force_full || from_flip || prof_changed || (fb != c->last_hud_fb) || (hhash != c->last_hud_hash);
     int wrote = 0;
 
     if (prof_changed && !from_flip) {
@@ -3055,10 +3229,8 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
     if (from_flip && prof != HUD_PROF_OFF) {
         if (prof == HUD_PROF_TOP) {
             fill_rect(cv, 0, 46, cv->w, 52, 0x00000000u);
-            fill_rect(cv, cv->w - 64, 98, 64, 260, 0x00000000u);
         } else if (prof == HUD_PROF_MINIMAL) {
             fill_rect(cv, 0, 34, cv->w, 64, 0x00000000u);
-            fill_rect(cv, cv->w - 64, 98, 64, 260, 0x00000000u);
         } else if (prof == HUD_PROF_FULL) {
             fill_rect(cv, 0, 46, cv->w, 52, 0x00000000u);
             fill_rect(cv, 0, cv->h - 98, cv->w, 52, 0x00000000u);
@@ -3066,6 +3238,21 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
             fill_rect(cv, cv->w - 72, 98, 72, cv->h - 196, 0x00000000u);
         } else if (prof == HUD_PROF_AUDIO) {
             fill_rect(cv, 0, cv->h - 98, cv->w, 52, 0x00000000u);
+        }
+        wrote = 1;
+    }
+
+    /* Clear active Glass HUD strip(s) BEFORE guides/cropmasks so letterbox masks & edge-to-edge
+     * vertical guide lines stay intact underneath shadowed HUD text (zero transparent punch-out!). */
+    if (redraw_chrome && prof != HUD_PROF_OFF) {
+        uint32_t strip_bg = is_letterbox_mask(c->cropmask) ? COL_MASK_BLACK : COL_HUD_BG;
+        if (prof == HUD_PROF_TOP || prof == HUD_PROF_FULL) {
+            fill_rect(cv, 0, 0, cv->w, 46, strip_bg);
+        } else if (prof == HUD_PROF_MINIMAL) {
+            fill_rect(cv, 0, 0, cv->w, 34, strip_bg);
+        }
+        if (prof == HUD_PROF_FULL || prof == HUD_PROF_AUDIO) {
+            fill_rect(cv, 0, cv->h - 46, cv->w, 46, strip_bg);
         }
         wrote = 1;
     }
@@ -3112,11 +3299,11 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
     update_vu_peaks(c, &vl, &vr);
 
     if (prof == HUD_PROF_MINIMAL) {
-        draw_hud_evf_minimal_28px(cv, c, s, vl, vr, is_rec);
+        draw_hud_evf_minimal_28px(cv, c, s, vl, vr, is_rec, redraw_chrome);
     } else if (prof == HUD_PROF_TOP) {
-        draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 1);
+        draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 1, redraw_chrome);
     } else if (prof == HUD_PROF_FULL) {
-        if (redraw_chrome) draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 0);
+        draw_hud_top_42px(cv, c, s, vl, vr, is_rec, 0, redraw_chrome);
         draw_hud_bottom_42px(cv, c, s, vl, vr, redraw_chrome);
     } else if (prof == HUD_PROF_AUDIO) {
         draw_hud_bottom_42px(cv, c, s, vl, vr, redraw_chrome);
@@ -3136,10 +3323,11 @@ static const char *get_exit_keycap(volatile OsdCtrl *c) {
     return "Q.MENU";
 }
 
-static void draw_centered_footer(const Canvas *cv, int32_t fy, int32_t fh,
-                                 const char *const *keys, const char *const *labs, int count) {
+static void draw_centered_footer_bg(const Canvas *cv, int32_t fy, int32_t fh,
+                                    const char *const *keys, const char *const *labs, int count,
+                                    uint32_t bg, int airy) {
     fill_rect(cv, 0, fy, cv->w, 1, COL_BORDER);
-    fill_rect(cv, 0, fy + 1, cv->w, fh - 1, COL_HDR_BG);
+    fill_rect(cv, 0, fy + 1, cv->w, fh - 1, bg);
 
     int32_t kpad = 16, gap = 16;
     int32_t tot = 0;
@@ -3156,9 +3344,15 @@ static void draw_centered_footer(const Canvas *cv, int32_t fy, int32_t fh,
     }
     int32_t fx = (tot < cv->w - 16) ? ((cv->w - tot) >> 1) : 10;
     int32_t cy = fy + (fh >> 1);
+    uint32_t kbg = airy ? COL_HUD_PILL_BG : COL_KEYCAP_BG;
     for (int i = 0; i < count; i++) {
-        fx = draw_keycap_pair(cv, fx, cy, keys[i], labs[i], kpad, gap);
+        fx = draw_keycap_pair_bg(cv, fx, cy, keys[i], labs[i], kpad, gap, kbg, bg, airy);
     }
+}
+
+static inline void draw_centered_footer(const Canvas *cv, int32_t fy, int32_t fh,
+                                        const char *const *keys, const char *const *labs, int count) {
+    draw_centered_footer_bg(cv, fy, fh, keys, labs, count, COL_HDR_BG, 0);
 }
 
 /* Smooth 2-bit anti-aliased 5-pointed star sprites (15x15 header tab, 11x11 pinned row) */
@@ -3194,12 +3388,92 @@ static void draw_star_icon(const Canvas *cv, int32_t cx, int32_t cy, int large, 
     }
 }
 
+static int32_t measure_tabs_end_x(const UiStrings *s) {
+    int32_t x = 8;
+    for (uint32_t t = 0u; t < NUM_TABS; t++) {
+        int32_t tw = (t == TAB_FAV) ? 40 : (text_w(&FONT_MD, s->tabs[t]) + 12);
+        x += tw + 2;
+    }
+    return x;
+}
+
+static void draw_menu_hdr_right(const Canvas *cv, volatile OsdCtrl *c, uint32_t active_tab,
+                                int info_open, const UiStrings *s, int clear_bg) {
+    if (active_tab >= NUM_TABS) active_tab = 0u;
+    uint32_t acc = TAB_ACCENTS[active_tab];
+    volatile OsdHist *hh = get_hist();
+    uint32_t rcnt_hdr = tab_row_count(active_tab);
+    uint32_t cur_row_hdr = (c->menu_cursor & 0xFFFFu);
+    if (cur_row_hdr == TAB_BAR_ROW || cur_row_hdr >= rcnt_hdr) cur_row_hdr = 0u;
+
+    if (clear_bg) {
+        int32_t cx0 = measure_tabs_end_x(s) + 4;
+        if (cx0 < cv->w - 2) {
+            fill_rect(cv, cx0, 4, cv->w - 2 - cx0, 49, COL_HDR_BG);
+        }
+    }
+
+    if (hh->fav_toast_timer > 0u) {
+        const char *tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
+                         : ((hh->fav_toast_added == 1u) ? "+ FAVORIS" : "- FAVORIS");
+        if (get_lang_idx(c) != LANG_FR) {
+            tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
+                 : ((hh->fav_toast_added == 1u) ? "+ FAVORITE" : "- FAVORITE");
+        }
+        uint32_t tbg = (hh->fav_toast_added == 1u) ? COL_FAV
+                     : ((hh->fav_toast_added == 2u) ? COL_RED : COL_STEEL);
+        uint32_t tfg = (hh->fav_toast_added == 1u) ? COL_BG_PURE : COL_WHITE;
+        int32_t bw = text_w(&FONT_SM, tlbl) + 22;
+        int32_t bx = cv->w - 14 - bw;
+        fill_rect(cv, bx, 13, bw, 32, tbg);
+        draw_text_mid(cv, &FONT_SM, bx + (bw >> 1), 29, tlbl, tfg, tbg);
+        return;
+    }
+
+    int32_t rx = cv->w - 14;
+    int multi_page = (!info_open && rcnt_hdr > 6u);
+    char tbuf[10];
+    uint32_t t_col = COL_TEXT;
+    const char *t_s = fmt_temp_badge(tbuf, &t_col, COL_TEXT);
+
+    if (multi_page) {
+        /* Compact "P1/2 ▼ · 38°C" (~114px) — guaranteed zero overlap with FR/IT FAV star tab (x <= 683) */
+        draw_text_right(cv, &FONT_SM, rx, 29, t_s, t_col, COL_HDR_BG);
+        rx -= text_w(&FONT_SM, t_s);
+        draw_text_right(cv, &FONT_SM, rx, 29, " \x8B ", COL_DIM, COL_HDR_BG);
+        rx -= text_w(&FONT_SM, " \x8B ");
+        char pg[10];
+        pg[0] = 'P';
+        pg[1] = (cur_row_hdr >= 6u) ? '2' : '1';
+        pg[2] = '/';
+        pg[3] = '2';
+        pg[4] = ' ';
+        pg[5] = (cur_row_hdr >= 6u) ? '\x8F' : '\x90';
+        pg[6] = '\0';
+        draw_text_right(cv, &FONT_SM, rx, 29, pg, acc, COL_HDR_BG);
+    } else {
+        /* 1-page tabs & [DISP] card: "38°C · 200A/150L" (160px -> starts at x=726, 40px+ clear of FAV) */
+        char br[20], n1[12], n2[12];
+        int p = 0;
+        fmt_uint(get_alli_mbps(), n1);
+        fmt_uint(get_longg_mbps(), n2);
+        for (int i = 0; n1[i]; i++) br[p++] = n1[i];
+        br[p++] = 'A'; br[p++] = '/';
+        for (int i = 0; n2[i]; i++) br[p++] = n2[i];
+        br[p++] = 'L'; br[p] = '\0';
+        draw_text_right(cv, &FONT_SM, rx, 29, br, COL_MUTED, COL_HDR_BG);
+        rx -= text_w(&FONT_SM, br);
+        draw_text_right(cv, &FONT_SM, rx, 29, " \x8B ", COL_DIM, COL_HDR_BG);
+        rx -= text_w(&FONT_SM, " \x8B ");
+        draw_text_right(cv, &FONT_SM, rx, 29, t_s, t_col, COL_HDR_BG);
+    }
+}
+
 static void draw_menu_chrome(const Canvas *cv, volatile OsdCtrl *c, uint32_t active_tab,
                              int tab_focused, const UiStrings *s) {
     if (active_tab >= NUM_TABS) active_tab = 0u;
     uint32_t acc = TAB_ACCENTS[active_tab];
     int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
-    volatile OsdHist *hh = get_hist();
 
     /* 58px XL Single-Row Header with 5 Cinema Tabs + Compact FAV Star Pill */
     fill_rect(cv, 0, 0, cv->w, 57, COL_HDR_BG);
@@ -3235,43 +3509,7 @@ static void draw_menu_chrome(const Canvas *cv, volatile OsdCtrl *c, uint32_t act
     uint32_t cur_row_hdr = (c->menu_cursor & 0xFFFFu);
     if (cur_row_hdr == TAB_BAR_ROW || cur_row_hdr >= rcnt_hdr) cur_row_hdr = 0u;
 
-    if (hh->fav_toast_timer > 0u) {
-        const char *tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
-                         : ((hh->fav_toast_added == 1u) ? "+ FAVORIS" : "- FAVORIS");
-        if (get_lang_idx(c) != LANG_FR) {
-            tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
-                 : ((hh->fav_toast_added == 1u) ? "+ FAVORITE" : "- FAVORITE");
-        }
-        uint32_t tbg = (hh->fav_toast_added == 1u) ? COL_FAV
-                     : ((hh->fav_toast_added == 2u) ? COL_RED : COL_STEEL);
-        uint32_t tfg = (hh->fav_toast_added == 1u) ? COL_BG_PURE : COL_WHITE;
-        int32_t bw = text_w(&FONT_SM, tlbl) + 22;
-        int32_t bx = cv->w - 14 - bw;
-        fill_rect(cv, bx, 13, bw, 32, tbg);
-        draw_text_mid(cv, &FONT_SM, bx + (bw >> 1), 29, tlbl, tfg, tbg);
-    } else {
-        char hdr[32];
-        int p = 0;
-        if (!info_open && rcnt_hdr > 6u) {
-            hdr[p++] = 'P';
-            hdr[p++] = (cur_row_hdr >= 6u) ? '2' : '1';
-            hdr[p++] = '/';
-            hdr[p++] = '2';
-            hdr[p++] = ' ';
-            hdr[p++] = (cur_row_hdr >= 6u) ? '\x8F' : '\x90';
-            hdr[p++] = ' ';
-            hdr[p++] = '\x8B';
-            hdr[p++] = ' ';
-        }
-        char n1[12], n2[12];
-        fmt_uint(get_alli_mbps(), n1);
-        fmt_uint(get_longg_mbps(), n2);
-        for (int i = 0; n1[i]; i++) hdr[p++] = n1[i];
-        hdr[p++] = 'A'; hdr[p++] = '/';
-        for (int i = 0; n2[i]; i++) hdr[p++] = n2[i];
-        hdr[p++] = 'L'; hdr[p] = '\0';
-        draw_text_right(cv, &FONT_SM, cv->w - 14, 29, hdr, (!info_open && rcnt_hdr > 6u) ? acc : COL_MUTED, COL_HDR_BG);
-    }
+    draw_menu_hdr_right(cv, c, active_tab, info_open, s, 0);
 
     /* Zero-Overdraw Gutters ONLY (y = 58..556) + Multi-Page Scroll Rail in Right Gutter */
     fill_rect(cv, 0,   58, 12,          498, COL_BG_DARK);
@@ -4144,12 +4382,12 @@ static void draw_live_preview_strip(const Canvas *cv, volatile OsdCtrl *c, uint3
     query_item_view(item_id, c, s, vtmp, &iv);
     int locked = (iv.widget == WIDGET_LOCKED);
 
-    uint32_t sbg = RGBA(0x0D, 0x0E, 0x10, 0xF6);
+    uint32_t sbg = COL_PREV_STRIP_BG;
     fill_rect(cv, 0, by, cv->w, 2, acc);
     fill_rect(cv, 0, by + 2, cv->w, 46, sbg);
 
     int32_t cy = by + 25;
-    draw_text_clip(cv, &FONT_MD, 16, cy, 340, s->items[item_id].title, COL_WHITE, sbg);
+    draw_text_hud_clip(cv, &FONT_MD, 16, cy, 340, s->items[item_id].title, COL_WHITE);
     if (!locked) {
         draw_center_widget(cv, 514, cy, &iv, 1, acc, sbg);
     }
@@ -4158,7 +4396,7 @@ static void draw_live_preview_strip(const Canvas *cv, volatile OsdCtrl *c, uint3
     const char *pkeys[4];
     for (int i = 0; i < 3; i++) pkeys[i] = s->prev_keys[i];
     pkeys[3] = get_exit_keycap(c);
-    draw_centered_footer(cv, by + 48, 36, pkeys, s->prev_labs, 4);
+    draw_centered_footer_bg(cv, by + 48, 36, pkeys, s->prev_labs, 4, COL_PREV_FOOT_BG, 1);
 }
 
 /* -------------------------------------------------------------------------
@@ -4204,7 +4442,8 @@ static uint32_t compute_menu_state(volatile OsdCtrl *c) {
     h ^= ((uint32_t)(*(volatile uint8_t *)ADDR_RAM_A4K_MODE)) * 65521u;
     h ^= ((uint32_t)is_creative_video_mode() << 31)
        ^ ((uint32_t)(*(volatile uint8_t *)ADDR_PIPE_MODE) * 65537u)
-       ^ ((uint32_t)(*(volatile uint8_t *)ADDR_EXP_MODE) << 8);
+       ^ ((uint32_t)(*(volatile uint8_t *)ADDR_EXP_MODE) << 8)
+       ^ ((uint32_t)(read_sensor_temp_c() + 1000) * 1597334677u);
     volatile OsdHist *hh = get_hist();
     h ^= hh->fav_lo ^ (hh->fav_hi * 2654435761u)
        ^ ((hh->fav_toast_timer > 0u) ? (0xA5000000u ^ ((uint32_t)hh->fav_toast_added << 20)) : 0u);
@@ -4301,6 +4540,8 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
                 int closing_info = (c->last_info_open != 0u) && !(c->flags & FLAG_INFO_OPEN);
                 if (closing_info) {
                     draw_menu_chrome(cv, c, tab, tab_focused, s);
+                } else {
+                    draw_menu_hdr_right(cv, c, tab, info_open, s, 1);
                 }
                 draw_menu_content(cv, c, tab, row, s, c->last_menu_row, closing_info ? 1 : 0);
                 c->last_menu_state = st_hash;
@@ -5445,11 +5686,31 @@ static inline void draw_front_if_vou0_idle(volatile OsdCtrl *c, int force_full) 
     unlock_task_ctx(c);
 }
 
+/* Hides secondary VOU0 GFX planes (bits 0..2: AF/MF reticle & overlays, +0x84/+0xE4) via the 100%
+ * unused AVIO visibility slot 0x10 (0x082D425C) with stock Panasonic mask 0xF8 (keeping bit 3 =
+ * main 900x600 OSD menu plane +0x1C8 ON!), and restores slot 0x10 = 0xFF in LiveView / Live-Preview.
+ * MUST only be called from Task 240 (osd_key_hook_impl), never from AVIO flip hooks. */
+static void sync_menu_gfx1_visibility(volatile OsdCtrl *c) {
+    volatile OsdHist *hh = get_hist();
+    int want_hide = ((c->flags & FLAG_MENU_OPEN) != 0u) && ((c->flags & FLAG_LIVE_PREVIEW) == 0u);
+    uint8_t cur_slot = *(volatile uint8_t *)0x082D425Cu;
+    if (want_hide && (hh->gfx1_hidden == 0u || cur_slot != 0xF8u)) {
+        ((uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t))FN_AVIO_SET_VISIBILITY)(
+            0u, 0x10u, 0xF8u, FN_AVIO_VIS_NOOP_CB);
+        hh->gfx1_hidden = 1u;
+    } else if (!want_hide && (hh->gfx1_hidden != 0u || cur_slot != 0xFFu)) {
+        ((uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t))FN_AVIO_SET_VISIBILITY)(
+            0u, 0x10u, 0xFFu, FN_AVIO_VIS_NOOP_CB);
+        hh->gfx1_hidden = 0u;
+    }
+}
+
 /* Instant 60Hz Menu Front-Buffer Paint (<2ms cached L1/L2, zero 250ms 4Hz postboot1 wait!):
  * When FLAG_MENU_OPEN is set, our menu owns 100% of the 900x600 screen (opaque), so we can
  * paint surgical 2-card diffs (0.4 ms) or full tabs (2 ms) directly to the live front-buffer
  * on every dial click without waiting for postboot1's 4Hz idle flip! */
 static inline void wake_ui_frame(volatile OsdCtrl *c, int force_full) {
+    sync_menu_gfx1_visibility(c);
     if ((c->flags & FLAG_MENU_OPEN) != 0u) {
         if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u && try_lock_task_ctx(c)) {
             if (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u) {
@@ -5681,6 +5942,7 @@ int osd_key_hook_impl(UiMsg *msg) {
                     wake_ui_frame(c, 0);
                 }
             }
+            sync_menu_gfx1_visibility(c);
             uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
             uint32_t vr = *(volatile uint32_t *)ADDR_VU_LEVEL_R;
             if (vl > 16u) vl = 0u;
@@ -5804,6 +6066,7 @@ int osd_key_hook_impl(UiMsg *msg) {
         if (w0_press & (KEY_PLAY | KEY_SHUTTER_HALF | KEY_SHUTTER_FULL | KEY_MOVIE)) {
             if (c->flags & FLAG_MENU_OPEN) {
                 c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                sync_menu_gfx1_visibility(c);
             }
             return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
         }
