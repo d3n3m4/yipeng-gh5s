@@ -29,6 +29,7 @@ import numpy as np
 
 YPR_MAGIC = b"YPRW"
 YPR_VERSION = 1
+YPR_VERSION_V2 = 2
 YPR_HDR_FMT = "<4sHHIIIIHHHHHHHHIHHHH12s"  # 64 bytes
 YPR_HDR_SIZE = struct.calcsize(YPR_HDR_FMT)
 YPR_FRM_FMT = "<IIQ"  # frame_idx, payload_bytes, pts_us (16 bytes)
@@ -100,12 +101,25 @@ class RawFrameMeta:
         ))
 
 
-def pack_ypr_header(m: RawFrameMeta) -> bytes:
+def pack_ypr_header(
+    m: RawFrameMeta,
+    *,
+    version: int = YPR_VERSION,
+    data_offset: int = 0,
+    n_frames: int = 0,
+) -> bytes:
     assert YPR_HDR_SIZE == 64
+    if version == YPR_VERSION:
+        tail = struct.pack("<H10s", m.white_level, b"\x00" * 10)
+    elif version == YPR_VERSION_V2:
+        assert data_offset >= YPR_HDR_SIZE + n_frames * YPR_FRM_SIZE
+        tail = struct.pack("<HHII", m.white_level, 0, data_offset, n_frames)
+    else:
+        raise ValueError(f"Unsupported .YPR version {version}")
     return struct.pack(
         YPR_HDR_FMT,
         YPR_MAGIC,
-        YPR_VERSION,
+        version,
         m.codec,
         m.sensor_w,
         m.sensor_h,
@@ -124,11 +138,12 @@ def pack_ypr_header(m: RawFrameMeta) -> bytes:
         m.black_r,
         m.black_g,
         m.black_b,
-        struct.pack("<H10s", m.white_level, b"\x00" * 10),
+        tail,
     )
 
 
-def unpack_ypr_header(hdr: bytes) -> RawFrameMeta:
+def unpack_ypr_header_ext(hdr: bytes) -> tuple[RawFrameMeta, int, int, int]:
+    """Unpack a 64-byte `.YPR` v1/v2 header -> `(meta, version, data_offset, n_frames)`."""
     if len(hdr) < YPR_HDR_SIZE or hdr[:4] != YPR_MAGIC:
         raise ValueError("Not a valid .YPR header (expected magic b'YPRW')")
     (
@@ -136,10 +151,11 @@ def unpack_ypr_header(hdr: bytes) -> RawFrameMeta:
         top, left, bot, right, bpp, cfa_id, wb_r, wb_g,
         iso, wb_b, blk_r, blk_g, blk_b, tail,
     ) = struct.unpack(YPR_HDR_FMT, hdr[:YPR_HDR_SIZE])
-    if ver != YPR_VERSION:
+    if ver not in (YPR_VERSION, YPR_VERSION_V2):
         raise ValueError(f"Unsupported .YPR version {ver}")
-    wl = struct.unpack_from("<H", tail, 0)[0] or ((1 << bpp) - 1)
-    return RawFrameMeta(
+    wl, _flags, data_offset, n_frames = struct.unpack("<HHII", tail)
+    wl = wl or ((1 << bpp) - 1)
+    meta = RawFrameMeta(
         sensor_w=sw, sensor_h=sh,
         crop_top=top, crop_left=left, crop_bottom=bot, crop_right=right,
         bpp=bpp, cfa_id=cfa_id, codec=codec,
@@ -148,6 +164,12 @@ def unpack_ypr_header(hdr: bytes) -> RawFrameMeta:
         black_r=blk_r, black_g=blk_g, black_b=blk_b,
         white_level=wl,
     )
+    return meta, ver, (data_offset if ver == YPR_VERSION_V2 else YPR_HDR_SIZE), (n_frames if ver == YPR_VERSION_V2 else 0)
+
+
+def unpack_ypr_header(hdr: bytes) -> RawFrameMeta:
+    meta, _ver, _doff, _nf = unpack_ypr_header_ext(hdr)
+    return meta
 
 
 def parse_rw2_file(rw2_path: Path) -> tuple[RawFrameMeta, bytes]:
@@ -558,9 +580,23 @@ def write_cinemadng_frame(out_path: Path, bayer_u16: np.ndarray, meta: RawFrameM
 
 
 def iter_ypr_frames(ypr_path: Path):
-    """Yield `(frame_idx, pts_us, meta, payload)` across a `.YPR` stream."""
+    """Yield `(frame_idx, pts_us, meta, payload)` across a `.YPR` v1 or zero-copy aligned v2 stream."""
     with open(ypr_path, "rb") as f:
-        meta = unpack_ypr_header(f.read(YPR_HDR_SIZE))
+        meta, ver, data_offset, n_frames = unpack_ypr_header_ext(f.read(YPR_HDR_SIZE))
+        if ver == YPR_VERSION_V2:
+            if data_offset < YPR_HDR_SIZE + n_frames * YPR_FRM_SIZE:
+                raise ValueError(f"Invalid .YPR v2 data_offset={data_offset} for {n_frames} frames")
+            index_blob = f.read(n_frames * YPR_FRM_SIZE)
+            if len(index_blob) < n_frames * YPR_FRM_SIZE:
+                raise EOFError(f"Truncated .YPR v2 frame index in {ypr_path}")
+            f.seek(data_offset)
+            for i in range(n_frames):
+                idx, n_bytes, pts_us = struct.unpack_from(YPR_FRM_FMT, index_blob, i * YPR_FRM_SIZE)
+                payload = f.read(n_bytes)
+                if len(payload) < n_bytes:
+                    raise EOFError(f"Truncated .YPR v2 frame #{idx} payload ({len(payload)}/{n_bytes} B)")
+                yield idx, pts_us, meta, payload
+            return
         while True:
             fhdr = f.read(YPR_FRM_SIZE)
             if not fhdr:

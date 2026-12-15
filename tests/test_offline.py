@@ -98,9 +98,27 @@ from tools.raw_video_probe import (
     BENCH_CAVE_VA,
     BENCH_CTRL_VA,
     FN_STOCK_UI_DISPATCH,
+    FN_VFE_COMMIT_WRAPPER,
+    RAW_DRAM_PA_MIN,
     TASK240_HOOK_VA,
+    VFE_RAW_FRAME_BYTES,
+    VFE_RAW_H,
+    VFE_RAW_PITCH,
+    VFE_RAW_W,
+    VSYNC_CAVE_VA,
+    VSYNC_CTRL_VA,
+    VSYNC_HOOK_STOCK_U32,
+    VSYNC_HOOK_VA,
+    YPR_FLUSH_CHUNK_BYTES,
+    YPR_V2_DATA_OFFSET,
     build_sd_bench_cave,
+    build_vsync_capture_cave,
+    build_ypr_flush_cave,
     decode_thumb_bl_target,
+    pack_ypr_header_raw,
+    unpack_c7_12b_rows_py,
+    validate_cold_free_dram_range,
+    verify_bayer_c7_12b_slice,
 )
 from tools.ypr2dng import (
     CODEC_NOCMP_C7,
@@ -246,6 +264,29 @@ def test_caves_disasm() -> None:
             imm_sp = int(ln.split("#", 1)[1], 0)
             assert imm_sp % 8 == 0, f"Unaligned SP adjust in raw_video_sd_bench_cave: {ln}"
     print(f"[PASS] raw_video_probe Dual-SD cave: {len(sd_bench_cave)} B @ 0x{BENCH_CAVE_VA:08x} ({len(sd_bench_lines)} Thumb-2 insns, strict 8B aligned)")
+
+    # 9b. Hardware VFE VSync capture cave (Voie 1: 4B-aligned 0x0623DC38 hook, < 25 insns, zero stack/RTOS)
+    assert (VSYNC_HOOK_VA & 3) == 0, f"VSYNC_HOOK_VA must be 4B-aligned: 0x{VSYNC_HOOK_VA:08x}"
+    assert decode_thumb_bl_target(VSYNC_HOOK_VA, VSYNC_HOOK_STOCK_U32 & 0xFFFF, VSYNC_HOOK_STOCK_U32 >> 16) == FN_VFE_COMMIT_WRAPPER
+    vsync_cave = build_vsync_capture_cave()
+    assert VSYNC_CAVE_VA + len(vsync_cave) <= VSYNC_CTRL_VA
+    vsync_lines = disasm_bytes(vsync_cave, "thumbv7a")
+    assert len(vsync_lines) < 25, f"VSync cave exceeds 25-insn hard cap: {len(vsync_lines)} insns"
+    assert not any(ln.startswith(("push", "pop")) for ln in vsync_lines), f"VSync cave must not touch stack: {vsync_lines}"
+    assert not any(ln.startswith(("bl\t", "blx")) for ln in vsync_lines), f"VSync cave must not call RTOS/FS: {vsync_lines}"
+    assert vsync_lines[-1].startswith("b.w\t"), f"VSync cave must tail-call via b.w: {vsync_lines[-1]}"
+    print(f"[PASS] raw_video_probe VSync VFE cave: {len(vsync_cave)} B @ 0x{VSYNC_CAVE_VA:08x} ({len(vsync_lines)} Thumb-2 insns < 25, 0 stack, 0 RTOS)")
+
+    # 9c. Task-240 .YPR 8 MiB AU stream flush cave (strict 8B stack aligned across all helpers)
+    ypr_cave = build_ypr_flush_cave(FN_STOCK_UI_DISPATCH)
+    assert BENCH_CAVE_VA + len(ypr_cave) <= BENCH_CTRL_VA
+    ypr_lines = disasm_bytes(ypr_cave, "thumbv7a")
+    _assert_8b_stack_aligned(ypr_lines, "raw_video_ypr_flush_cave")
+    for ln in ypr_lines:
+        if ln.startswith(("sub\tsp,", "add\tsp,")):
+            imm_sp = int(ln.split("#", 1)[1], 0)
+            assert imm_sp % 8 == 0, f"Unaligned SP adjust in raw_video_ypr_flush_cave: {ln}"
+    print(f"[PASS] raw_video_probe YPR flush cave: {len(ypr_cave)} B @ 0x{BENCH_CAVE_VA:08x} ({len(ypr_lines)} Thumb-2 insns, strict 8B aligned)")
 
 
 def test_persistent_always_on_standalone() -> None:
@@ -990,7 +1031,84 @@ def test_raw_video_phase1_offline() -> None:
             )
             dng_px = np.frombuffer(dng_b, dtype="<u2", count=dec.size, offset=strip_off).reshape(dec.shape)
             assert np.array_equal(dng_px, dec), "CinemaDNG pixel strip mismatch"
-    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + Baseline CinemaDNG 1.4 CFA roundtrip) verified")
+    from tools.bayer_log_codec import self_test as bayer_log_self_test
+    assert bayer_log_self_test() == 0
+
+    # Pure-stdlib YPRW v1 & v2 header parity with ypr2dng.pack_ypr_header (neutral WB 256/256/256 for VFE)
+    meta_vfe = RawFrameMeta(
+        sensor_w=VFE_RAW_W, sensor_h=VFE_RAW_H,
+        crop_top=0, crop_left=0, crop_bottom=VFE_RAW_H, crop_right=VFE_RAW_W,
+        bpp=12, cfa_id=1, codec=CODEC_NOCMP_C7,
+        fps_num=24000, fps_den=1001,
+        wb_r=256, wb_g=256, wb_b=256,
+        black_r=128, black_g=128, black_b=128, white_level=4095,
+    )
+    assert pack_ypr_header_raw() == pack_ypr_header(meta_vfe), "pack_ypr_header_raw v1 mismatch vs ypr2dng!"
+    assert pack_ypr_header_raw(version=2, data_offset=YPR_V2_DATA_OFFSET, n_frames=20) == pack_ypr_header(
+        meta_vfe, version=2, data_offset=YPR_V2_DATA_OFFSET, n_frames=20
+    ), "pack_ypr_header_raw v2 mismatch vs ypr2dng!"
+
+    # Zero-copy .YPR v2 container roundtrip (512 KiB aligned header+index + contiguous payloads)
+    img_v2_a = rng.integers(128, 4096, size=(16, 100), dtype=np.uint16)
+    img_v2_b = rng.integers(128, 4096, size=(16, 100), dtype=np.uint16)
+    p_a = pack_nocmp_c7(img_v2_a, bpp=12)
+    p_b = pack_nocmp_c7(img_v2_b, bpp=12)
+    meta_v2 = RawFrameMeta(
+        sensor_w=100, sensor_h=16, crop_top=0, crop_left=0, crop_bottom=16, crop_right=100,
+        bpp=12, cfa_id=1, codec=CODEC_NOCMP_C7, wb_r=256, wb_g=256, wb_b=256,
+        black_r=128, black_g=128, black_b=128, white_level=4095,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        ypr2_p = Path(td) / "test_v2.ypr"
+        hdr_blk = bytearray(4096)
+        hdr_blk[0:64] = pack_ypr_header(meta_v2, version=2, data_offset=4096, n_frames=2)
+        struct.pack_into(YPR_FRM_FMT, hdr_blk, 64, 0, len(p_a), 0)
+        struct.pack_into(YPR_FRM_FMT, hdr_blk, 80, 1, len(p_b), 41708)
+        ypr2_p.write_bytes(bytes(hdr_blk) + p_a + p_b)
+        v2_frames = list(iter_ypr_frames(ypr2_p))
+        assert len(v2_frames) == 2 and v2_frames[0][0] == 0 and v2_frames[1][1] == 41708
+        assert np.array_equal(decode_bayer_frame(v2_frames[0][2], v2_frames[0][3], crop_active=False), img_v2_a)
+        assert np.array_equal(decode_bayer_frame(v2_frames[1][2], v2_frames[1][3], crop_active=False), img_v2_b)
+
+    # COLD_FREE DRAM safety whitelist tests (must reject 0x1F000000..0x3FFFFFFF DSP/RTOS pool!)
+    validate_cold_free_dram_range(RAW_DRAM_PA_MIN, VFE_RAW_FRAME_BYTES)
+    hdr_20 = (RAW_DRAM_PA_MIN + 20 * VFE_RAW_FRAME_BYTES + 0x000FFFFF) & ~0x000FFFFF
+    validate_cold_free_dram_range(RAW_DRAM_PA_MIN, (hdr_20 + YPR_V2_DATA_OFFSET) - RAW_DRAM_PA_MIN)
+    for bad_pa, bad_sz in (
+        (0x1F000000, VFE_RAW_FRAME_BYTES),
+        (0x30000000, VFE_RAW_FRAME_BYTES),
+        (0x3FFF0000, 0x01000000),
+        (0x42000000, VFE_RAW_FRAME_BYTES),
+        (0x64F00000, 0x00200000),
+        (0x43000100, VFE_RAW_FRAME_BYTES),
+    ):
+        try:
+            validate_cold_free_dram_range(bad_pa, bad_sz)
+            raise AssertionError(f"Expected COLD_FREE guard failure for 0x{bad_pa:08x}+{bad_sz:#x}")
+        except ValueError:
+            pass
+
+    # Pure-stdlib 12-bit C7 unpacker & Gr/Gb linearity verifier (96 KiB slice -> 14 rows x 4080 px)
+    x_grad = np.linspace(200.0, 3600.0, VFE_RAW_W, dtype=np.float64)
+    y_grad = np.linspace(0.0, 400.0, 14, dtype=np.float64)[:, None]
+    synth = np.clip(x_grad[None, :] + y_grad + rng.normal(0.0, 4.0, size=(14, VFE_RAW_W)), 0, 4095).astype(np.uint16)
+    synth_c7 = pack_nocmp_c7(synth, bpp=12)
+    assert len(synth_c7) == 14 * VFE_RAW_PITCH
+    rows_py = unpack_c7_12b_rows_py(synth_c7, width_px=VFE_RAW_W)
+    assert np.array_equal(np.asarray(rows_py, dtype=np.uint16), synth), "Pure-stdlib 12b C7 unpacker mismatch!"
+    st_lin = verify_bayer_c7_12b_slice(synth_c7, width_px=VFE_RAW_W, min_corr=0.998)
+    assert st_lin["linear_ok"] and st_lin["gr_gb_corr"] > 0.998, f"Linear slice check failed: {st_lin}"
+
+    # Inject artificial 8 KiB bank-shift swizzle and assert linearity verifier rejects it
+    swiz = bytearray(synth_c7)
+    for k in range(0, len(swiz) // 8192 - 2, 2):
+        a0, a1 = k * 8192, (k + 1) * 8192
+        b0, b1 = (k + 2) * 8192, (k + 3) * 8192
+        swiz[a0:a1], swiz[b0:b1] = swiz[b0:b1], swiz[a0:a1]
+    st_swiz = verify_bayer_c7_12b_slice(bytes(swiz), width_px=VFE_RAW_W, min_corr=0.998)
+    assert not st_swiz["linear_ok"], f"Verifier failed to reject 8 KiB swizzled slice: {st_swiz}"
+
+    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + Baseline CinemaDNG 1.4 CFA + Voie 1 VFE guards & Gr/Gb verifier + Voie B YPLG10) verified")
 
 
 def main() -> int:
@@ -1006,6 +1124,11 @@ def main() -> int:
         return 0
     fw_dir = _resolve_fw_dir()
     stock_prog, stock_pb2, _ = load_decrypted_v25(fw_dir)
+    actual_vsync_u32 = struct.unpack_from("<I", stock_prog, VSYNC_HOOK_VA - PROG_BASE)[0]
+    assert actual_vsync_u32 == VSYNC_HOOK_STOCK_U32, (
+        f"Stock V2.5 VSync hook mismatch @ 0x{VSYNC_HOOK_VA:08x}: "
+        f"0x{actual_vsync_u32:08x} != 0x{VSYNC_HOOK_STOCK_U32:08x}"
+    )
     test_descriptors_against_v25(stock_prog)
     test_video_menu_relocation_against_v25(stock_prog)
     test_bitrates_against_v25(stock_prog)
