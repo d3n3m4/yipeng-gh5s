@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -601,7 +601,21 @@ def decode_bayer_frame(meta: RawFrameMeta, payload: bytes, crop_active: bool = T
         if meta.codec == CODEC_PANA_CMP_V6 and meta.bpp == 12 and meta.sensor_h < 32:
             arr = unpack_cmp_v6_12b(payload, meta.sensor_w, meta.sensor_h)
         else:
-            rw2_buf = build_synthetic_rw2(meta, payload)
+            rw2_meta = meta
+            rw2_payload = payload
+            if meta.codec == CODEC_PANA_CMP_V6 and (meta.sensor_h % 16) != 0:
+                # Upstream LibRaw `panasonicC6_load_raw()` loops `row < raw_height - 15` in
+                # 16-row stripes, leaving the trailing `raw_height % 16` rows (e.g. rows
+                # 1072..1079 of 1920x1080) as uninitialized heap memory. Because C6 blocks
+                # are strictly row-independent, pad to a 16-row boundary and slice back.
+                h_pad = (meta.sensor_h + 15) & ~15
+                px_per_blk = 14 if meta.bpp == 12 else 11
+                row_bytes = (meta.sensor_w // px_per_blk) * 16
+                pad_bytes = max(0, h_pad * row_bytes - len(payload))
+                rw2_meta = replace(meta, sensor_h=h_pad)
+                if pad_bytes:
+                    rw2_payload = payload + b"\x00" * pad_bytes
+            rw2_buf = build_synthetic_rw2(rw2_meta, rw2_payload)
             try:
                 if _LIBRAW_BRIDGE is None:
                     _LIBRAW_BRIDGE = _LibRawFastBridge()
@@ -618,6 +632,8 @@ def decode_bayer_frame(meta: RawFrameMeta, payload: bytes, crop_active: bool = T
                     arr = unpack_cmp_v6_12b(payload, meta.sensor_w, meta.sensor_h)
                 else:
                     raise
+            if arr.shape[0] > meta.sensor_h:
+                arr = arr[: meta.sensor_h, :]
     else:
         raise ValueError(f"Unknown .YPR codec ID {meta.codec}")
 

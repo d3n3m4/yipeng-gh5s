@@ -1195,6 +1195,22 @@ def test_raw_video_phase1_offline() -> None:
     )
     dec_c6_lr = decode_bayer_frame(meta_c6_32, c6_bytes, crop_active=True)
     assert np.array_equal(dec_c6_lr, img_c6[:, :108]), "LibRaw panasonicC6 12-bit decode mismatch vs Python!"
+    # Regression guard for upstream LibRaw `panasonicC6_load_raw()` (`row < raw_height - 15` bug):
+    # heights not divisible by 16 (such as 1080 = 67*16 + 8) must still decode bit-exact across multiple frames.
+    for h_unaligned in (34, 40):
+        img_u = rng.integers(128, 3900, size=(h_unaligned, 112), dtype=np.uint16)
+        b_u = pack_cmp_v6_12b(img_u)
+        py_u = unpack_cmp_v6_12b(b_u, 112, h_unaligned)
+        meta_u = RawFrameMeta(
+            sensor_w=112, sensor_h=h_unaligned, crop_top=0, crop_left=0, crop_bottom=h_unaligned, crop_right=108,
+            bpp=12, cfa_id=1, codec=CODEC_PANA_CMP_V6, wb_r=256, wb_g=256, wb_b=256,
+            black_r=128, black_g=128, black_b=128, white_level=4095,
+        )
+        for _ in range(2):
+            lr_u = decode_bayer_frame(meta_u, b_u, crop_active=True)
+            assert lr_u.shape == (h_unaligned, 108) and np.array_equal(lr_u, py_u[:, :108]), (
+                f"LibRaw C6 trailing-row mismatch at h={h_unaligned} (h % 16 = {h_unaligned % 16})"
+            )
     # Also exercise < 32 row fallback path in decode_bayer_frame
     meta_c6_16 = RawFrameMeta(
         sensor_w=112, sensor_h=16, crop_top=0, crop_left=0, crop_bottom=16, crop_right=112,
