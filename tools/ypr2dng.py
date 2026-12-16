@@ -39,8 +39,9 @@ YPR_FRM_SIZE = struct.calcsize(YPR_FRM_FMT)
 CODEC_NOCMP_U16 = 0   # Uncompressed 16-bit little-endian Bayer
 CODEC_NOCMP_C7 = 1    # Venus ISP unpacked 128-bit LSB-first (14b: 9px/16B, 12b: 10px/16B)
 CODEC_NOCMP_12P = 2   # Packed 12-bit little-endian (2px/3B)
-CODEC_PANA_CMP_V4 = 4 # Panasonic Raw v4 (tag 0x2d == 4) 12-bit lossless CMP (14px/16B)
-CODEC_PANA_CMP_V5 = 5 # Panasonic Raw v5 (tag 0x2d == 5) 12-bit/14-bit lossless CMP
+CODEC_PANA_CMP_V4 = 4 # Panasonic Raw v4 (tag 0x2d == 4) 12-bit lossless CMP (14px/16B, 16 KiB chunks)
+CODEC_PANA_CMP_V5 = 5 # Panasonic Raw v5 (tag 0x2d == 5) 12-bit/14-bit RW2 (16 KiB chunks)
+CODEC_PANA_CMP_V6 = 6 # Panasonic Raw v6 / C6 (tag 0x2d == 6) Venus 10 HW CMP (12b: 14px/16B, 14b: 11px/16B, linear)
 
 # Calibrated Panasonic DC-GH5S (Sony IMX294CJK) D65 XYZ(D50 PCS) -> Camera ColorMatrix (x10000)
 # Derived from LibRaw / Adobe DNG calibrated GH5S matrix (CalibrationIlluminant1 = 21 = D65).
@@ -204,7 +205,14 @@ def parse_rw2_file(rw2_path: Path) -> tuple[RawFrameMeta, bytes]:
     raw_fmt = tags.get(0x002D, 5)
     strip_off = tags[0x0118]
 
-    codec = CODEC_PANA_CMP_V4 if raw_fmt == 4 else (CODEC_NOCMP_C7 if raw_fmt in (6, 7) else CODEC_PANA_CMP_V5)
+    if raw_fmt == 4:
+        codec = CODEC_PANA_CMP_V4
+    elif raw_fmt == 6:
+        codec = CODEC_PANA_CMP_V6
+    elif raw_fmt == 7:
+        codec = CODEC_NOCMP_C7
+    else:
+        codec = CODEC_PANA_CMP_V5
     meta = RawFrameMeta(
         sensor_w=sw, sensor_h=sh,
         crop_top=top, crop_left=left, crop_bottom=bot, crop_right=right,
@@ -218,7 +226,12 @@ def parse_rw2_file(rw2_path: Path) -> tuple[RawFrameMeta, bytes]:
 
 def build_synthetic_rw2(meta: RawFrameMeta, payload: bytes) -> bytes:
     """Wrap a bare Venus ISP `CMP` / `C7` payload in a minimal 512-byte Panasonic `.RW2` header."""
-    raw_fmt = 4 if meta.codec == CODEC_PANA_CMP_V4 else (7 if meta.codec == CODEC_NOCMP_C7 else 5)
+    raw_fmt = {
+        CODEC_PANA_CMP_V4: 4,
+        CODEC_PANA_CMP_V5: 5,
+        CODEC_PANA_CMP_V6: 6,
+        CODEC_NOCMP_C7: 7,
+    }.get(meta.codec, 5)
     make_b = b"Panasonic\x00"
     model_b = b"DC-GH5S\x00"
     hdr = bytearray(512)
@@ -334,6 +347,155 @@ def unpack_nocmp_12p(payload: bytes, sensor_w: int, sensor_h: int) -> np.ndarray
     return np.stack([p0, p1], axis=1).reshape(sensor_h, sensor_w)
 
 
+def _unpack_cmp_v6_12b_block(b: bytes | memoryview) -> list[int]:
+    """Bit-exact port of LibRaw `pana_cs6_page_decoder::read_page12()` + `panasonicC6_load_raw()` (12-bit, 14 px/16 B)."""
+    r = (
+        (b[15] << 4) | (b[14] >> 4),
+        ((b[14] & 0x0F) << 8) | b[13],
+        b[12] >> 6,
+        ((b[12] << 2) & 0xFF) | (b[11] >> 6),
+        ((b[11] << 2) & 0xFF) | (b[10] >> 6),
+        ((b[10] << 2) & 0xFF) | (b[9] >> 6),
+        (b[9] >> 4) & 3,
+        ((b[9] << 4) & 0xFF) | (b[8] >> 4),
+        ((b[8] << 4) & 0xFF) | (b[7] >> 4),
+        ((b[7] << 4) & 0xFF) | (b[6] >> 4),
+        (b[6] >> 2) & 3,
+        ((b[6] << 6) & 0xFF) | (b[5] >> 2),
+        ((b[5] << 6) & 0xFF) | (b[4] >> 2),
+        ((b[4] << 6) & 0xFF) | (b[3] >> 2),
+        b[3] & 3,
+        b[2],
+        b[1],
+        b[0],
+    )
+    out = [0] * 14
+    pred = [0, 0]
+    nonz = [0, 0]
+    idx = 0
+    sh = 0
+    base = 0
+    for i in range(14):
+        if (i % 3) == 2:
+            code = r[idx]
+            idx += 1
+            if code == 3:
+                base = 0x800
+                sh = 16
+            else:
+                base = 0x80 << code
+                sh = 1 << code
+        v = r[idx]
+        idx += 1
+        ch = i & 1
+        if nonz[ch]:
+            val = v * sh
+            if base < 0x800 and pred[ch] > base:
+                val += pred[ch] - base
+            pred[ch] = val
+        else:
+            nonz[ch] = v
+            if v != 0:
+                pred[ch] = v
+            val = pred[ch]
+        p = val - 15
+        if p < 0:
+            p = 0
+        elif p > 0x3FFF:
+            p = 0x3FFF
+        out[i] = p
+    return out
+
+
+def unpack_cmp_v6_12b(payload: bytes, sensor_w: int, sensor_h: int) -> np.ndarray:
+    """Pure-Python bit-exact fallback decoder for Panasonic `C6` 12-bit CMP (`14 px / 16 B`, tag `0x2d = 6`)."""
+    assert sensor_w % 14 == 0, f"panasonicC6 12-bit width must be a multiple of 14 (got {sensor_w})"
+    n_blk = (sensor_w // 14) * sensor_h
+    need = n_blk * 16
+    if len(payload) < need:
+        payload = payload + b"\x00" * (need - len(payload))
+    mv = memoryview(payload)
+    out = np.empty(n_blk * 14, dtype=np.uint16)
+    pos = 0
+    for off in range(0, need, 16):
+        out[pos : pos + 14] = _unpack_cmp_v6_12b_block(mv[off : off + 16])
+        pos += 14
+    return out.reshape(sensor_h, sensor_w)
+
+
+def _pack_cmp_v6_12b_block(px14: list[int] | np.ndarray) -> bytes:
+    """Encode 14 12-bit pixels into one valid 16-byte Panasonic `C6` 12-bit block (for offline tests/probes)."""
+    p0 = min(0xFFF, max(1, int(px14[0]) + 15))
+    p1 = min(0xFFF, max(1, int(px14[1]) + 15))
+    r = [p0, p1]
+    pred = [p0, p1]
+    for g in range(4):
+        i0 = 2 + 3 * g
+        best_code = 0
+        best_vals = [0, 0, 0]
+        best_pred = pred
+        best_err = 1 << 30
+        for code in (0, 1, 2, 3):
+            sh = 16 if code == 3 else (1 << code)
+            base = 0x800 if code == 3 else (0x80 << code)
+            cur_p = [pred[0], pred[1]]
+            vals = [0, 0, 0]
+            max_err = 0
+            for j in range(3):
+                ch = (i0 + j) & 1
+                target = min(0xFFF, max(0, int(px14[i0 + j]) + 15))
+                off = (cur_p[ch] - base) if (base < 0x800 and cur_p[ch] > base) else 0
+                v = (target - off + (sh >> 1)) // sh
+                if v < 0:
+                    v = 0
+                elif v > 255:
+                    v = 255
+                rec = v * sh + off
+                err = abs(rec - target)
+                if err > max_err:
+                    max_err = err
+                cur_p[ch] = rec
+                vals[j] = v
+            if max_err < best_err:
+                best_err = max_err
+                best_code = code
+                best_vals = vals
+                best_pred = cur_p
+                if max_err == 0:
+                    break
+        pred = best_pred
+        r.append(best_code)
+        r.extend(best_vals)
+
+    # Pack 18 fields MSB-first into b[15] down to b[0] (exact inverse of read_page12)
+    b = bytearray(16)
+    b[15] = (r[0] >> 4) & 0xFF
+    b[14] = ((r[0] & 0x0F) << 4) | ((r[1] >> 8) & 0x0F)
+    b[13] = r[1] & 0xFF
+    b[12] = ((r[2] & 3) << 6) | ((r[3] >> 2) & 0x3F)
+    b[11] = ((r[3] & 3) << 6) | ((r[4] >> 2) & 0x3F)
+    b[10] = ((r[4] & 3) << 6) | ((r[5] >> 2) & 0x3F)
+    b[9] = ((r[5] & 3) << 6) | ((r[6] & 3) << 4) | ((r[7] >> 4) & 0x0F)
+    b[8] = ((r[7] & 0x0F) << 4) | ((r[8] >> 4) & 0x0F)
+    b[7] = ((r[8] & 0x0F) << 4) | ((r[9] >> 4) & 0x0F)
+    b[6] = ((r[9] & 0x0F) << 4) | ((r[10] & 3) << 2) | ((r[11] >> 6) & 3)
+    b[5] = ((r[11] & 0x3F) << 2) | ((r[12] >> 6) & 3)
+    b[4] = ((r[12] & 0x3F) << 2) | ((r[13] >> 6) & 3)
+    b[3] = ((r[13] & 0x3F) << 2) | (r[14] & 3)
+    b[2] = r[15] & 0xFF
+    b[1] = r[16] & 0xFF
+    b[0] = r[17] & 0xFF
+    return bytes(b)
+
+
+def pack_cmp_v6_12b(img: np.ndarray) -> bytes:
+    """Encode a `(H, W)` 12-bit Bayer array (`W % 14 == 0`) into Panasonic `C6` 12-bit blocks (14 px/16 B)."""
+    h, w = img.shape
+    assert w % 14 == 0, f"panasonicC6 12-bit width must be a multiple of 14 (got {w})"
+    flat = np.ascontiguousarray(img, dtype=np.uint16).reshape(-1, 14)
+    return b"".join(_pack_cmp_v6_12b_block(row) for row in flat.tolist())
+
+
 class _LibRawFastBridge:
     """Version-independent in-memory `libraw.so` C bridge (~38 ms per 11.4 MP CMP frame)."""
 
@@ -355,16 +517,18 @@ class _LibRawFastBridge:
         self.raw_ptr_offset = self._discover_raw_image_offset()
 
     def _discover_raw_image_offset(self) -> int:
-        """Locate `imgdata.rawdata.raw_image` across any LibRaw ABI using a 36x32 sentinel C7 buffer."""
-        sentinel = (np.arange(0x1357, 0x1357 + 36 * 32, dtype=np.uint16).reshape(32, 36)) & 0x3FFF
-        meta = RawFrameMeta(36, 32, 0, 0, 32, 36, bpp=14, codec=CODEC_NOCMP_C7)
-        rw2_buf = build_synthetic_rw2(meta, pack_nocmp_c7(sentinel, bpp=14))
+        """Locate `imgdata.rawdata.raw_image` across any LibRaw ABI using a 112x32 sentinel `C6` 12-bit buffer."""
+        sentinel = ((np.arange(0x135, 0x135 + 112 * 32, dtype=np.uint16) % 3000) + 128).reshape(32, 112)
+        meta = RawFrameMeta(112, 32, 0, 0, 32, 112, bpp=12, codec=CODEC_PANA_CMP_V6, white_level=4095)
+        payload = pack_cmp_v6_12b(sentinel)
+        expected = unpack_cmp_v6_12b(payload, 112, 32)
+        rw2_buf = build_synthetic_rw2(meta, payload)
         h = self.lib.libraw_init(0)
         try:
             rc = self.lib.libraw_open_buffer(h, rw2_buf, len(rw2_buf))
             if rc != 0 or self.lib.libraw_unpack(h) != 0:
                 raise RuntimeError(f"LibRaw probe unpack failed (rc={rc})")
-            target = sentinel.astype("<u2").tobytes()[:32]
+            target = expected.astype("<u2").tobytes()[:32]
             maps: list[tuple[int, int]] = []
             with open("/proc/self/maps", "r", encoding="ascii") as mf:
                 for line in mf:
@@ -372,7 +536,7 @@ class _LibRawFastBridge:
                     if "r" in perms:
                         a, b = (int(x, 16) for x in rng.split("-"))
                         maps.append((a, b))
-            for off in range(0, 393216, 8):
+            for off in range(0, 524288, 8):
                 if not any(a <= h + off + 8 <= b for a, b in maps):
                     break
                 ptr = struct.unpack("<Q", ctypes.string_at(h + off, 8))[0]
@@ -433,21 +597,27 @@ def decode_bayer_frame(meta: RawFrameMeta, payload: bytes, crop_active: bool = T
         arr = unpack_nocmp_c7(payload, meta.sensor_w, meta.sensor_h, meta.bpp)
     elif meta.codec == CODEC_NOCMP_12P:
         arr = unpack_nocmp_12p(payload, meta.sensor_w, meta.sensor_h)
-    elif meta.codec in (CODEC_PANA_CMP_V4, CODEC_PANA_CMP_V5):
-        rw2_buf = build_synthetic_rw2(meta, payload)
-        try:
-            if _LIBRAW_BRIDGE is None:
-                _LIBRAW_BRIDGE = _LibRawFastBridge()
-            arr = _LIBRAW_BRIDGE.unpack_rw2_buffer(rw2_buf)
-        except Exception:
-            unproc = shutil.which("unprocessed_raw")
-            if not unproc:
-                raise
-            with tempfile.TemporaryDirectory() as td:
-                p = Path(td) / "frame.RW2"
-                p.write_bytes(rw2_buf)
-                subprocess.run([unproc, "-T", str(p)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                arr = _read_simple_tiff_u16(Path(str(p) + ".tiff"))
+    elif meta.codec in (CODEC_PANA_CMP_V4, CODEC_PANA_CMP_V5, CODEC_PANA_CMP_V6):
+        if meta.codec == CODEC_PANA_CMP_V6 and meta.bpp == 12 and meta.sensor_h < 32:
+            arr = unpack_cmp_v6_12b(payload, meta.sensor_w, meta.sensor_h)
+        else:
+            rw2_buf = build_synthetic_rw2(meta, payload)
+            try:
+                if _LIBRAW_BRIDGE is None:
+                    _LIBRAW_BRIDGE = _LibRawFastBridge()
+                arr = _LIBRAW_BRIDGE.unpack_rw2_buffer(rw2_buf)
+            except Exception:
+                unproc = shutil.which("unprocessed_raw")
+                if unproc:
+                    with tempfile.TemporaryDirectory() as td:
+                        p = Path(td) / "frame.RW2"
+                        p.write_bytes(rw2_buf)
+                        subprocess.run([unproc, "-T", str(p)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        arr = _read_simple_tiff_u16(Path(str(p) + ".tiff"))
+                elif meta.codec == CODEC_PANA_CMP_V6 and meta.bpp == 12:
+                    arr = unpack_cmp_v6_12b(payload, meta.sensor_w, meta.sensor_h)
+                else:
+                    raise
     else:
         raise ValueError(f"Unknown .YPR codec ID {meta.codec}")
 

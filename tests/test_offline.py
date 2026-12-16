@@ -101,14 +101,21 @@ from tools.raw_video_probe import (
     FN_VFE_COMMIT_WRAPPER,
     RAW_DRAM_PA_MIN,
     TASK240_HOOK_VA,
+    VFE_CMP12_BURST_WH,
+    VFE_CMP12_FRAME_BYTES,
+    VFE_CMP12_PITCH,
+    VFE_CMP12_STRIDE_128,
+    VFE_CMP12_STRIDE_PX,
     VFE_RAW_FRAME_BYTES,
     VFE_RAW_H,
     VFE_RAW_PITCH,
     VFE_RAW_W,
+    VFE_SHADOW_CTRL_CMP12_ON,
     VSYNC_CAVE_VA,
     VSYNC_CTRL_VA,
     VSYNC_HOOK_STOCK_U32,
     VSYNC_HOOK_VA,
+    YPR_CODEC_PANA_CMP_V6,
     YPR_FLUSH_CHUNK_BYTES,
     YPR_V2_DATA_OFFSET,
     build_sd_bench_cave,
@@ -117,17 +124,22 @@ from tools.raw_video_probe import (
     decode_thumb_bl_target,
     pack_ypr_header_raw,
     unpack_c7_12b_rows_py,
+    unpack_cmp_v6_12b_rows_py,
     validate_cold_free_dram_range,
     verify_bayer_c7_12b_slice,
+    verify_bayer_cmp12_slice,
 )
 from tools.ypr2dng import (
     CODEC_NOCMP_C7,
+    CODEC_PANA_CMP_V6,
     YPR_FRM_FMT,
     RawFrameMeta,
     decode_bayer_frame,
     iter_ypr_frames,
+    pack_cmp_v6_12b,
     pack_nocmp_c7,
     pack_ypr_header,
+    unpack_cmp_v6_12b,
     write_cinemadng_frame,
 )
 
@@ -274,8 +286,9 @@ def test_caves_disasm() -> None:
     assert len(vsync_lines) < 25, f"VSync cave exceeds 25-insn hard cap: {len(vsync_lines)} insns"
     assert not any(ln.startswith(("push", "pop")) for ln in vsync_lines), f"VSync cave must not touch stack: {vsync_lines}"
     assert not any(ln.startswith(("bl\t", "blx")) for ln in vsync_lines), f"VSync cave must not call RTOS/FS: {vsync_lines}"
+    assert any("ldrd" in ln and "#8" in ln for ln in vsync_lines), f"VSync cave must load 8B-aligned cur_pa/frame_bytes via ldrd: {vsync_lines}"
     assert vsync_lines[-1].startswith("b.w\t"), f"VSync cave must tail-call via b.w: {vsync_lines[-1]}"
-    print(f"[PASS] raw_video_probe VSync VFE cave: {len(vsync_cave)} B @ 0x{VSYNC_CAVE_VA:08x} ({len(vsync_lines)} Thumb-2 insns < 25, 0 stack, 0 RTOS)")
+    print(f"[PASS] raw_video_probe VSync VFE cave: {len(vsync_cave)} B @ 0x{VSYNC_CAVE_VA:08x} ({len(vsync_lines)} Thumb-2 insns < 25, 0 stack, 0 RTOS, dynamic pitch)")
 
     # 9c. Task-240 .YPR 8 MiB AU stream flush cave (strict 8B stack aligned across all helpers)
     ypr_cave = build_ypr_flush_cave(FN_STOCK_UI_DISPATCH)
@@ -1146,7 +1159,69 @@ def test_raw_video_phase1_offline() -> None:
     st_swiz = verify_bayer_c7_12b_slice(bytes(swiz), width_px=VFE_RAW_W, min_corr=0.998)
     assert not st_swiz["linear_ok"], f"Verifier failed to reject 8 KiB swizzled slice: {st_swiz}"
 
-    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + Baseline CinemaDNG 1.4 CFA + Voie 1 VFE guards & Gr/Gb verifier + Voie B YPLG10) verified")
+    # VFE Hardware 12-bit CMP (panasonicC6, 14px/16B, ctrl=0x20000009, 4736 B/row) geometry, LibRaw & verifier tests
+    assert VFE_CMP12_PITCH == 4736 and VFE_CMP12_STRIDE_PX == 4144
+    assert VFE_CMP12_STRIDE_128 == 74 and VFE_CMP12_BURST_WH == 0x00240024
+    assert VFE_CMP12_FRAME_BYTES == 4736 * 2720 and (VFE_CMP12_FRAME_BYTES & 0xFFF) == 0
+    assert VFE_SHADOW_CTRL_CMP12_ON == 0x20000009
+    validate_cold_free_dram_range(RAW_DRAM_PA_MIN, 42 * VFE_CMP12_FRAME_BYTES)
+
+    # Pure-stdlib YPRW v2 header parity for CMP12 (sensor_w=4144, crop_right=4080, codec=6)
+    meta_cmp12 = RawFrameMeta(
+        sensor_w=VFE_CMP12_STRIDE_PX, sensor_h=VFE_RAW_H,
+        crop_top=0, crop_left=0, crop_bottom=VFE_RAW_H, crop_right=VFE_RAW_W,
+        bpp=12, cfa_id=1, codec=CODEC_PANA_CMP_V6,
+        fps_num=24000, fps_den=1001,
+        wb_r=256, wb_g=256, wb_b=256,
+        black_r=128, black_g=128, black_b=128, white_level=4095,
+    )
+    assert pack_ypr_header_raw(
+        sensor_w=VFE_CMP12_STRIDE_PX, crop_right=VFE_RAW_W, codec=YPR_CODEC_PANA_CMP_V6,
+        version=2, data_offset=YPR_V2_DATA_OFFSET, n_frames=20,
+    ) == pack_ypr_header(meta_cmp12, version=2, data_offset=YPR_V2_DATA_OFFSET, n_frames=20)
+
+    # C6 12-bit roundtrip: smooth 12b gradient -> pack_cmp_v6_12b -> LibRaw (_LibRawFastBridge, h=32) & pure-Python (h=20)
+    gx_32 = np.linspace(200.0, 3400.0, 112, dtype=np.float64)
+    gy_32 = np.linspace(0.0, 300.0, 32, dtype=np.float64)[:, None]
+    img_c6 = np.clip(gx_32[None, :] + gy_32 + rng.normal(0.0, 3.0, size=(32, 112)), 128, 3900).astype(np.uint16)
+    c6_bytes = pack_cmp_v6_12b(img_c6)
+    assert len(c6_bytes) == (112 // 14) * 32 * 16
+    dec_c6_py = unpack_cmp_v6_12b(c6_bytes, 112, 32)
+    assert np.array_equal(dec_c6_py, img_c6), "Pure-Python panasonicC6 12-bit lossless roundtrip mismatch!"
+    meta_c6_32 = RawFrameMeta(
+        sensor_w=112, sensor_h=32, crop_top=0, crop_left=0, crop_bottom=32, crop_right=108,
+        bpp=12, cfa_id=1, codec=CODEC_PANA_CMP_V6, wb_r=256, wb_g=256, wb_b=256,
+        black_r=128, black_g=128, black_b=128, white_level=4095,
+    )
+    dec_c6_lr = decode_bayer_frame(meta_c6_32, c6_bytes, crop_active=True)
+    assert np.array_equal(dec_c6_lr, img_c6[:, :108]), "LibRaw panasonicC6 12-bit decode mismatch vs Python!"
+    # Also exercise < 32 row fallback path in decode_bayer_frame
+    meta_c6_16 = RawFrameMeta(
+        sensor_w=112, sensor_h=16, crop_top=0, crop_left=0, crop_bottom=16, crop_right=112,
+        bpp=12, cfa_id=1, codec=CODEC_PANA_CMP_V6, wb_r=256, wb_g=256, wb_b=256,
+        black_r=128, black_g=128, black_b=128, white_level=4095,
+    )
+    assert np.array_equal(decode_bayer_frame(meta_c6_16, c6_bytes[: len(c6_bytes) // 2], crop_active=False), img_c6[:16])
+
+    # Pure-stdlib CMP12 slice linearity verifier (20 rows x 4144 stride px = 94,720 B, active 4080 px)
+    x_cmp = np.linspace(200.0, 3500.0, VFE_CMP12_STRIDE_PX, dtype=np.float64)
+    y_cmp = np.linspace(0.0, 350.0, 20, dtype=np.float64)[:, None]
+    synth_cmp = np.clip(x_cmp[None, :] + y_cmp + rng.normal(0.0, 4.0, size=(20, VFE_CMP12_STRIDE_PX)), 128, 3950).astype(np.uint16)
+    synth_cmp_b = pack_cmp_v6_12b(synth_cmp)
+    assert len(synth_cmp_b) == 20 * VFE_CMP12_PITCH
+    rows_cmp_py = unpack_cmp_v6_12b_rows_py(synth_cmp_b, stride_px=VFE_CMP12_STRIDE_PX, active_w=VFE_RAW_W)
+    assert np.array_equal(np.asarray(rows_cmp_py, dtype=np.uint16), synth_cmp[:, :VFE_RAW_W])
+    st_cmp = verify_bayer_cmp12_slice(synth_cmp_b, stride_px=VFE_CMP12_STRIDE_PX, active_w=VFE_RAW_W, min_corr=0.998)
+    assert st_cmp["linear_ok"] and st_cmp["gr_gb_corr"] > 0.998 and "panasonicC6" in str(st_cmp["detected_format"]), f"CMP12 verifier failed: {st_cmp}"
+    swiz_cmp = bytearray(synth_cmp_b)
+    for k in range(0, len(swiz_cmp) // 8192 - 2, 2):
+        a0, a1 = k * 8192, (k + 1) * 8192
+        b0, b1 = (k + 2) * 8192, (k + 3) * 8192
+        swiz_cmp[a0:a1], swiz_cmp[b0:b1] = swiz_cmp[b0:b1], swiz_cmp[a0:a1]
+    st_cmp_swiz = verify_bayer_cmp12_slice(bytes(swiz_cmp), stride_px=VFE_CMP12_STRIDE_PX, active_w=VFE_RAW_W, min_corr=0.998)
+    assert not st_cmp_swiz["linear_ok"], f"CMP12 verifier failed to reject 8 KiB swizzled slice: {st_cmp_swiz}"
+
+    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + HW CMP12 C6 LibRaw/stdlib + CinemaDNG 1.4 CFA + Voie 1 VFE guards + Voie B YPLG10) verified")
 
 
 def main() -> int:

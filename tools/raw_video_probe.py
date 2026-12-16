@@ -154,11 +154,24 @@ VFE_SHADOW_HALF_H_M1 = 1359          # 2720 / 2 - 1 (+0x024)
 VFE_SHADOW_BURST_WH = 0x00320032     # (51 - 1) | ((51 - 1) << 16) (+0x028)
 VFE_SHADOW_CTRL_ON = 0x20000019      # bit0=ENABLE, bits[4:2]=6 (12-bit C7 10px/16B) (+0x158 -> 0x7B19B008)
 VFE_SHADOW_CTRL_OFF = 0x20000000     # idle/disabled (+0x158 -> 0x7B19B008)
+
+# Verified VFE Bayer Writer #0 4080x2720 12-bit Hardware CMP (panasonicC6, 14px/16B, 112px/128B burst, 0% CPU)
+# Proven from GH5S V2.5 ROM 0x063BFF40 + 0x063BF4F4 + 0x063AD078 + 0x063AD3CE:
+#   ceil(4080 / 112) = 37 bursts of 128 B -> pitch = 4736 B (4144 stride px), 2-row stride = 74,
+#   burst_wh = 0x00240024, ctrl_on = 0x20000009 (bit4=0 -> HW CMP, bits[4:2]=2 -> 12b CMP).
+VFE_CMP12_STRIDE_PX = 4144           # 296 * 14 = 37 * 112 px (active crop 4080x2720)
+VFE_CMP12_PITCH = 4736               # 0x1280 = 296 * 16 B = 37 * 128 B
+VFE_CMP12_FRAME_BYTES = 12_881_920   # 0x00C49000 = 4736 * 2720 (exact 4 KiB multiple, -27.5% vs C7)
+VFE_CMP12_STRIDE_128 = 74            # 74 * 128 B = 9,472 B = 2 rows (+0x008 & +0x010)
+VFE_CMP12_BURST_WH = 0x00240024      # (37 - 1) | ((37 - 1) << 16) (+0x028)
+VFE_SHADOW_CTRL_CMP12_ON = 0x20000009  # bit0=ENABLE, bits[4:2]=2 (12-bit HW CMP 14px/16B) (+0x158 -> 0x7B19B008)
+
 YPR_FLUSH_CHUNK_BYTES = 0x00800000   # 8 MiB AU-aligned chunk for FN_FS_STREAM_WRITE (44.3 MB/s)
 YPR_V2_DATA_OFFSET = 0x00080000      # 512 KiB aligned YPRW v2 header+index block (zero-copy direct DMA flush)
 YPR_HDR_SIZE = 64
 YPR_FRM_SIZE = 16
 YPR_CODEC_NOCMP_C7 = 1
+YPR_CODEC_PANA_CMP_V6 = 6
 
 
 def decode_thumb_bl_target(pc_va: int, hw0: int, hw1: int) -> int:
@@ -796,27 +809,23 @@ def _pearson_corr_u16(xs: list[int], ys: list[int]) -> float:
     return (num / denom) if denom > 0.0 else 0.0
 
 
-def verify_bayer_c7_12b_slice(
-    slice_bytes: bytes,
-    width_px: int = VFE_RAW_W,
+def _eval_bayer_rows_linearity(
+    rows: list[list[int]],
+    active_w: int,
     min_corr: float = 0.998,
 ) -> dict[str, float | int | bool | str]:
-    """
-    Verify linearity of a 12-bit `panasonicC7` Bayer slice (e.g. 96 KiB -> 14 rows = 7 row pairs).
-    Computes both 2x2 diagonal correlations (Gr/Gb in RGGB/BGGR vs GRBG/GBRG) without numpy.
-    """
-    rows = unpack_c7_12b_rows_py(slice_bytes, width_px=width_px)
+    """Compute diagonal 2x2 Gr/Gb correlation and pixel statistics across decoded Bayer rows."""
     n_pairs = len(rows) // 2
     if n_pairs < 1:
-        raise ValueError(f"Slice too short ({len(slice_bytes)} B) for even 1 Bayer row pair at width={width_px}")
+        raise ValueError(f"Not enough rows ({len(rows)}) for even 1 Bayer row pair")
 
     c00: list[int] = []
     c01: list[int] = []
     c10: list[int] = []
     c11: list[int] = []
     for p in range(n_pairs):
-        re = rows[2 * p]
-        ro = rows[2 * p + 1]
+        re = rows[2 * p][:active_w]
+        ro = rows[2 * p + 1][:active_w]
         c00.extend(re[0::2])
         c01.extend(re[1::2])
         c10.extend(ro[0::2])
@@ -852,6 +861,189 @@ def verify_bayer_c7_12b_slice(
     }
 
 
+def verify_bayer_c7_12b_slice(
+    slice_bytes: bytes,
+    width_px: int = VFE_RAW_W,
+    min_corr: float = 0.998,
+) -> dict[str, float | int | bool | str]:
+    """
+    Verify linearity of a 12-bit `panasonicC7` Bayer slice (e.g. 96 KiB -> 14 rows = 7 row pairs).
+    Computes both 2x2 diagonal correlations (Gr/Gb in RGGB/BGGR vs GRBG/GBRG) without numpy.
+    """
+    rows = unpack_c7_12b_rows_py(slice_bytes, width_px=width_px)
+    if len(rows) < 2:
+        raise ValueError(f"Slice too short ({len(slice_bytes)} B) for even 1 Bayer row pair at width={width_px}")
+    return _eval_bayer_rows_linearity(rows, active_w=width_px, min_corr=min_corr)
+
+
+def _unpack_cmp12_fields_msb(b: bytes | memoryview) -> tuple[int, ...]:
+    """Extract the 18 Panasonic 12-bit CMP fields (2x12b + 4x(2b+3x8b)) from a 16-byte block MSB-first."""
+    return (
+        (b[15] << 4) | (b[14] >> 4),
+        ((b[14] & 0x0F) << 8) | b[13],
+        b[12] >> 6,
+        ((b[12] << 2) & 0xFF) | (b[11] >> 6),
+        ((b[11] << 2) & 0xFF) | (b[10] >> 6),
+        ((b[10] << 2) & 0xFF) | (b[9] >> 6),
+        (b[9] >> 4) & 3,
+        ((b[9] << 4) & 0xFF) | (b[8] >> 4),
+        ((b[8] << 4) & 0xFF) | (b[7] >> 4),
+        ((b[7] << 4) & 0xFF) | (b[6] >> 4),
+        (b[6] >> 2) & 3,
+        ((b[6] << 6) & 0xFF) | (b[5] >> 2),
+        ((b[5] << 6) & 0xFF) | (b[4] >> 2),
+        ((b[4] << 6) & 0xFF) | (b[3] >> 2),
+        b[3] & 3,
+        b[2],
+        b[1],
+        b[0],
+    )
+
+
+def unpack_cmp_v6_12b_rows_py(
+    data: bytes,
+    stride_px: int = VFE_CMP12_STRIDE_PX,
+    active_w: int = VFE_RAW_W,
+) -> list[list[int]]:
+    """Pure-stdlib bit-exact decoder for Panasonic `C6` 12-bit HW CMP (`14 px / 16 B`, tag `0x2d = 6`)."""
+    assert stride_px % 14 == 0, f"stride_px must be a multiple of 14 (got {stride_px})"
+    row_blocks = stride_px // 14
+    row_bytes = row_blocks * 16
+    n_rows = len(data) // row_bytes
+    mv = memoryview(data)
+    rows: list[list[int]] = []
+    for y in range(n_rows):
+        row = [0] * stride_px
+        base_off = y * row_bytes
+        pos = 0
+        for blk in range(row_blocks):
+            r = _unpack_cmp12_fields_msb(mv[base_off + blk * 16 : base_off + (blk + 1) * 16])
+            pred0 = 0
+            pred1 = 0
+            nz0 = 0
+            nz1 = 0
+            idx = 0
+            sh = 0
+            base = 0
+            for i in range(14):
+                if (i % 3) == 2:
+                    code = r[idx]
+                    idx += 1
+                    if code == 3:
+                        base = 0x800
+                        sh = 16
+                    else:
+                        base = 0x80 << code
+                        sh = 1 << code
+                v = r[idx]
+                idx += 1
+                if (i & 1) == 0:
+                    if nz0:
+                        val = v * sh
+                        if base < 0x800 and pred0 > base:
+                            val += pred0 - base
+                        pred0 = val
+                    else:
+                        nz0 = v
+                        if v:
+                            pred0 = v
+                        val = pred0
+                else:
+                    if nz1:
+                        val = v * sh
+                        if base < 0x800 and pred1 > base:
+                            val += pred1 - base
+                        pred1 = val
+                    else:
+                        nz1 = v
+                        if v:
+                            pred1 = v
+                        val = pred1
+                p = val - 15
+                row[pos + i] = 0 if p < 0 else (0x3FFF if p > 0x3FFF else p)
+            pos += 14
+        rows.append(row[:active_w])
+    return rows
+
+
+def unpack_cmp_v4_12b_rows_py(
+    data: bytes,
+    stride_px: int = VFE_CMP12_STRIDE_PX,
+    active_w: int = VFE_RAW_W,
+) -> list[list[int]]:
+    """Pure-stdlib decoder for unrotated Panasonic `v4` 12-bit CMP (`14 px / 16 B`, shift `{0,1,2,4}`, no -15 bias)."""
+    assert stride_px % 14 == 0, f"stride_px must be a multiple of 14 (got {stride_px})"
+    row_blocks = stride_px // 14
+    row_bytes = row_blocks * 16
+    n_rows = len(data) // row_bytes
+    mv = memoryview(data)
+    rows: list[list[int]] = []
+    for y in range(n_rows):
+        row = [0] * stride_px
+        base_off = y * row_bytes
+        pos = 0
+        for blk in range(row_blocks):
+            r = _unpack_cmp12_fields_msb(mv[base_off + blk * 16 : base_off + (blk + 1) * 16])
+            pred = [0, 0]
+            nz = [0, 0]
+            idx = 0
+            sh = 0
+            for i in range(14):
+                if (i % 3) == 2:
+                    code = r[idx]
+                    idx += 1
+                    sh = 4 >> (3 - code)
+                v = r[idx]
+                idx += 1
+                ch = i & 1
+                if nz[ch]:
+                    if sh == 4:
+                        pred[ch] = (pred[ch] & 0xF) + (v << 4)
+                    else:
+                        d = pred[ch] - (0x80 << sh)
+                        if d < 0:
+                            d = pred[ch] & ((1 << sh) - 1)
+                        pred[ch] = d + (v << sh)
+                else:
+                    nz[ch] = v
+                    if v:
+                        pred[ch] = v
+                row[pos + i] = pred[ch] & 0xFFF
+            pos += 14
+        rows.append(row[:active_w])
+    return rows
+
+
+def verify_bayer_cmp12_slice(
+    slice_bytes: bytes,
+    stride_px: int = VFE_CMP12_STRIDE_PX,
+    active_w: int = VFE_RAW_W,
+    min_corr: float = 0.998,
+) -> dict[str, float | int | bool | str]:
+    """
+    Verify linearity of a 12-bit VFE Hardware `CMP` Bayer slice (`14 px / 16 B`, `pitch = 4736 B` for 4080 px).
+    Evaluates BOTH `panasonicC6` (tag `0x2d=6`, Venus 10 HW CMP) and unrotated `v4` (`tag 0x2d=4`) decoders
+    so a single live capture unambiguously identifies the exact ASIC bitstream format.
+    """
+    rows_c6 = unpack_cmp_v6_12b_rows_py(slice_bytes, stride_px=stride_px, active_w=active_w)
+    if len(rows_c6) < 2:
+        raise ValueError(f"CMP12 slice too short ({len(slice_bytes)} B) for even 1 Bayer row pair at stride={stride_px}")
+    st_c6 = _eval_bayer_rows_linearity(rows_c6, active_w=active_w, min_corr=min_corr)
+
+    rows_v4 = unpack_cmp_v4_12b_rows_py(slice_bytes, stride_px=stride_px, active_w=active_w)
+    st_v4 = _eval_bayer_rows_linearity(rows_v4, active_w=active_w, min_corr=min_corr)
+
+    if st_c6["gr_gb_corr"] >= st_v4["gr_gb_corr"]:
+        best = dict(st_c6)
+        best["detected_format"] = "panasonicC6 (tag 0x2d=6)"
+    else:
+        best = dict(st_v4)
+        best["detected_format"] = "panasonic_v4 (unrotated)"
+    best["c6_corr"] = st_c6["gr_gb_corr"]
+    best["v4_corr"] = st_v4["gr_gb_corr"]
+    return best
+
+
 def build_vsync_capture_cave() -> bytes:
     """
     Build the ultra-short SMP-safe VSync hook cave @ VSYNC_CAVE_VA (0x06AA2600),
@@ -861,22 +1053,25 @@ def build_vsync_capture_cave() -> bytes:
     Design guarantees:
       - Strictly 24 Thumb-2 instructions (< 25 insns), ZERO stack touch (8B alignment intact),
         ZERO RTOS/FS calls, uses only caller-saved r0..r3, r12 (`0x06339688` reads no args).
+      - Format-agnostic dynamic `row_pitch` (`6528 B` for C7 12b, `4736 B` for HW CMP 12b,
+        or any future FHD/binned pitch) via 8B-aligned `ldrd r2, r3, [r0, #8]`.
       - Exact `VSync N+1` double-buffer guard via single descending counter `rem` @ `0x86AA2700`:
           * `rem == 0`       : IDLE / CAPTURE_DONE (4-insn fast-path tail call to `0x06339688`)
           * `rem >= 3` (N+2) : VSync `k` (`0 <= k < N`): program `even_PA = cur_pa`,
-                               `odd_PA = cur_pa + 6528`, `+0x158 = 0x20000019`, `cur_pa += frame_bytes`
+                               `odd_PA = cur_pa + row_pitch`, `+0x158 = ctrl_on`, `cur_pa += frame_bytes`
           * `rem == 2`       : VSync `N` (DISARM): write `even_PA = 0`, `odd_PA = 0`,
-                               `+0x158 = 0x20000000`, `rem` becomes `1` (wait drain!)
+                               `+0x158 = ctrl_off`, `rem` becomes `1` (wait drain!)
           * `rem == 1`       : VSync `N+1` (DRAIN complete): `rem` becomes `0` (`CAPTURE_DONE`),
                                signaling that frame `N-1` DMA finished between VSync `N` and `N+1`.
 
-    VSYNC_CTRL_UNC (0x86AA2700) layout (24 bytes):
+    VSYNC_CTRL_UNC (0x86AA2700) layout (28 bytes, `cur_pa/frame_bytes` strictly 8B-aligned):
       +0x00: u32 rem           (0=IDLE/DONE, 1=WAIT_VSYNC_N+1, 2=DISARM_VSYNC_N, 3..N+2=CAPTURE)
-      +0x04: u32 cur_pa        (initial PA = 0x43000000; advances by frame_bytes on each captured frame)
-      +0x08: u32 frame_bytes   (0x010EF000 = 17,756,160)
-      +0x0C: u32 ctrl_on       (0x20000019)
-      +0x10: u32 ctrl_off      (0x20000000)
-      +0x14: u32 vfe_shadow_va (0x08191D34, CACHED VA read by VFE_COMMIT 0x063AD3CE on same core!)
+      +0x04: u32 row_pitch     (6528 for 4080px 12b C7, 4736 for 4080px 12b HW CMP)
+      +0x08: u32 cur_pa        (initial PA = 0x43000000; advances by frame_bytes on each captured frame)
+      +0x0C: u32 frame_bytes   (17,756,160 for C7, 12,881,920 for HW CMP12)
+      +0x10: u32 ctrl_on       (0x20000019 for C7, 0x20000009 for HW CMP12)
+      +0x14: u32 ctrl_off      (0x20000000)
+      +0x18: u32 vfe_shadow_va (0x08191D34, CACHED VA read by VFE_COMMIT 0x063AD3CE on same core!)
     """
     tb = ThumbBuilder(VSYNC_CAVE_VA)
 
@@ -886,24 +1081,24 @@ def build_vsync_capture_cave() -> bytes:
     tb.subs_imm8(1, 1)                      # (5)   r1 = rem - 1
     tb.str_(1, 0, 0x00)                     # (6)   ctrl->rem = r1 (0 on VSync N+1 -> CAPTURE_DONE)
     tb.cbz(1, "tail")                       # (7)   new_rem == 0 -> VSync N+1 drain complete
-    tb.ldr(12, 0, 0x14)                     # (8)   r12 = VFE_SHADOW (0x08191D34, cached)
+    tb.ldr(12, 0, 0x18)                     # (8)   r12 = VFE_SHADOW (0x08191D34, cached)
     tb.cmp_imm(1, 1)                        # (9)   new_rem == 1 -> VSync N disarm?
     tb.b("disarm", cond="eq")               # (10)
 
-    # Active VSync k (0 <= k < N): program slot[k] + ENABLE (0x20000019)
-    tb.ldr(2, 0, 0x04)                      # (11)  r2 = cur_pa (even_PA)
-    tb.ldr(3, 0, 0x08)                      # (12)  r3 = frame_bytes (0x010EF000)
-    tb.hw(0x18D3)                           # (13)  adds r3, r2, r3 (next_pa)
-    tb.str_(3, 0, 0x04)                     # (14)  ctrl->cur_pa = next_pa
-    tb.hw(0xF502, 0x53CC)                   # (15)  add.w r3, r2, #6528 (0x1980 -> odd_PA)
-    tb.ldr(1, 0, 0x0C)                      # (16)  r1 = ctrl_on (0x20000019)
+    # Active VSync k (0 <= k < N): program slot[k] + ENABLE (C7 or HW CMP12)
+    tb.hw(0xE9D0, 0x2302)                   # (11)  ldrd r2, r3, [r0, #8] (r2=cur_pa, r3=frame_bytes; 8B aligned!)
+    tb.hw(0x18D3)                           # (12)  adds r3, r2, r3 (next_pa)
+    tb.str_(3, 0, 0x08)                     # (13)  ctrl->cur_pa = next_pa
+    tb.ldr(3, 0, 0x04)                      # (14)  r3 = row_pitch (6528 C7 or 4736 CMP12)
+    tb.hw(0x18D3)                           # (15)  adds r3, r2, r3 (odd_PA = even_PA + row_pitch)
+    tb.ldr(1, 0, 0x10)                      # (16)  r1 = ctrl_on (0x20000019 or 0x20000009)
     tb.b("commit_shadow")                   # (17)
 
     # Disarm VSync N: PA = 0 and +0x158 = 0x20000000 (frame N-1 finishes DMA before VSync N+1)
     tb.label("disarm")
     tb.movs(2, 0)                           # (18)  even_PA = 0
     tb.movs(3, 0)                           # (19)  odd_PA = 0
-    tb.ldr(1, 0, 0x10)                      # (20)  r1 = ctrl_off (0x20000000)
+    tb.ldr(1, 0, 0x14)                      # (20)  r1 = ctrl_off (0x20000000)
 
     tb.label("commit_shadow")
     tb.str_(2, 12, 0x04)                    # (21)  VFE_SHADOW+0x004 = even_PA
@@ -1272,37 +1467,91 @@ def _write_unc_u32(r, unc_addr: int, val32: int) -> None:
     assert ack1[:5] == b"\x08\x00\xff\x01\x00", f"0x9C hi write failed @ 0x{unc_addr + 2:08x}: {ack1.hex()}"
 
 
+def _vfe_mode_params(cmp12: bool, width_px: int = VFE_RAW_W, height_px: int = VFE_RAW_H) -> dict[str, int | str]:
+    """Return verified VFE Bayer Writer #0 geometry/register constants (ROM 0x063BFF40 + 0x063BF4F4) for C7 vs HW CMP12."""
+    assert width_px >= 128 and height_px >= 64 and (height_px & 1) == 0
+    if cmp12:
+        bursts = (width_px + 111) // 112
+        pitch = bursts * 128
+        stride_px = bursts * 112
+        frame_bytes = pitch * height_px
+        return {
+            "label": "12b HW CMP (panasonicC6, 14px/16B)",
+            "width_px": width_px,
+            "height_px": height_px,
+            "pitch": pitch,
+            "stride_px": stride_px,
+            "frame_bytes": frame_bytes,
+            "stride_128": bursts * 2,
+            "half_h_m1": (height_px // 2) - 1,
+            "burst_wh": (bursts - 1) | ((bursts - 1) << 16),
+            "ctrl_on": VFE_SHADOW_CTRL_CMP12_ON,
+            "codec": YPR_CODEC_PANA_CMP_V6,
+            "max_frames": (RAW_DRAM_PA_MAX - RAW_DRAM_PA_MIN) // max(1, frame_bytes),
+        }
+    bursts = (width_px + 79) // 80
+    pitch = bursts * 128
+    stride_px = bursts * 80
+    frame_bytes = pitch * height_px
+    return {
+        "label": "12b C7 (uncompressed, 10px/16B)",
+        "width_px": width_px,
+        "height_px": height_px,
+        "pitch": pitch,
+        "stride_px": stride_px,
+        "frame_bytes": frame_bytes,
+        "stride_128": bursts * 2,
+        "half_h_m1": (height_px // 2) - 1,
+        "burst_wh": (bursts - 1) | ((bursts - 1) << 16),
+        "ctrl_on": VFE_SHADOW_CTRL_ON,
+        "codec": YPR_CODEC_NOCMP_C7,
+        "max_frames": min(30, (RAW_DRAM_PA_MAX - RAW_DRAM_PA_MIN) // max(1, frame_bytes)),
+    }
+
+
 def _capture_vfe_frames_to_dram(
     r,
     n_frames: int,
     base_pa: int = RAW_DRAM_PA_MIN,
     slice_row: int = 1360,
     skip_mode_check: bool = False,
+    cmp12: bool = False,
+    width_px: int = VFE_RAW_W,
+    height_px: int = VFE_RAW_H,
 ) -> dict[str, float | int]:
     """
     Install the SMP-safe VSync hook @ 0x0623DC38 (`bl 0x06339688`), capture `n_frames`
-    4080x2720 12-bit `panasonicC7` frames into COLD_FREE DRAM `base_pa..` with exact
-    `VSync N+1` double-buffer drain guard, then atomically remove the VSync hook and
-    restore stock `VFE_SHADOW` geometry.
+    12-bit (`panasonicC7` or hardware `CMP` 14px/16B) frames into COLD_FREE DRAM
+    `base_pa..` with exact `VSync N+1` double-buffer drain guard, then atomically remove
+    the VSync hook and restore stock `VFE_SHADOW` geometry.
 
     Assumes the caller has already installed `ATOMIC_CODE_VA` and `STUB_ADDR` (op80).
     """
-    assert 1 <= n_frames <= 30, f"n_frames out of range: {n_frames}"
-    assert slice_row % 2 == 0 and 0 <= slice_row < VFE_RAW_H
-    total_bytes = n_frames * VFE_RAW_FRAME_BYTES
-    validate_cold_free_dram_range(base_pa, total_bytes)
-
     if read_u32(r, ADDR_MOVIE_REC_STATE) in (4, 6, 8):
         raise RuntimeError("SAFETY ABORT: camera is currently recording video.")
 
     pipe_mode = read_u32(r, ADDR_PIPE_MODE) & 0xFF
     lv_w = read_u32(r, ADDR_LV_SENS_W)
     lv_h = read_u32(r, ADDR_LV_SENS_H)
-    if not skip_mode_check and (pipe_mode != 2 or lv_w != VFE_RAW_W or lv_h != VFE_RAW_H):
+    if not skip_mode_check and (pipe_mode != 2 or lv_w != width_px or lv_h != height_px):
         raise RuntimeError(
-            f"SAFETY ABORT: expected Movie M LiveView 4080x2720 (pipe=2), got pipe={pipe_mode} sensor={lv_w}x{lv_h}. "
+            f"SAFETY ABORT: expected Movie M LiveView {width_px}x{height_px} (pipe=2), got pipe={pipe_mode} sensor={lv_w}x{lv_h}. "
             f"Switch dial to Creative Video M (24p/23.98p) or pass --skip-mode-check."
         )
+
+    mp = _vfe_mode_params(cmp12, width_px=width_px, height_px=height_px)
+    row_pitch = int(mp["pitch"])
+    frame_bytes = int(mp["frame_bytes"])
+    stride_128 = int(mp["stride_128"])
+    half_h_m1 = int(mp["half_h_m1"])
+    burst_wh = int(mp["burst_wh"])
+    ctrl_on = int(mp["ctrl_on"])
+    max_frames = int(mp["max_frames"])
+
+    assert 1 <= n_frames <= max_frames, f"n_frames out of range (1..{max_frames}): {n_frames}"
+    assert slice_row % 2 == 0 and 0 <= slice_row < height_px
+    total_bytes = n_frames * frame_bytes
+    validate_cold_free_dram_range(base_pa, total_bytes)
 
     hw0 = read_u16(r, VSYNC_HOOK_VA)
     hw1 = read_u16(r, VSYNC_HOOK_VA + 2)
@@ -1320,9 +1569,9 @@ def _capture_vfe_frames_to_dram(
     orig_s28 = read_u32(r, ADDR_VFE_SHADOW + 0x028)
 
     # Plant 0xDEADBEEF sentinels in first & last slot active slice to prove fresh hardware DMA write
-    slice_off = slice_row * VFE_RAW_PITCH
+    slice_off = slice_row * row_pitch
     sentinel_first_unc = (base_pa + slice_off) | RAW_DRAM_UNC_MASK
-    sentinel_last_unc = (base_pa + (n_frames - 1) * VFE_RAW_FRAME_BYTES + slice_off) | RAW_DRAM_UNC_MASK
+    sentinel_last_unc = (base_pa + (n_frames - 1) * frame_bytes + slice_off) | RAW_DRAM_UNC_MASK
     _write_unc_u32(r, sentinel_first_unc, 0xDEADBEEF)
     if n_frames > 1:
         _write_unc_u32(r, sentinel_last_unc, 0xDEADBEEF)
@@ -1333,13 +1582,14 @@ def _capture_vfe_frames_to_dram(
 
     # Stage cave + IDLE mailbox (rem = 0) BEFORE atomically installing the VSync hook
     ctrl_init = struct.pack(
-        "<6I",
+        "<7I",
         0,                         # +0x00: rem = 0 (IDLE!)
-        base_pa,                   # +0x04: cur_pa
-        VFE_RAW_FRAME_BYTES,       # +0x08: frame_bytes = 17,756,160
-        VFE_SHADOW_CTRL_ON,        # +0x0C: ctrl_on = 0x20000019
-        VFE_SHADOW_CTRL_OFF,       # +0x10: ctrl_off = 0x20000000
-        ADDR_VFE_SHADOW,           # +0x14: vfe_shadow_va = 0x08191D34 (cached!)
+        row_pitch,                 # +0x04: row_pitch (6528 C7 or 4736 CMP12)
+        base_pa,                   # +0x08: cur_pa (8B aligned for LDRD!)
+        frame_bytes,               # +0x0C: frame_bytes (17,756,160 or 12,881,920)
+        ctrl_on,                   # +0x10: ctrl_on (0x20000019 or 0x20000009)
+        VFE_SHADOW_CTRL_OFF,       # +0x14: ctrl_off = 0x20000000
+        ADDR_VFE_SHADOW,           # +0x18: vfe_shadow_va = 0x08191D34 (cached!)
     )
     _write_block_op80(r, VSYNC_CTRL_VA, ctrl_init, allowed=None)
     _write_block_op80(r, VSYNC_CAVE_VA, vsync_cave, allowed=None)
@@ -1350,10 +1600,10 @@ def _capture_vfe_frames_to_dram(
         _exec_atomic_table(
             r,
             [
-                (ADDR_VFE_SHADOW + 0x008, VFE_SHADOW_STRIDE_128),
-                (ADDR_VFE_SHADOW + 0x010, VFE_SHADOW_STRIDE_128),
-                (ADDR_VFE_SHADOW + 0x024, VFE_SHADOW_HALF_H_M1),
-                (ADDR_VFE_SHADOW + 0x028, VFE_SHADOW_BURST_WH),
+                (ADDR_VFE_SHADOW + 0x008, stride_128),
+                (ADDR_VFE_SHADOW + 0x010, stride_128),
+                (ADDR_VFE_SHADOW + 0x024, half_h_m1),
+                (ADDR_VFE_SHADOW + 0x028, burst_wh),
                 (VSYNC_HOOK_VA, new_vsync_u32),
             ],
         )
@@ -1361,9 +1611,12 @@ def _capture_vfe_frames_to_dram(
 
         # Verify uncached mailbox visibility before arming
         rb_rem = read_u32(r, VSYNC_CTRL_UNC + 0x00)
-        rb_pa = read_u32(r, VSYNC_CTRL_UNC + 0x04)
-        if rb_rem != 0 or rb_pa != base_pa:
-            raise RuntimeError(f"VSync mailbox readback mismatch before arm: rem={rb_rem} cur_pa=0x{rb_pa:08x}")
+        rb_pitch = read_u32(r, VSYNC_CTRL_UNC + 0x04)
+        rb_pa = read_u32(r, VSYNC_CTRL_UNC + 0x08)
+        if rb_rem != 0 or rb_pitch != row_pitch or rb_pa != base_pa:
+            raise RuntimeError(
+                f"VSync mailbox readback mismatch before arm: rem={rb_rem} pitch={rb_pitch} cur_pa=0x{rb_pa:08x}"
+            )
 
         arm_val = n_frames + 2  # N capture VSyncs + VSync N disarm + VSync N+1 drain guard
         t0 = time.monotonic()
@@ -1396,7 +1649,7 @@ def _capture_vfe_frames_to_dram(
             vsync_hz = arm_val / max(1e-4, dt)
         print()
 
-        end_pa = read_u32(r, VSYNC_CTRL_UNC + 0x04)
+        end_pa = read_u32(r, VSYNC_CTRL_UNC + 0x08)
         expected_end_pa = base_pa + total_bytes
         if rem != 0 or end_pa != expected_end_pa:
             raise RuntimeError(
@@ -1463,29 +1716,49 @@ def run_vfe_probe_1a(
     fw_dir: Path,
     base_pa: int = RAW_DRAM_PA_MIN,
     slice_kb: int = 96,
-    slice_row: int = 1360,
+    slice_row: int = -1,
     save_slice: Path | None = None,
     skip_mode_check: bool = False,
+    cmp12: bool = False,
 ) -> int:
     """
-    Palier 1A: capture 1 hardware VFE Bayer Writer #0 frame (4080x2720, 12-bit C7) into
-    PA=0x43000000 via SMP-safe VSync hook 0x0623DC38 (with VSync N+1 drain guard), remove hook,
+    Palier 1A: capture 1 hardware VFE Bayer Writer #0 frame (live Movie M sensor WxH, 12-bit C7 or HW CMP12)
+    into PA=0x43000000 via SMP-safe VSync hook 0x0623DC38 (with VSync N+1 drain guard), remove hook,
     read back a 96 KiB slice via 0xC3000000, and verify linear Gr/Gb correlation > 0.998.
     """
-    validate_cold_free_dram_range(base_pa, VFE_RAW_FRAME_BYTES)
-    slice_bytes_len = slice_kb * 1024
-    slice_off = slice_row * VFE_RAW_PITCH
-    assert slice_off + slice_bytes_len <= VFE_RAW_FRAME_BYTES, "Slice exceeds frame size"
-
     _prog, _pb2, stock_pb5 = load_decrypted_v25(fw_dir)
     stub_atomic, atomic_code = build_atomic_hook_installer()
     orig_stub = stock_pb5[STUB_ADDR - PB5_BASE : STUB_ADDR - PB5_BASE + len(stub_atomic)]
 
     r = _open_service_mode_device()
     try:
+        pipe_mode = read_u32(r, ADDR_PIPE_MODE) & 0xFF
+        lv_w = read_u32(r, ADDR_LV_SENS_W)
+        lv_h = read_u32(r, ADDR_LV_SENS_H)
+        if skip_mode_check:
+            cap_w = lv_w if (lv_w >= 1920 and lv_h >= 1080 and (lv_h & 1) == 0) else VFE_RAW_W
+            cap_h = lv_h if (lv_w >= 1920 and lv_h >= 1080 and (lv_h & 1) == 0) else VFE_RAW_H
+        else:
+            if pipe_mode != 2 or lv_w < 1920 or lv_h < 1080 or (lv_h & 1) != 0:
+                raise RuntimeError(
+                    f"SAFETY ABORT: expected Movie M LiveView >=1920x1080 (pipe=2), got pipe={pipe_mode} sensor={lv_w}x{lv_h}. "
+                    f"Switch dial to Creative Video M (24p/23.98p) or pass --skip-mode-check."
+                )
+            cap_w, cap_h = lv_w, lv_h
+
+        mp = _vfe_mode_params(cmp12, width_px=cap_w, height_px=cap_h)
+        row_pitch = int(mp["pitch"])
+        frame_bytes = int(mp["frame_bytes"])
+        validate_cold_free_dram_range(base_pa, frame_bytes)
+        eff_row = (cap_h // 2) & ~1 if slice_row < 0 else slice_row
+        slice_bytes_len = slice_kb * 1024
+        slice_off = eff_row * row_pitch
+        assert slice_off + slice_bytes_len <= frame_bytes, "Slice exceeds frame size"
+
         print(
-            f"[PALIER-1A] Connected (04da:2370). Capturing 1 VFE Bayer frame ({VFE_RAW_W}x{VFE_RAW_H} 12b C7, "
-            f"{VFE_RAW_FRAME_BYTES / 1e6:.2f} MB) -> PA=0x{base_pa:08x} (unc=0x{base_pa | RAW_DRAM_UNC_MASK:08x})...",
+            f"[PALIER-1A] Connected (04da:2370). Capturing 1 VFE Bayer frame ({cap_w}x{cap_h} {mp['label']}, "
+            f"pitch={row_pitch} B, stride_px={mp['stride_px']}, {frame_bytes / 1e6:.2f} MB) -> "
+            f"PA=0x{base_pa:08x} (unc=0x{base_pa | RAW_DRAM_UNC_MASK:08x})...",
             flush=True,
         )
         for off in range(0, len(atomic_code), 2):
@@ -1499,18 +1772,21 @@ def run_vfe_probe_1a(
                 r,
                 n_frames=1,
                 base_pa=base_pa,
-                slice_row=slice_row,
+                slice_row=eff_row,
                 skip_mode_check=skip_mode_check,
+                cmp12=cmp12,
+                width_px=cap_w,
+                height_px=cap_h,
             )
         finally:
             for off in range(0, len(orig_stub), 2):
                 _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", orig_stub, off)[0], allowed=None)
             print("  [CLEANUP] Restored stock postboot5 op80 stub.", flush=True)
 
-        # Read 96 KiB slice via uncached Normal Non-Cacheable alias (0xC3000000 + slice_off)
+        # Read slice via uncached Normal Non-Cacheable alias (0xC3000000 + slice_off)
         slice_unc = (base_pa + slice_off) | RAW_DRAM_UNC_MASK
         print(
-            f"  [VERIFY] Reading {slice_kb} KiB slice @ 0x{slice_unc:08x} (row {slice_row}..{slice_row + slice_bytes_len // VFE_RAW_PITCH - 1})...",
+            f"  [VERIFY] Reading {slice_kb} KiB slice @ 0x{slice_unc:08x} (row {eff_row}..{eff_row + slice_bytes_len // row_pitch - 1})...",
             flush=True,
         )
         raw_slice = read_range_fast(r, slice_unc, slice_bytes_len)
@@ -1519,14 +1795,34 @@ def run_vfe_probe_1a(
             save_slice.write_bytes(raw_slice)
             print(f"  [SAVE] Saved raw {len(raw_slice)} B slice -> {save_slice}")
 
-        # Quick check head & tail words of the full 17.75 MB frame
+        # Quick check head & tail words of the full frame
         head_w = read_u32(r, base_pa | RAW_DRAM_UNC_MASK)
-        tail_w = read_u32(r, (base_pa + VFE_RAW_FRAME_BYTES - 4) | RAW_DRAM_UNC_MASK)
-        stats = verify_bayer_c7_12b_slice(raw_slice, width_px=VFE_RAW_W, min_corr=0.998)
-        verdict = "PASS (100% linear, zero 8 KiB swizzle!)" if stats["linear_ok"] else "FAIL (low Gr/Gb corr or flat scene!)"
+        tail_w = read_u32(r, (base_pa + frame_bytes - 4) | RAW_DRAM_UNC_MASK)
+        if cmp12:
+            stats = verify_bayer_cmp12_slice(
+                raw_slice,
+                stride_px=int(mp["stride_px"]),
+                active_w=cap_w,
+                min_corr=0.998,
+            )
+            extra_cmp = (
+                f"  Raw slice[0..32]    : {raw_slice[:32].hex()}\n"
+                f"  CMP12 decoders      : C6={stats['c6_corr']:+.5f}  v4={stats['v4_corr']:+.5f}  "
+                f"-> {stats['detected_format']}\n"
+            )
+            verdict = (
+                f"PASS (100% linear HW CMP12 [{stats['detected_format']}], -27.5% vs C7!)"
+                if stats["linear_ok"]
+                else "FAIL (low Gr/Gb corr — inspect saved raw slice!)"
+            )
+        else:
+            stats = verify_bayer_c7_12b_slice(raw_slice, width_px=int(mp["stride_px"]), min_corr=0.998)
+            extra_cmp = ""
+            verdict = "PASS (100% linear, zero 8 KiB swizzle!)" if stats["linear_ok"] else "FAIL (low Gr/Gb corr or flat scene!)"
         print(
-            f"\n=== Palier 1A Verdict (1 Frame @ PA=0x{base_pa:08x}, {cap['capture_s']*1000:.1f} ms incl. VSync N+1) ===\n"
+            f"\n=== Palier 1A Verdict (1 Frame {cap_w}x{cap_h} {mp['label']} @ PA=0x{base_pa:08x}, {cap['capture_s']*1000:.1f} ms incl. VSync N+1) ===\n"
             f"  Frame head/tail u32 : head=0x{head_w:08x}  tail=0x{tail_w:08x}\n"
+            f"{extra_cmp}"
             f"  Slice analyzed      : {stats['rows_used']} rows ({stats['pairs']} Bayer pairs, {stats['pixels']} px)\n"
             f"  Pixel range (12-bit): min={stats['min_px']}  mean={stats['mean_px']:.1f}  max={stats['max_px']}  std={stats['std_px']:.1f}\n"
             f"  Diagonal corr       : anti(c01/c10)={stats['corr_anti']:+.5f}  main(c00/c11)={stats['corr_main']:+.5f}\n"
@@ -1548,24 +1844,30 @@ def run_capture_burst_1b(
     verify_slice: bool = True,
     no_flush: bool = False,
     skip_mode_check: bool = False,
+    cmp12: bool = False,
 ) -> int:
     """
     Palier 1B (`capture-burst --confirm-ram-only`):
-      1. Capture `n_frames` (default 20) 4080x2720 12-bit C7 frames into `0x43000000..0x582AC000`
+      1. Capture `n_frames` (default 20) 4080x2720 12-bit (C7 or HW CMP12) frames into COLD_FREE DRAM
          via SMP-safe VSync hook `0x0623DC38` with exact `VSync N+1` double-buffer guard.
       2. Atomically remove VSync hook & restore `VFE_SHADOW`.
       3. Optional 0.2 s USB readback verification of 96 KiB from frame 0 (`Gr/Gb > 0.998`) +
          frame `N-1` freshness check.
-      4. Flush `.YPR` stream (`64B YPRW + N * (16B frame hdr + 17,756,160 B)`) to `A:\\RAW00001.YPR`
-         via Task 240 (`0x0608B904`) + `FN_FS_STREAM_WRITE` (AU = 8 MiB staging buffer),
-         then restore Task 240 hook & stock `postboot5` op80 stub.
+      4. Flush `.YPR` v2 stream to `A:\\RAW00001.YPR` via Task 240 (`0x0608B904`) +
+         `FN_FS_STREAM_WRITE` (AU = 8 MiB zero-copy), then restore Task 240 hook & op80 stub.
     """
-    assert 1 <= n_frames <= 30, f"n_frames must be 1..30 (got {n_frames})"
+    mp = _vfe_mode_params(cmp12)
+    row_pitch = int(mp["pitch"])
+    frame_bytes = int(mp["frame_bytes"])
+    stride_px = int(mp["stride_px"])
+    max_frames = int(mp["max_frames"])
+
+    assert 1 <= n_frames <= max_frames, f"n_frames must be 1..{max_frames} (got {n_frames})"
     chunk_bytes = chunk_mb * 1024 * 1024
     data_offset = YPR_V2_DATA_OFFSET
     assert chunk_bytes >= data_offset * 2 and (chunk_bytes % data_offset) == 0
 
-    frames_bytes = n_frames * VFE_RAW_FRAME_BYTES
+    frames_bytes = n_frames * frame_bytes
     hdr_buf_pa = (base_pa + frames_bytes + 0x000FFFFF) & ~0x000FFFFF
     total_dram_span = (hdr_buf_pa + data_offset) - base_pa
     validate_cold_free_dram_range(base_pa, frames_bytes)
@@ -1578,7 +1880,7 @@ def run_capture_burst_1b(
     fps_num, fps_den = _parse_fps_pair(fps_str)
     frame_dt_us = int(round(1_000_000 * fps_den / fps_num))
     ypr_hdr = pack_ypr_header_raw(
-        sensor_w=VFE_RAW_W,
+        sensor_w=stride_px,
         sensor_h=VFE_RAW_H,
         crop_top=0,
         crop_left=0,
@@ -1586,7 +1888,7 @@ def run_capture_burst_1b(
         crop_right=VFE_RAW_W,
         bpp=12,
         cfa_id=cfa_id,
-        codec=YPR_CODEC_NOCMP_C7,
+        codec=int(mp["codec"]),
         fps_num=fps_num,
         fps_den=fps_den,
         wb_r=256,
@@ -1609,7 +1911,7 @@ def run_capture_burst_1b(
     r = _open_service_mode_device()
     try:
         print(
-            f"[BURST-1B] Connected (04da:2370). Plan: {n_frames} frames x {VFE_RAW_W}x{VFE_RAW_H} 12b C7 "
+            f"[BURST-1B] Connected (04da:2370). Plan: {n_frames} frames x {VFE_RAW_W}x{VFE_RAW_H} {mp['label']} "
             f"({frames_bytes / 1e6:.2f} MB) -> PA=0x{base_pa:08x}..0x{base_pa + frames_bytes:08x}\n"
             f"           Output: A:\\{filename} (YPRW v2 zero-copy, {total_ypr_bytes / 1e6:.2f} MB, "
             f"{fps_num}/{fps_den} fps, WB 1:1:1, AU={chunk_mb} MiB, hdr=0x{hdr_buf_pa:08x} [{data_offset // 1024} KiB])",
@@ -1631,6 +1933,7 @@ def run_capture_burst_1b(
                 base_pa=base_pa,
                 slice_row=1360,
                 skip_mode_check=skip_mode_check,
+                cmp12=cmp12,
             )
             print(
                 f"  [PHASE 1 OK] Captured {n_frames} frames ({frames_bytes / 1e6:.2f} MB) in "
@@ -1640,10 +1943,13 @@ def run_capture_burst_1b(
 
             # Optional quick USB readback check (96 KiB from frame 0 + last frame freshness)
             if verify_slice:
-                slice_off = 1360 * VFE_RAW_PITCH
+                slice_off = 1360 * row_pitch
                 f0_slice = read_range_fast(r, (base_pa + slice_off) | RAW_DRAM_UNC_MASK, 96 * 1024)
-                st0 = verify_bayer_c7_12b_slice(f0_slice, width_px=VFE_RAW_W, min_corr=0.998)
-                f_last_w = read_u32(r, (base_pa + (n_frames - 1) * VFE_RAW_FRAME_BYTES + slice_off) | RAW_DRAM_UNC_MASK)
+                if cmp12:
+                    st0 = verify_bayer_cmp12_slice(f0_slice, stride_px=stride_px, active_w=VFE_RAW_W, min_corr=0.998)
+                else:
+                    st0 = verify_bayer_c7_12b_slice(f0_slice, width_px=VFE_RAW_W, min_corr=0.998)
+                f_last_w = read_u32(r, (base_pa + (n_frames - 1) * frame_bytes + slice_off) | RAW_DRAM_UNC_MASK)
                 f0_w = struct.unpack_from("<I", f0_slice, 0)[0]
                 print(
                     f"  [VERIFY] Frame #0 Gr/Gb={st0['gr_gb_corr']:+.5f} [{st0['phase']}] "
@@ -1671,12 +1977,12 @@ def run_capture_burst_1b(
                 0x00,
                 BSTATE_IDLE,
                 base_pa | RAW_DRAM_UNC_MASK,     # +0x04: src_base_unc (0xC3000000)
-                VFE_RAW_FRAME_BYTES,             # +0x08: frame_bytes (17,756,160)
-                n_frames,                        # +0x0C: n_frames (20)
+                frame_bytes,                     # +0x08: frame_bytes (17,756,160 or 12,881,920)
+                n_frames,                        # +0x0C: n_frames
                 0,                               # +0x10: bytes_done
                 0,                               # +0x14: last_rc
                 data_offset,                     # +0x18: data_offset (512 KiB)
-                hdr_buf_pa | RAW_DRAM_UNC_MASK,  # +0x1C: hdr_buf_unc (e.g. 0xD8300000)
+                hdr_buf_pa | RAW_DRAM_UNC_MASK,  # +0x1C: hdr_buf_unc
                 chunk_bytes,                     # +0x20: chunk_bytes (8 MiB AU)
                 frame_dt_us,                     # +0x24: frame_dt_us
                 0,                               # +0x28: fallback_used
@@ -1716,7 +2022,7 @@ def run_capture_burst_1b(
             while time.monotonic() - t_arm < flush_timeout:
                 st = read_u32(r, BENCH_CTRL_UNC + 0x00)
                 done_b = read_u32(r, BENCH_CTRL_UNC + 0x10)
-                done_f = min(n_frames, max(0, done_b - data_offset) // VFE_RAW_FRAME_BYTES)
+                done_f = min(n_frames, max(0, done_b - data_offset) // frame_bytes)
                 if st == BSTATE_RUNNING_IO and t_io_start is None:
                     t_io_start = time.monotonic()
                 if st in (BSTATE_DONE, BSTATE_ERROR):
@@ -1736,7 +2042,7 @@ def run_capture_burst_1b(
 
             rc = read_u32(r, BENCH_CTRL_UNC + 0x14)
             done_b = read_u32(r, BENCH_CTRL_UNC + 0x10)
-            done_f = min(n_frames, max(0, done_b - data_offset) // VFE_RAW_FRAME_BYTES)
+            done_f = min(n_frames, max(0, done_b - data_offset) // frame_bytes)
             fb_used = read_u32(r, BENCH_CTRL_UNC + 0x28)
             if final_state != BSTATE_DONE or done_b != total_ypr_bytes:
                 print(
@@ -2191,24 +2497,26 @@ def main(argv: list[str] | None = None) -> int:
     sp_neon.add_argument("--height", type=int, default=2720)
     sp_neon.add_argument("--dst", type=lambda s: int(s, 0), default=NEON_BENCH_DST_DEFAULT, help="16 MiB scratch PA in Pool #1 (default: 0x30000000)")
 
-    sp_vfe = sub.add_parser("probe-vfe", help="Palier 1A: capture 1 VFE Bayer frame (4080x2720 12b) @ 0x43000000 & verify Gr/Gb > 0.998")
+    sp_vfe = sub.add_parser("probe-vfe", help="Palier 1A: capture 1 VFE Bayer frame (4080x2720 12b C7 or HW CMP12) @ 0x43000000 & verify Gr/Gb > 0.998")
     sp_vfe.add_argument("--confirm-ram-only", action="store_true", help="Required safety confirmation for volatile RAM hook")
     sp_vfe.add_argument("--fw-dir", type=Path, default=ROOT.parent / "firmware" / "GH5S_V25_decrypted")
     sp_vfe.add_argument("--base-pa", type=lambda s: int(s, 0), default=RAW_DRAM_PA_MIN, help="Target COLD_FREE DRAM PA (default: 0x43000000)")
     sp_vfe.add_argument("--slice-kb", type=int, default=96, help="USB readback slice size in KiB (default: 96)")
-    sp_vfe.add_argument("--slice-row", type=int, default=1360, help="Starting even row for linearity check (default: 1360 = center)")
+    sp_vfe.add_argument("--slice-row", type=int, default=-1, help="Starting even row for linearity check (default: -1 = center row)")
     sp_vfe.add_argument("--save-slice", type=Path, default=None, help="Optional output path to save raw 96 KiB slice")
+    sp_vfe.add_argument("--cmp12", action="store_true", help="Use Venus 10 hardware 12-bit CMP (14px/16B, ctrl=0x20000009, 4736 B/row, -27.5%% bandwidth)")
     sp_vfe.add_argument("--skip-mode-check", action="store_true", help="Skip Movie M 4080x2720 LiveView pre-flight check")
 
-    sp_burst = sub.add_parser("capture-burst", help="Palier 1B: capture N=20 VFE Bayer frames (355 MB) -> A:\\RAW00001.YPR via Task 240")
+    sp_burst = sub.add_parser("capture-burst", help="Palier 1B: capture N VFE Bayer frames (C7 or HW CMP12) -> A:\\RAW00001.YPR via Task 240")
     sp_burst.add_argument("--confirm-ram-only", action="store_true", help="Required safety confirmation for volatile RAM hooks")
     sp_burst.add_argument("--fw-dir", type=Path, default=ROOT.parent / "firmware" / "GH5S_V25_decrypted")
-    sp_burst.add_argument("--frames", type=int, default=20, help="Burst frame count (default: 20 = 355 MB in 0x43000000..0x582AC000)")
+    sp_burst.add_argument("--frames", type=int, default=20, help="Burst frame count (default: 20 = 355 MB C7 or 258 MB CMP12)")
     sp_burst.add_argument("--base-pa", type=lambda s: int(s, 0), default=RAW_DRAM_PA_MIN, help="Start PA inside COLD_FREE DRAM (default: 0x43000000)")
     sp_burst.add_argument("--file", default="RAW00001.YPR", help="8.3 output filename on SD Slot 1 root (default: RAW00001.YPR)")
     sp_burst.add_argument("--fps", default="23.976", help="Nominal frame rate metadata for YPRW header (default: 23.976)")
     sp_burst.add_argument("--cfa-id", type=int, default=1, help="Panasonic CFA pattern ID (default: 1=RGGB)")
     sp_burst.add_argument("--chunk-mb", type=int, default=8, help="AU staging chunk size in MiB for FN_FS_STREAM_WRITE (default: 8)")
+    sp_burst.add_argument("--cmp12", action="store_true", help="Capture Venus 10 hardware 12-bit CMP (14px/16B, panasonicC6, 12.88 MB/frame)")
     sp_burst.add_argument("--no-verify", action="store_true", help="Skip quick 96 KiB USB Gr/Gb readback check before SD flush")
     sp_burst.add_argument("--no-flush", action="store_true", help="Capture to DRAM only (skip Task 240 SD flush)")
     sp_burst.add_argument("--skip-mode-check", action="store_true", help="Skip Movie M 4080x2720 LiveView pre-flight check")
@@ -2279,6 +2587,7 @@ def main(argv: list[str] | None = None) -> int:
             slice_row=args.slice_row,
             save_slice=args.save_slice,
             skip_mode_check=args.skip_mode_check,
+            cmp12=args.cmp12,
         )
 
     if cmd == "capture-burst":
@@ -2295,6 +2604,7 @@ def main(argv: list[str] | None = None) -> int:
             verify_slice=not args.no_verify,
             no_flush=args.no_flush,
             skip_mode_check=args.skip_mode_check,
+            cmp12=args.cmp12,
         )
 
     return 1
