@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include "fonts_noto.h"
 #include "osd_lang.h"
+#include "osd_raw_rec.h"
 
 /* -------------------------------------------------------------------------
  * Verified GH5S V2.5 EEPROM / RAM State Addresses
@@ -445,6 +446,7 @@ typedef struct {
     uint8_t  last_hud_prof;          /* +0xF2: previous active HUD preset */
     uint8_t  fast_cache;             /* +0xF3: 0=uncached 0x80000000 (safe), 1=cached+DCacheClean */
     uint8_t  hires_burst_mode;       /* +0xF4: 0=OFF, 1=6 RAW (25MP), 2=8 RAW (45MP), 3=12 RAW (MAX) */
+    uint8_t  raw_video_mode;         /* +0xF5: 0=OFF, 1=1080p 12b, 2=800p 2.40 Scope (always OFF at cold boot) */
 } OsdCtrl;
 
 _Static_assert(sizeof(OsdCtrl) <= 0xF8u, "OsdCtrl must not overlap OSD_INIT_LANG_VA (0x06AA5FF8)");
@@ -744,6 +746,7 @@ static inline volatile OsdCtrl *get_ctrl(void) {
         c->last_hud_prof = HUD_PROF_OFF;
         c->fast_cache = 0u; /* Uncached 0x80000000 DRAM alias: 100% immune to L1/PL310 L2 glyph scratches */
         c->hires_burst_mode = HIRES_OFF;
+        c->raw_video_mode = RAW_MODE_OFF;
         for (int i = 0; i < 4; i++) {
             c->key_log[i][0] = 0u;
             c->key_log[i][1] = 0u;
@@ -1180,23 +1183,23 @@ static const FilmRingEntry FILM_RING[FILM_RING_LEN] = {
 #define NUM_NATIVE_TABS 5u
 #define FAV_MAX_ROWS    12u
 
-static const uint8_t TAB_COUNTS[NUM_NATIVE_TABS] = { 8u, 8u, 8u, 6u, 7u };
+static const uint8_t TAB_COUNTS[NUM_NATIVE_TABS] = { 9u, 8u, 8u, 6u, 7u };
 
-static const uint8_t TAB_ITEMS[NUM_NATIVE_TABS][8] = {
-    /* 1. SENSOR (8) */ {
-        ITEM_SENSOR_FMT, ITEM_REC_CODEC, ITEM_HIRES_BURST, ITEM_DUAL_ISO, ITEM_SS_GAIN, ITEM_LUMINANCE, ITEM_SILENT, ITEM_STEALTH_REC
+static const uint8_t TAB_ITEMS[NUM_NATIVE_TABS][9] = {
+    /* 1. SENSOR (9) */ {
+        ITEM_SENSOR_FMT, ITEM_REC_CODEC, ITEM_RAW_VIDEO, ITEM_HIRES_BURST, ITEM_DUAL_ISO, ITEM_SS_GAIN, ITEM_LUMINANCE, ITEM_SILENT, ITEM_STEALTH_REC
     },
     /* 2. COLOR  (8) */ {
-        ITEM_FILM_STYLE, ITEM_WB_MODE, ITEM_CONTRAST, ITEM_SHARPNESS, ITEM_NR, ITEM_ISP_ORGANIC, ITEM_SATURATION, ITEM_VLOG_ASSIST
+        ITEM_FILM_STYLE, ITEM_WB_MODE, ITEM_CONTRAST, ITEM_SHARPNESS, ITEM_NR, ITEM_ISP_ORGANIC, ITEM_SATURATION, ITEM_VLOG_ASSIST, 0u
     },
     /* 3. ASSIST (8) */ {
-        ITEM_CROPMASK, ITEM_FALSE_COLOR, ITEM_WAVEFORM, ITEM_AF_MODE, ITEM_PEAKING, ITEM_ZEBRA, ITEM_CONST_PREV, ITEM_LV_BOOST
+        ITEM_CROPMASK, ITEM_FALSE_COLOR, ITEM_WAVEFORM, ITEM_AF_MODE, ITEM_PEAKING, ITEM_ZEBRA, ITEM_CONST_PREV, ITEM_LV_BOOST, 0u
     },
     /* 4. AUDIO  (6) */ {
-        ITEM_LPCM, ITEM_MIC_GAIN, ITEM_MIC_LIMITER, ITEM_WIND_CUT, ITEM_HP_VOL, ITEM_AUDIO_MON, 0u, 0u
+        ITEM_LPCM, ITEM_MIC_GAIN, ITEM_MIC_LIMITER, ITEM_WIND_CUT, ITEM_HP_VOL, ITEM_AUDIO_MON, 0u, 0u, 0u
     },
     /* 5. OSD    (7) */ {
-        ITEM_HUD_MODE, ITEM_LV_OVERLAYS, ITEM_USER_MODE, ITEM_SD_LUT, ITEM_SD_CFG, ITEM_WIFI_AP, ITEM_LANG, 0u
+        ITEM_HUD_MODE, ITEM_LV_OVERLAYS, ITEM_USER_MODE, ITEM_SD_LUT, ITEM_SD_CFG, ITEM_WIFI_AP, ITEM_LANG, 0u, 0u
     }
 };
 
@@ -1355,6 +1358,17 @@ static const char *get_hires_label(uint8_t mode) {
     if (mode == HIRES_8_RAW)  return "8 RAW (45MP)";
     if (mode == HIRES_12_RAW) return "12 RAW (MAX)";
     return "OFF";
+}
+
+static const char *get_raw_video_label(uint8_t mode) {
+    if (mode == RAW_MODE_1080P)      return "1080p 12b (16:9)";
+    if (mode == RAW_MODE_800P_SCOPE) return "800p 12b (2.40)";
+    return "OFF";
+}
+
+static inline int is_raw_rec_active(void) {
+    volatile RawRecCtrl *rc = RAW_REC_PTR;
+    return (rc->magic == RAW_REC_MAGIC) && (rc->ui_state != RAW_ST_IDLE);
 }
 
 static void sync_hires_drive_mode(uint8_t mode) {
@@ -1731,7 +1745,7 @@ typedef int (*fn_fs_io_t)(void *, void *, uint32_t, uint32_t, uint32_t, uint32_t
 typedef int (*fn_fs_close_t)(void *, uint32_t);
 
 static int sd_read_exact(const char *path, void *dst_buf, uint32_t req_len) {
-    if (is_movie_recording()) return -1;
+    if (is_movie_recording() || is_raw_rec_active()) return -1;
     void *vol = 0;
     const char *subpath = 0;
     uint16_t drive = 0;
@@ -1751,7 +1765,7 @@ static int sd_read_exact(const char *path, void *dst_buf, uint32_t req_len) {
 }
 
 static int sd_write_exact(const char *path, const void *src_buf, uint32_t req_len) {
-    if (is_movie_recording()) return -1;
+    if (is_movie_recording() || is_raw_rec_active()) return -1;
     void *vol = 0;
     const char *subpath = 0;
     uint16_t drive = 0;
@@ -1929,6 +1943,14 @@ static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrin
             out->val_str  = get_hires_label(hm);
             out->step_idx = (int)hm;
             out->step_cnt = (int)HIRES_COUNT;
+            out->widget   = WIDGET_CRANS;
+            break;
+        }
+        case ITEM_RAW_VIDEO: {
+            uint8_t rm = (c->raw_video_mode < RAW_MODE_COUNT) ? c->raw_video_mode : RAW_MODE_OFF;
+            out->val_str  = get_raw_video_label(rm);
+            out->step_idx = (int)rm;
+            out->step_cnt = (int)RAW_MODE_COUNT;
             out->widget   = WIDGET_CRANS;
             break;
         }
@@ -2915,6 +2937,21 @@ static uint32_t compute_hud_hash(volatile OsdCtrl *c, int is_rec, uint8_t prof) 
     if (is_rec) {
         h ^= ((uint32_t)hh->rec_sec * 131u) ^ ((uint32_t)hh->rec_min * 8191u);
     }
+    volatile RawRecCtrl *rc = RAW_REC_PTR;
+    if (c->raw_video_mode != RAW_MODE_OFF || (rc->magic == RAW_REC_MAGIC && (rc->ui_state != RAW_ST_IDLE || rc->toast_timer > 0u))) {
+        h ^= ((uint32_t)c->raw_video_mode * 2654435761u)
+           ^ (*(volatile uint32_t *)ADDR_LV_SENS_W)
+           ^ ((uint32_t)(*(const volatile uint16_t *)ADDR_FS_VOL_A_TYPE) << 16)
+           ^ ((uint32_t)(*(const volatile uint16_t *)ADDR_FS_VOL_B_TYPE));
+        if (rc->magic == RAW_REC_MAGIC) {
+            volatile VSyncRingCtrl *v = VSYNC_RING_PTR;
+            h ^= ((uint32_t)rc->ui_state * 40503u)
+               ^ ((uint32_t)rc->rec_sec * 65537u)
+               ^ ((v->prod_frames - v->cons_frames) * 131u)
+               ^ ((uint32_t)rc->active_clip_idx << 5)
+               ^ ((rc->toast_timer > 0u) ? (0x5A000000u ^ ((uint32_t)rc->toast_kind << 16) ^ rc->toast_err) : 0u);
+        }
+    }
     return h;
 }
 
@@ -3310,6 +3347,66 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
     if ((from_flip || redraw_chrome || fc_active || wf_active) && c->cropmask != MASK_OFF) {
         draw_cropmasks(cv, c->cropmask);
         wrote = 1;
+    } else if ((from_flip || redraw_chrome || fc_active || wf_active)
+               && c->raw_video_mode == RAW_MODE_800P_SCOPE && c->cropmask == MASK_OFF) {
+        draw_cropmasks(cv, MASK_239_LINES);
+        wrote = 1;
+    }
+
+    /* Autonomous 12-bit RAW Video status pill, live ring-buffer gauge & safety toasts
+     * (formatting runs in postboot4 @ 0x06AC6310 so postboot3 stays compact!) */
+    volatile RawRecCtrl *rc = RAW_REC_PTR;
+    int raw_need = (c->raw_video_mode != RAW_MODE_OFF)
+                || (rc->magic == RAW_REC_MAGIC && (rc->ui_state != RAW_ST_IDLE || rc->toast_timer > 0u));
+    if (raw_need) {
+        char pbuf[24], tbuf[44];
+        uint32_t meta[4];
+        uint32_t rf = ((uint32_t (*)(uint32_t, uint32_t, char *, char *, uint32_t *))FN_RAW_FMT_STATUS)(
+            (uint32_t)c->raw_video_mode, (get_lang_idx(c) == LANG_FR) ? 1u : 0u, pbuf, tbuf, meta);
+        int32_t py = (prof == HUD_PROF_TOP || prof == HUD_PROF_FULL) ? 50
+                   : ((prof == HUD_PROF_MINIMAL) ? 38 : 8);
+        int32_t cy = py + 14;
+        if ((rf & RAW_UI_F_BORDER) != 0u && (c->flags & FLAG_REC_FRAME) != 0u) {
+            draw_box(cv, 0, 0, cv->w, cv->h, 4, COL_RED);
+        }
+        if (rf & RAW_UI_F_PILL) {
+            static const uint32_t PBG[6] = { COL_HUD_PILL_BG, COL_HUD_PILL_BG, COL_HUD_PILL_BG, COL_HUD_PILL_BG, COL_RED, COL_AMBER };
+            static const uint32_t PFG[6] = { COL_CYAN, COL_TEAL, COL_AMBER, COL_RED, COL_WHITE, COL_BG_PURE };
+            uint32_t pk = (meta[1] < 6u) ? meta[1] : 0u;
+            int32_t bw = text_w(&FONT_SM, pbuf) + 18;
+            fill_rect(cv, 12, py, bw, 28, PBG[pk]);
+            if (pk < 4u) draw_box(cv, 12, py, bw, 28, 1, PFG[pk]);
+            draw_text_mid(cv, &FONT_SM, 12 + (bw >> 1), cy, pbuf, PFG[pk], PBG[pk]);
+            if (rf & RAW_UI_F_RING) {
+                uint32_t pct = meta[2];
+                int32_t gx = 12 + bw + 8;
+                char gbuf[12];
+                gbuf[0] = 'R'; gbuf[1] = 'I'; gbuf[2] = 'N'; gbuf[3] = 'G'; gbuf[4] = ' ';
+                fmt_uint(pct, &gbuf[5]);
+                int gl = str_len(gbuf);
+                gbuf[gl++] = '%'; gbuf[gl] = '\0';
+                int32_t tw = text_w(&FONT_SM, gbuf);
+                fill_rect(cv, gx, py, tw + 68, 28, COL_HUD_PILL_BG);
+                draw_box(cv, gx, py, tw + 68, 28, 1, COL_STEEL);
+                draw_text(cv, &FONT_SM, gx + 8, cy, gbuf, COL_WHITE, COL_HUD_PILL_BG);
+                int32_t bx = gx + tw + 14;
+                fill_rect(cv, bx, py + 9, 48, 10, COL_VU_OFF);
+                int32_t fw = (int32_t)div_u32(pct * 48u, 100u);
+                if (fw > 48) fw = 48;
+                uint32_t bcol = (pct >= 80u) ? COL_RED : ((pct >= 50u) ? COL_AMBER : COL_GREEN);
+                if (fw > 0) fill_rect(cv, bx, py + 9, fw, 10, bcol);
+            }
+            wrote = 1;
+        }
+        if (rf & RAW_UI_F_TOAST) {
+            uint32_t tbg = (meta[3] == RAW_TOAST_SAVED) ? COL_GREEN
+                         : ((meta[3] == RAW_TOAST_RING_FULL) ? COL_AMBER : COL_RED);
+            uint32_t tfg = (meta[3] == RAW_TOAST_ERR) ? COL_WHITE : COL_BG_PURE;
+            int32_t tw = text_w(&FONT_SM, tbuf) + 28;
+            fill_rect(cv, (cv->w - tw) >> 1, py + 36, tw, 32, tbg);
+            draw_text_mid(cv, &FONT_SM, cv->w >> 1, py + 52, tbuf, tfg, tbg);
+            wrote = 1;
+        }
     }
 
     if (prof == HUD_PROF_OFF) {
@@ -3883,6 +3980,18 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
             };
             uint32_t m = c->hires_burst_mode;
             return T[m < 4u ? m : 0u][fr];
+        }
+        case ITEM_RAW_VIDEO: {
+            static const char *const T[3][2] = {
+                { "Off: standard Panasonic H.264 / MOV video recording.",
+                  "Coup" G_e_ac " : enregistrement vid" G_e_ac "o H.264 / MOV d'origine." },
+                { "1920x1080 12b RAW (59.7 MB/s @ 24p, 534 MiB ring, exFAT).",
+                  "1920x1080 RAW 12b (59,7 Mo/s @ 24p, ring 534 Mio, exFAT)." },
+                { "1920x800 2.40 Scope centered (44.2 MB/s): UHS-I unlimited!",
+                  "1920x800 2.40 Scope centr" G_e_ac " (44,2 Mo/s) : illimit" G_e_ac " UHS-I !" }
+            };
+            uint32_t m = c->raw_video_mode;
+            return T[m < 3u ? m : 0u][fr];
         }
         case ITEM_ISP_ORGANIC: {
             static const char *const T[3][2] = {
@@ -4460,6 +4569,7 @@ static uint32_t compute_menu_state(volatile OsdCtrl *c) {
     h ^= ((uint32_t)(*(volatile uint8_t  *)ADDR_EEP_PEAK_LVL))     << 4;
     h ^= get_isp_organic_mode()                                    * 1597334677u;
     h ^= ((uint32_t)c->hires_burst_mode)                           * 2246822519u;
+    h ^= ((uint32_t)c->raw_video_mode)                             * 3266489917u;
     h ^= ((uint32_t)(*(volatile uint8_t *)ADDR_STILL_QUAL))        << 1;
     h ^= ((uint32_t)((uint16_t (*)(uint32_t))FN_GET_MOVIE_QUAL)(0u)) * 40503u;
     h ^= ((uint32_t)(*(volatile uint8_t *)ADDR_RAM_A4K_MODE)) * 65521u;
@@ -4577,7 +4687,8 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
             return 0;
         }
     } else {
-        int stealth_on = (is_rec && (c->flags & FLAG_STEALTH_REC) && (scr < 0x3000u));
+        int raw_rec_now = (RAW_REC_PTR->magic == RAW_REC_MAGIC) && (RAW_REC_PTR->ui_state == RAW_ST_RECORDING);
+        int stealth_on = ((is_rec || raw_rec_now) && (c->flags & FLAG_STEALTH_REC) && (scr < 0x3000u));
         if (stealth_on) {
             if (force_full || fb != c->last_menu_fb || c->last_menu_tab != 0xFEu
                 || ((volatile uint32_t *)cv->base)[0] != RGBA(0x00, 0x00, 0x00, 0xFF)) {
@@ -4710,9 +4821,11 @@ static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t
      * touch ZERO framebuffer bytes and execute ZERO cache instructions! */
     int scopes_on = (c->false_color_mode == FC_VLOG_L || c->false_color_mode == FC_REC709
                      || (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT));
+    int raw_hud_on = (c->raw_video_mode != RAW_MODE_OFF) || is_raw_rec_active()
+                  || (RAW_REC_PTR->magic == RAW_REC_MAGIC && RAW_REC_PTR->toast_timer > 0u);
     if (!menu_open && c->last_menu_fb == 0u && c->clear_pending_fb == 0u
         && !(c->flags & FLAG_STEALTH_REC) && c->cropmask == MASK_OFF
-        && !scopes_on && c->fc_dirty == 0u) {
+        && !scopes_on && c->fc_dirty == 0u && !raw_hud_on) {
         uint8_t prof = (c->last_lcdevf != 0u) ? c->hud_evf_prof : c->hud_lcd_prof;
         if (prof == HUD_PROF_OFF && c->last_hud_prof == HUD_PROF_OFF) {
             return;
@@ -5149,7 +5262,7 @@ static void load_sd_cfg(volatile OsdCtrl *c) {
     if ((cfg.reserved[5] & 0x80000000u) != 0u) {
         volatile OsdHist *hh = get_hist();
         hh->fav_lo = cfg.reserved[4];
-        hh->fav_hi = cfg.reserved[5] & 0x1Fu;
+        hh->fav_hi = cfg.reserved[5] & 0x3Fu;
         c->last_menu_tab = 0xFFFFFFFFu;
     }
     notify_ui_refresh();
@@ -5205,6 +5318,13 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
             uint8_t nxt = (uint8_t)wrap_ring((int)cur, delta, (int)HIRES_COUNT);
             c->hires_burst_mode = nxt;
             sync_hires_drive_mode(nxt);
+            break;
+        }
+        case ITEM_RAW_VIDEO: {
+            if (!is_raw_rec_active()) {
+                uint8_t cur = (c->raw_video_mode < RAW_MODE_COUNT) ? c->raw_video_mode : RAW_MODE_OFF;
+                c->raw_video_mode = (uint8_t)wrap_ring((int)cur, delta, (int)RAW_MODE_COUNT);
+            }
             break;
         }
         case ITEM_DUAL_ISO: {
@@ -5544,6 +5664,9 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
             c->hires_burst_mode = HIRES_OFF;
             sync_hires_drive_mode(HIRES_OFF);
             break;
+        case ITEM_RAW_VIDEO:
+            if (!is_raw_rec_active()) c->raw_video_mode = RAW_MODE_OFF;
+            break;
         case ITEM_DUAL_ISO:
             ((void (*)(uint32_t))FN_SET_DUAL_ISO)(0u);
             notify_ui_refresh();
@@ -5758,6 +5881,24 @@ static inline uint32_t get_trigger_key_mask(volatile OsdCtrl *c) {
     return KEY_Q_MENU;
 }
 
+/* Thin Task 240 dispatch trampolines into postboot4 RAW engine (0x06AC6300) */
+static inline void raw_rec_try_start(volatile OsdCtrl *c) {
+    if (((uint32_t (*)(uint32_t))FN_RAW_TRY_START)((uint32_t)c->raw_video_mode) != 0u) {
+        c->last_hud_fb = 0u;
+        wake_ui_frame(c, 1);
+    }
+}
+
+static inline void raw_rec_tick_100hz(volatile OsdCtrl *c) {
+    uint32_t act = ((uint32_t (*)(void))FN_RAW_TICK_100HZ)();
+    if (act == 1u) {
+        c->last_hud_fb = 0u;
+    } else if (act == 2u) {
+        c->last_hud_fb = 0u;
+        wake_ui_frame(c, 1);
+    }
+}
+
 /* -------------------------------------------------------------------------
  * Hook #2: Task 240 UI Input & 100Hz Tick Hook (0x0608B904)
  * ------------------------------------------------------------------------- */
@@ -5768,6 +5909,7 @@ int osd_key_hook_impl(UiMsg *msg) {
     if (mid == MSG_ID_TICK) {
         c->tick_cnt++;
         if (c->status_timer > 0u) c->status_timer--;
+        raw_rec_tick_100hz(c);
         volatile OsdHist *hh = get_hist();
         if (is_movie_recording()) {
             if (!hh->was_rec) {
@@ -5904,7 +6046,7 @@ int osd_key_hook_impl(UiMsg *msg) {
             }
         }
         uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
-        if (!(c->flags & FLAG_MENU_OPEN) && c->last_hud_fb != 0u && !is_movie_recording()) {
+        if (!(c->flags & FLAG_MENU_OPEN) && c->last_hud_fb != 0u && !is_movie_recording() && !is_raw_rec_active()) {
             int lv_gone = (!is_vou0_pic_visible()) || (scr < 0x1000u) || (scr >= 0x3000u)
                        || (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u);
             if (lv_gone) {
@@ -6129,6 +6271,35 @@ int osd_key_hook_impl(UiMsg *msg) {
                 hh->sr_saved_drive      = (uint8_t)hh->sr_start_seq;
                 hh->sr_timer            = 500u; /* 5.00s per-shot watchdog */
                 hh->sr_state            = 1u;   /* SR_WAIT_READY */
+            }
+        }
+
+        /* Autonomous FHD 12-bit RAW Video trigger & lockout (swallows stock H.264 REC!) */
+        if (is_raw_rec_active()) {
+            if (w0_press & (KEY_MOVIE | KEY_SHUTTER_FULL)) {
+                ((void (*)(void))FN_RAW_REQUEST_STOP)();
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
+            }
+            uint32_t lock_m = KEY_MOVIE | KEY_SHUTTER_FULL | KEY_SHUTTER_HALF | KEY_PLAY
+                            | KEY_Q_MENU | KEY_DELETE | KEY_FN4 | KEY_WIFI;
+            if (((w0_step | w0_rel) & lock_m) != 0u) {
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
+            }
+        } else if (c->raw_video_mode != RAW_MODE_OFF && is_lv && is_creative_video_mode()) {
+            if (w0_press & (KEY_MOVIE | KEY_SHUTTER_FULL)) {
+                if (c->flags & FLAG_MENU_OPEN) {
+                    c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                    sync_menu_gfx1_visibility(c);
+                }
+                raw_rec_try_start(c);
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
+            }
+            if (((w0_rel | msg->payload[2]) & KEY_MOVIE) != 0u) {
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
             }
         }
 

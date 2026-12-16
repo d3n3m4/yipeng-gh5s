@@ -225,15 +225,49 @@ def test_caves_disasm() -> None:
     print(f"[PASS] isp_organic cave: {len(isp_code)} B, {len(isp_lines)} Thumb-2 insns (strict 8B aligned), labels={sorted(isp_labels)}")
 
     # 6. Yi Peng Cinema OS freestanding binary entry vector & 5-language patchset check
-    from patches.osd_cinema import OSD_LANG_CODES, load_osd_binary
+    from patches.osd_cinema import (
+        OSD_LANG_CODES,
+        OSD_RAW_REC_CODE_VA,
+        OSD_RAW_REC_MAX_SIZE,
+        OSD_VSYNC_CAVE_VA,
+        OSD_VSYNC_CTRL_VA,
+        OSD_VSYNC_HOOK_VA,
+        OSD_VSYNC_STOCK_BL,
+        build_osd_vsync_ring_cave,
+        load_osd_binary,
+        load_osd_raw_rec_binary,
+    )
     osd_raw = load_osd_binary()
     assert len(osd_raw) <= PB3_SIZE - 0x20, f"osd_cinema.bin ({len(osd_raw)} B) exceeds single-partition postboot3 limit ({PB3_SIZE - 0x20} B)!"
     osd_entry_lines = disasm_bytes(osd_raw[:20], "thumbv7a")
     assert len(osd_entry_lines) == 5 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
+
+    # 6b. Autonomous FHD 12-bit RAW Video engine (postboot4 @ 0x06AC6000..0x06AC7BFF below OsdHist)
+    osd_vsync_cave = build_osd_vsync_ring_cave()
+    assert OSD_VSYNC_CAVE_VA + len(osd_vsync_cave) <= OSD_VSYNC_CTRL_VA
+    assert (OSD_VSYNC_HOOK_VA & 3) == 0 and len(OSD_VSYNC_STOCK_BL) == 4
+    osd_vsync_lines = disasm_bytes(osd_vsync_cave, "thumbv7a")
+    assert not any(ln.startswith(("push", "pop")) for ln in osd_vsync_lines), f"OSD VSync cave touches stack: {osd_vsync_lines}"
+    assert not any(ln.startswith(("bl\t", "blx")) for ln in osd_vsync_lines), f"OSD VSync cave calls RTOS/FS: {osd_vsync_lines}"
+    assert any("ldrd" in ln and "#8" in ln for ln in osd_vsync_lines), f"OSD VSync cave missing 8B-aligned ldrd: {osd_vsync_lines}"
+    osd_vsync_real = [ln for ln in osd_vsync_lines if ln != "nop"]
+    assert osd_vsync_real[-1].startswith("b.w\t"), f"OSD VSync cave must tail-call via b.w: {osd_vsync_real[-1]}"
+
+    osd_raw_rec = load_osd_raw_rec_binary()
+    assert len(osd_raw_rec) <= OSD_RAW_REC_MAX_SIZE
+    assert OSD_RAW_REC_CODE_VA + len(osd_raw_rec) <= 0x06AC7C00, "osd_raw_rec.bin overlaps OsdHist (0x06AC7C00)!"
+    raw_rec_entry_lines = disasm_bytes(osd_raw_rec[:20], "thumbv7a")
+    assert len(raw_rec_entry_lines) == 5 and all(ln.startswith("b.w") for ln in raw_rec_entry_lines), (
+        f"Bad osd_raw_rec entry vector: {raw_rec_entry_lines}"
+    )
+
     for lc in OSD_LANG_CODES:
         ps_l = PatchSet()
         apply_osd_cinema(ps_l, lang=lc)
-    print(f"[PASS] osd_cinema.bin ({len(osd_raw)} B) entry vectors + all {len(OSD_LANG_CODES)} languages ({', '.join(OSD_LANG_CODES)}) verified")
+    print(
+        f"[PASS] osd_cinema.bin ({len(osd_raw)} B) + RAW engine ({len(osd_vsync_cave)} B VSync cave + "
+        f"{len(osd_raw_rec)} B @ 0x{OSD_RAW_REC_CODE_VA:08x}) + all {len(OSD_LANG_CODES)} languages verified"
+    )
 
     # 7. Atomic IRQ-disabled RAM hook installer + op80 trampoline
     stub_atomic, atomic_code = build_atomic_hook_installer()

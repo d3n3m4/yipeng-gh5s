@@ -46,7 +46,7 @@
 
 #define NUM_TABS   6u
 #define TAB_FAV    5u
-#define NUM_ITEMS  37u
+#define NUM_ITEMS  38u
 
 /* Item indices across the 5 scrollable Cinema tabs (8 + 8 + 8 + 6 + 7 = 37 controls) */
 enum {
@@ -97,7 +97,8 @@ enum {
     ITEM_USER_MODE   = 33,
     ITEM_ISP_ORGANIC = 34,
     ITEM_HIRES_BURST = 35,
-    ITEM_REC_CODEC   = 36
+    ITEM_REC_CODEC   = 36,
+    ITEM_RAW_VIDEO   = 37
 };
 
 typedef struct {
@@ -447,6 +448,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Switches 10-bit Video Codec (ALL-I <-> LongGOP) or Still Quality (RAW / RAW+JPG / JPG).\n"
                 "Tip: Keeps your active framerate (23.98/24/25p); double-click SET resets to default."
             },
+            [ITEM_RAW_VIDEO] = {
+                "RAW 12-Bit Video",
+                "Records continuous 12-bit RAW (.YPR) to exFAT SD (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
+                "800p 2.40 Scope runs unlimited even on UHS-I (~44 MB/s). REC/Shutter starts & stops."
+            },
         },
     },
 
@@ -718,6 +724,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Bascule le codec Vid" G_e_ac "o 10-bit (ALL-I <-> LongGOP) ou Photo (RAW / RAW+JPG / JPG).\n"
                 "Astuce : Conserve votre cadence (23.98/24/25p) ; double-clic SET r" G_e_ac "initialise."
             },
+            [ITEM_RAW_VIDEO] = {
+                "Vid" G_e_ac "o RAW 12-bit",
+                "Enregistre en RAW 12 bits continu (.YPR) sur SD exFAT (FHD 24/25/30p + Ex. Tele Conv.).\n"
+                "800p 2.40 Scope illimit" G_e_ac " m" G_e_cf "me en UHS-I (~44 Mo/s). Bouton REC d" G_e_ac "marre/arr" G_e_cf "te."
+            },
         },
     },
 
@@ -979,6 +990,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "C" G_o_ac "dec / Calidad",
                 "Cambia c" G_o_ac "dec de V" G_i_ac "deo 10-bit (ALL-I <-> LongGOP) o Foto (RAW / RAW+JPG / JPG).\n"
                 "Consejo: Mantiene el framerate activo; doble clic en SET restablece el valor."
+            },
+            [ITEM_RAW_VIDEO] = {
+                "V" G_i_ac "deo RAW 12-bit",
+                "Graba RAW 12 bits continuo (.YPR) en SD exFAT (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
+                "800p 2.40 Scope ilimitado incluso en UHS-I (~44 MB/s). Bot" G_o_ac "n REC inicia/detiene."
             },
         },
     },
@@ -1242,6 +1258,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Wechselt 10-Bit-Videocodec (ALL-I <-> LongGOP) oder Fotoqualit" G_a_um "t (RAW / JPG).\n"
                 "Tipp: Beh" G_a_um "lt die aktive Bildrate (23.98/24/25p); Doppelklick SET setzt zur" G_u_um "ck."
             },
+            [ITEM_RAW_VIDEO] = {
+                "12-Bit RAW-Video",
+                "Nimmt 12-Bit-RAW (.YPR) endlos auf exFAT-SD auf (FHD 24/25/30p + Ex. Tele Conv. AN).\n"
+                "800p 2.40 Scope unbegrenzt auch mit UHS-I (~44 MB/s). REC startet/stoppt."
+            },
         },
     },
 
@@ -1503,6 +1524,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Codec / Qualit" G_a_gr,
                 "Cambia codec Video 10-bit (ALL-I <-> LongGOP) o qualit" G_a_gr " Foto (RAW / RAW+JPG / JPG).\n"
                 "Suggerimento: Mantiene il framerate attivo; doppio clic su SET ripristina."
+            },
+            [ITEM_RAW_VIDEO] = {
+                "Video RAW 12-bit",
+                "Registra RAW 12 bit continuo (.YPR) su SD exFAT (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
+                "800p 2.40 Scope illimitato anche su UHS-I (~44 MB/s). Tasto REC avvia/ferma."
             },
         },
     },

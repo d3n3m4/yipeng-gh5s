@@ -20,6 +20,12 @@ OBJ = HERE / "osd_cinema.o"
 ELF = HERE / "osd_cinema.elf"
 BIN = HERE / "osd_cinema.bin"
 
+RAW_SRC = HERE / "osd_raw_rec.c"
+RAW_LD = HERE / "osd_raw_rec.ld"
+RAW_OBJ = HERE / "osd_raw_rec.o"
+RAW_ELF = HERE / "osd_raw_rec.elf"
+RAW_BIN = HERE / "osd_raw_rec.bin"
+
 
 def run(cmd: list[str]) -> str:
     p = subprocess.run(cmd, capture_output=True, text=True)
@@ -87,6 +93,59 @@ def build() -> Path:
     for line in dis.splitlines():
         if "6aa600" in line.lower() or "6aa6010:" in line.lower():
             print("  ", line.strip())
+
+    # Build standalone μITRON4 RAW Video SD consumer task (postboot4 @ 0x06AC6300..0x06AC7BFF)
+    run([
+        "clang",
+        "--target=thumbv7a-none-eabi",
+        "-mcpu=cortex-a7",
+        "-mfpu=none",
+        "-mthumb",
+        "-mfloat-abi=soft",
+        "-Os",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-pie",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Wall", "-Wextra",
+        "-c", str(RAW_SRC),
+        "-o", str(RAW_OBJ),
+    ])
+
+    run([
+        "ld.lld",
+        "-T", str(RAW_LD),
+        "--gc-sections",
+        "-nostdlib",
+        str(RAW_OBJ),
+        "-o", str(RAW_ELF),
+    ])
+
+    run([
+        "llvm-objcopy",
+        "-O", "binary",
+        str(RAW_ELF),
+        str(RAW_BIN),
+    ])
+
+    raw_rec = RAW_BIN.read_bytes()
+    if len(raw_rec) % 4 != 0:
+        raw_rec += b"\x00" * (4 - (len(raw_rec) % 4))
+        RAW_BIN.write_bytes(raw_rec)
+
+    raw_dis = run([
+        "llvm-objdump", "-d", "--triple=thumbv7a-none-eabi",
+        "--start-address=0x06AC6300", "--stop-address=0x06AC6314", str(RAW_ELF),
+    ])
+    for sym in ("raw_consumer_task_entry", "raw_rec_try_start_impl", "raw_rec_tick_100hz_impl",
+                "raw_rec_request_stop_impl", "raw_rec_fmt_status_impl"):
+        assert sym in raw_dis, f"Missing {sym} in osd_raw_rec entry table:\n{raw_dis}"
+    assert len(raw_rec) <= 0x1900, f"osd_raw_rec.bin too large: {len(raw_rec)} B > 0x1900 (overlaps OsdHist 0x06AC7C00)"
+    print(f"[OK] Built {RAW_BIN.name}: {len(raw_rec)} bytes (0x06AC6300..0x{0x06AC6300 + len(raw_rec):08x})")
     return BIN
 
 
