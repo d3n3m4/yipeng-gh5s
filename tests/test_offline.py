@@ -763,6 +763,7 @@ def test_modular_lut_and_wifi_suite() -> None:
     try:
         import numpy as np
         from tools.superres_rw2 import (
+            _apply_rw2_border_crop,
             _phase_corr_subpixel,
             _sample_bicubic_rgb,
             _warp_affine_fast_rgb,
@@ -792,6 +793,13 @@ def test_modular_lut_and_wifi_suite() -> None:
                 fake_rw2.write_bytes(bytes(blob))
                 parsed = parse_rw2_active_crop(fake_rw2)
                 assert parsed == (sw, sh, 8, 12, 8 + ah, 12 + aw, 2500), f"Bad RW2 crop parse: {parsed}"
+                # Verify LibRaw w = sw - 24 crop for Wide 3:2 OG, Full 4:3 OG, and 4144 OG (zero skip / zero double-crop)
+                dcraw_w = sw - 24
+                dummy = np.empty((sh, dcraw_w, 1), dtype=np.uint8)
+                cropped = _apply_rw2_border_crop(dummy, parsed)
+                exp_h = min(8 + ah, sh) - 8
+                exp_w = min(12 + aw, dcraw_w) - 12
+                assert cropped.shape[:2] == (exp_h, exp_w), f"Bad LibRaw crop {cropped.shape[:2]} vs {(exp_h, exp_w)}"
 
             rng = np.random.default_rng(42)
             pat_ref = rng.standard_normal((128, 128)).astype(np.float32)

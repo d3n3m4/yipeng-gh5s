@@ -62,6 +62,29 @@ def parse_rw2_active_crop(rw2_path: Path) -> tuple[int, int, int, int, int, int,
     return tags[2], tags[3], tags[4], tags[5], tags[6], tags[7], tags.get(0x17)
 
 
+def _apply_rw2_border_crop(
+    arr: np.ndarray, crop: tuple[int, int, int, int, int, int, int | None] | None
+) -> np.ndarray:
+    """
+    Crop decoded LibRaw RGB array to Panasonic RW2 SensorBorders (top/left/bottom/right).
+    LibRaw (`dcraw_emu`) always trims the trailing 24 optical-black columns on GH5S (`w = sw - 24`,
+    `h = sh`, `left_margin = top_margin = 0`), so clamping `min(bottom, h)` and `min(right, w)`
+    cleanly handles stock 3:2 (`3864->3840x2560`), Wide 3:2 OG (`4152->4128x2752`),
+    Full 4:3 OG (`4080x2784->4068x2768`), and 4144 OG (`4152x2784->4140x2768`) without ever
+    double-cropping pre-cropped inputs.
+    """
+    if crop is None:
+        return arr
+    h, w = arr.shape[:2]
+    sw, sh, top, left, bottom, right, _iso = crop
+    if h == sh and (sw - 24) <= w <= sw:
+        y1 = min(bottom, h)
+        x1 = min(right, w)
+        if 0 <= top < y1 and 0 <= left < x1:
+            return arr[top:y1, left:x1]
+    return arr
+
+
 def _read_ppm16(rw2_path: Path, tmp_dir: Path, crop_borders: bool = True) -> np.ndarray:
     """Decode .RW2 to 16-bit big-endian linear PPM via `dcraw_emu -4 -w -o 1 -q 3` -> float32 (H,W,3)."""
     out_ppm = tmp_dir / f"{rw2_path.stem}.ppm"
@@ -87,11 +110,7 @@ def _read_ppm16(rw2_path: Path, tmp_dir: Path, crop_borders: bool = True) -> np.
     data_start = idx + 1  # single whitespace byte after maxval
     arr = np.frombuffer(raw, dtype=">u2", offset=data_start, count=h * w * 3).reshape((h, w, 3))
     if crop_borders:
-        crop = parse_rw2_active_crop(rw2_path)
-        if crop is not None:
-            sw, sh, top, left, bottom, right, _iso = crop
-            if w <= sw and h <= sh and 0 <= top < bottom <= h and 0 <= left < right <= w:
-                arr = arr[top:bottom, left:right]
+        arr = _apply_rw2_border_crop(arr, parse_rw2_active_crop(rw2_path))
     return arr.astype(np.float32) * (1.0 / 65535.0)
 
 

@@ -51,8 +51,6 @@
 #define ADDR_VU_LEVEL_L         0x0819949Cu  /* u32: live smoothed VU bar L (0..16) */
 #define ADDR_VU_LEVEL_R         0x081994A0u  /* u32: live smoothed VU bar R (0..16) */
 #define ADDR_HELD_KEYS_W0       0x0819FC1Cu  /* u32: [0x0819FBE8+0x34] live injected held-key bitmask */
-#define ADDR_AF_STATE_0         0x081A0458u  /* u16: ROM 0x062AA888 AF active (1 or 3 = focusing) */
-#define ADDR_AF_STATE_1         0x081A045Au  /* u16: ROM 0x062AA89A AF/AE metering active (1 = busy) */
 #define ADDR_STILL_CAP_BASE     0x081A270Cu  /* struct: +0x0A(u16)/+0x0E(u16 b8)/+0x14/+0x18/+0x20(u32) busy */
 #define ADDR_STILL_SHOT_SEQ     0x081AC706u  /* u16: [0x081AC704+2] monotonic Still shot seq (0..254) */
 #define ADDR_VOU0_GFX_FB        0x081B9534u  /* u32: active LCD OSD frontbuffer ([0x081B952C + 0x08]) */
@@ -1365,17 +1363,16 @@ static void sync_hires_drive_mode(uint8_t mode) {
 }
 
 static int is_still_capture_busy(void) {
-    /* Exact ROM V2.5 shutter-ready gates (0x062770B6 / 0x06278A70 / 0x062BF7B4 / 0x0628348A):
-     * if any of these live flags is set, FN_INJECT_KEY_W0(KEY_SHUTTER_FULL, 0) is silently dropped. */
+    /* Exact ROM V2.5 S2-accept shutter-ready gates (0x062770B6 / 0x06278A70 / 0x062BF7B4):
+     * if any of these live flags is set, FN_INJECT_KEY_W0(KEY_SHUTTER_FULL, 0) is silently dropped.
+     * Deliberately excludes LiveView AF tracking (0x081A0458/5A) so AF-C / Quick-AF never stalls
+     * SR_WAIT_READY — AF lock during capture is naturally handled by SR_HOLD_UNTIL_FIRED. */
     if (*(volatile uint32_t *)(ADDR_STILL_CAP_BASE + 0x14u) != 0u) return 1; /* 0x062BEB7A: capture active */
     if (*(volatile uint32_t *)(ADDR_STILL_CAP_BASE + 0x18u) != 0u) return 1; /* 0x062C1256: post-shot busy */
     if (*(volatile uint32_t *)(ADDR_STILL_CAP_BASE + 0x20u) != 0u) return 1; /* 0x062BE6CA: shutter seq active */
     if (*(volatile uint16_t *)(ADDR_STILL_CAP_BASE + 0x0Au) != 0u) return 1; /* 0x062C301E: shutter pending */
     if ((*(volatile uint16_t *)(ADDR_STILL_CAP_BASE + 0x0Eu) & 0x0100u) != 0u) return 1; /* 0x062BF7BA */
     if (*(volatile uint8_t *)ADDR_CAP_LOCKOUT != 0u) return 1;               /* 0x062C2052: capture lockout */
-    uint16_t af0 = *(volatile uint16_t *)ADDR_AF_STATE_0;
-    uint16_t af1 = *(volatile uint16_t *)ADDR_AF_STATE_1;
-    if (af0 == 1u || af0 == 3u || af1 == 1u) return 1;                       /* 0x062AA888/89A: AF/AE active */
     return 0;
 }
 
@@ -5802,7 +5799,11 @@ int osd_key_hook_impl(UiMsg *msg) {
                     uint32_t phys_shtr = *(volatile uint32_t *)ADDR_PHYS_HELD_W0
                                        & (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
                     if (hh->sr_phys_held == 0u && phys_shtr == 0u && !is_still_capture_busy()) {
-                        if (++hh->sr_drive_overridden >= 3u) {
+                        if (taken == 0u) {
+                            /* Shot #1 never fired before user released finger (e.g. AF fail / SD full):
+                             * abort cleanly instead of firing unsolicited synthetic shots! */
+                            stop_hires_burst_now(hh);
+                        } else if (++hh->sr_drive_overridden >= 3u) {
                             hh->sr_saved_drive      = (uint8_t)(*(volatile uint16_t *)ADDR_STILL_SHOT_SEQ);
                             hh->sr_drive_overridden = 0u;
                             hh->sr_phys_held        = 5u;   /* 50ms min S1+S2 hold */
@@ -6093,8 +6094,9 @@ int osd_key_hook_impl(UiMsg *msg) {
             uint8_t hr_n = hires_target_frames(c->hires_burst_mode);
             uint32_t shtr_mask = (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
             if (hh->sr_state != 0u) {
-                if (hh->sr_state != 3u && (w0_press & ~shtr_mask) != 0u) {
-                    /* Any non-shutter button immediately aborts the remaining High-Res shots */
+                if (hh->sr_state != 3u && ((w0_press & ~shtr_mask) != 0u
+                    || (hh->sr_state == 1u && hires_shots_taken(hh) >= 1u && (w0_press & KEY_SHUTTER_FULL) != 0u))) {
+                    /* Any non-shutter button (or a 2nd full-shutter press mid-burst) immediately aborts */
                     stop_hires_burst_now(hh);
                     ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
                     return 1;
