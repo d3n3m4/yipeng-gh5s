@@ -749,11 +749,51 @@ def write_cinemadng_frame(out_path: Path, bayer_u16: np.ndarray, meta: RawFrameM
         f.write(raw_pixels)
 
 
+def expected_ypr_frame_bytes(meta: RawFrameMeta) -> int:
+    """Compute exact per-frame payload byte size for constant-bitrate `.YPR` streams."""
+    if meta.codec == CODEC_PANA_CMP_V6:
+        px_per_blk = 14 if meta.bpp == 12 else 11
+        assert meta.sensor_w % px_per_blk == 0, f"CMP v6 stride {meta.sensor_w} not multiple of {px_per_blk}"
+        return (meta.sensor_w // px_per_blk) * 16 * meta.sensor_h
+    if meta.codec == CODEC_NOCMP_C7:
+        px_per_blk = 10 if meta.bpp == 12 else 9
+        assert meta.sensor_w % px_per_blk == 0, f"C7 stride {meta.sensor_w} not multiple of {px_per_blk}"
+        return (meta.sensor_w // px_per_blk) * 16 * meta.sensor_h
+    if meta.codec == CODEC_NOCMP_U16:
+        return meta.sensor_w * 2 * meta.sensor_h
+    if meta.codec == CODEC_NOCMP_12P:
+        return (meta.sensor_w * meta.sensor_h * 3) // 2
+    raise ValueError(f"Cannot infer constant frame size for codec={meta.codec}")
+
+
 def iter_ypr_frames(ypr_path: Path):
-    """Yield `(frame_idx, pts_us, meta, payload)` across a `.YPR` v1 or zero-copy aligned v2 stream."""
+    """Yield `(frame_idx, pts_us, meta, payload)` across `.YPR` v1, fixed v2, or streaming auto-EOF v2 (`n_frames=0`)."""
+    file_size = ypr_path.stat().st_size
     with open(ypr_path, "rb") as f:
         meta, ver, data_offset, n_frames = unpack_ypr_header_ext(f.read(YPR_HDR_SIZE))
         if ver == YPR_VERSION_V2:
+            if n_frames == 0:
+                # Continuous streaming mode (`record-raw`): derive frame count directly from file EOF
+                # so no seek-back is needed on camera and recordings remain power-loss resilient.
+                if data_offset < YPR_HDR_SIZE:
+                    raise ValueError(f"Invalid streaming .YPR v2 data_offset={data_offset}")
+                frame_bytes = 0
+                if data_offset >= YPR_HDR_SIZE + YPR_FRM_SIZE:
+                    _idx0, nb0, _pts0 = struct.unpack(YPR_FRM_FMT, f.read(YPR_FRM_SIZE))
+                    if nb0 > 0:
+                        frame_bytes = nb0
+                if frame_bytes == 0:
+                    frame_bytes = expected_ypr_frame_bytes(meta)
+                payload_span = max(0, file_size - data_offset)
+                auto_frames = payload_span // frame_bytes
+                f.seek(data_offset)
+                for idx in range(auto_frames):
+                    payload = f.read(frame_bytes)
+                    if len(payload) < frame_bytes:
+                        break
+                    pts_us = int(round(idx * 1_000_000 * meta.fps_den / meta.fps_num))
+                    yield idx, pts_us, meta, payload
+                return
             if data_offset < YPR_HDR_SIZE + n_frames * YPR_FRM_SIZE:
                 raise ValueError(f"Invalid .YPR v2 data_offset={data_offset} for {n_frames} frames")
             index_blob = f.read(n_frames * YPR_FRM_SIZE)

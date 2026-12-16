@@ -1221,7 +1221,40 @@ def test_raw_video_phase1_offline() -> None:
     st_cmp_swiz = verify_bayer_cmp12_slice(bytes(swiz_cmp), stride_px=VFE_CMP12_STRIDE_PX, active_w=VFE_RAW_W, min_corr=0.998)
     assert not st_cmp_swiz["linear_ok"], f"CMP12 verifier failed to reject 8 KiB swizzled slice: {st_cmp_swiz}"
 
-    print("[PASS] RAW Video Phase-1 offline kit (.YPR 12b/14b C7 + HW CMP12 C6 LibRaw/stdlib + CinemaDNG 1.4 CFA + Voie 1 VFE guards + Voie B YPLG10) verified")
+    # Palier 2B continuous FHD RAW caves & streaming auto-EOF YPRW v2 (n_frames = 0) roundtrip
+    from tools.raw_video_probe import (
+        BENCH_CTRL_VA,
+        RING_DRAM_LIMIT_PA,
+        VSYNC_CTRL_VA,
+        build_raw_recorder_cave,
+        build_vsync_ring_cave,
+    )
+    from tools.ypr2dng import expected_ypr_frame_bytes
+
+    vsync_ring = build_vsync_ring_cave()
+    assert VSYNC_CAVE_VA + len(vsync_ring) <= VSYNC_CTRL_VA and len(vsync_ring) <= 160
+    rec_cave = build_raw_recorder_cave()
+    assert BENCH_CAVE_VA + len(rec_cave) <= BENCH_CTRL_VA and len(rec_cave) > 256
+    assert expected_ypr_frame_bytes(meta_c6_32) == len(c6_bytes)
+    assert (RING_DRAM_LIMIT_PA - RAW_DRAM_PA_MIN) // (2304 * 1080) >= 220
+
+    with tempfile.TemporaryDirectory(prefix="gh5s_ypr_stream_") as td:
+        stream_ypr = Path(td) / "stream_eof.ypr"
+        doff = 4096
+        hdr_s = pack_ypr_header(meta_c6_32, version=2, data_offset=doff, n_frames=0)
+        e0 = struct.pack(YPR_FRM_FMT, 0, len(c6_bytes), 0)
+        with open(stream_ypr, "wb") as f:
+            f.write(hdr_s)
+            f.write(e0)
+            f.write(b"\x00" * (doff - len(hdr_s) - len(e0)))
+            f.write(c6_bytes * 3)
+        frames = list(iter_ypr_frames(stream_ypr))
+        assert len(frames) == 3, f"Expected 3 auto-EOF frames, got {len(frames)}"
+        for idx_f, (fi, _pts, m_f, pl) in enumerate(frames):
+            assert fi == idx_f and len(pl) == len(c6_bytes)
+            assert np.array_equal(decode_bayer_frame(m_f, pl, crop_active=True), img_c6[:, :108])
+
+    print("[PASS] RAW Video Phase-1/2B offline kit (.YPR 12b/14b C7 + HW CMP12 C6 + Palier 2B ring/μITRON4 + streaming auto-EOF + Voie B YPLG10) verified")
 
 
 def main() -> int:

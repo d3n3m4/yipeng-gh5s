@@ -78,6 +78,7 @@ ADDR_ISP_RAW_BLACK_U16 = 0x099C2DE2  # u16: black level (e.g. 512 for 14-bit)
 
 # Live Venus 10 VFE Bayer DMA hardware context (ROM 0x0633956E -> 0x063BF448 -> 0x063AD078)
 ADDR_VFE_CTX = 0x0819277C            # +0x04=mode(3=14b), +0x18=W|(H/2<<16), +0x28=even_PA, +0x2C=odd_PA, +0x38=stride/128
+ADDR_VFE_FECROP = 0x0819271C         # Front-End Cropper: +0x14=in_w, +0x18=in_h, +0x34=x0|(x1<<16), +0x38=y0|(y1<<16)
 
 # Auxiliary ISP metering grid & review thumbnail (formerly misread as full-res RAW/CMP)
 ADDR_ISP_AE_GRID_PA = 0x099C2D00     # 48x36 AE metering grid
@@ -90,8 +91,10 @@ ADDR_ISP_THUMB_H = 0x099C2D9C
 # Dual independent UHS-II SDIO hardware controllers (ROM 0x06377484 -> 0x0653AE30)
 ADDR_UHS2_SLOT1_MMIO = 0x7C300000    # Slot 1 (A:\)
 ADDR_UHS2_SLOT2_MMIO = 0x7C302000    # Slot 2 (B:\)
+ADDR_SDD_HOST_MODE = 0x7C30A60C      # SDD_HOST_MODE (+0x00 / +0x04)
+ADDR_SDD_DRV_HANDLES = 0x081A2A2C    # Sdd_Ioctl (0x06100990) slot handle table [slot0, slot1] -> *h = Sdd card struct
 
-# Task 240 UI message dispatch hook & verified RTOS filesystem functions
+# Task 240 UI message dispatch hook & verified RTOS filesystem / μITRON4 functions
 ADDR_MOVIE_REC_STATE = 0x0819FE7C    # u32: 4/6/8=active REC, 3/5=Standby, 0/1=Off (ROM 0x062CDE08)
 ADDR_PIPE_MODE = 0x0861E78C          # u32: low byte 2=Movie LiveView, 0=Still Photo LiveView
 ADDR_LV_YUV_W = 0x099C2B48           # u32: active LiveView/Video YUV output width (e.g. 3744)
@@ -103,7 +106,7 @@ ADDR_LV_YUV_C_PA = 0x099C2B84        # u32: live YUV C-plane PA in Pool #1
 ADDR_RAW_BUF_HANDLE = 0x099C2DC8     # u32: [0x099C2C10+0x1B8] / [0x099C2D30+0x98] active RAW handle
 TASK240_HOOK_VA = 0x0608B904         # stock: bl 0x0608B558 (or bl 0x06AA6004 when osd_cinema active)
 FN_STOCK_UI_DISPATCH = 0x0608B558
-FN_FS_STREAM_WRITE = 0x060F5E9B      # fs_stream_write(fh, buf, 0, size, 0, &io_stat, &flag_out, 0, 0, 0) [RecMov CFS engine]
+FN_FS_STREAM_WRITE = 0x060F5E9B      # fs_stream_write(fh, buf, 0, size, 0, &io_stat, &flag_out, 0, arg9, arg10) [RecMov CFS]
 FN_FS_STREAM_START_REC = 0x0610EA35  # fs_stream_start_rec(vol, fh) -> SD CMD20 Video Speed Class (IOCTL 0x32/0x24)
 FN_FS_WRITE = 0x06151B2D             # fs_write(fh, buf, 0, size, 0, &io_stat) [sync dir+FAT flush per write]
 FN_FS_MOUNT_REL = 0x06158BBD         # fs_mount_token_release(tok)
@@ -111,6 +114,11 @@ FN_FS_CLOSE = 0x0615C5C3             # fs_close(fh, 0)
 FN_FS_OPEN = 0x06161B9D              # fs_open(vol, &fh, subpath, flags) [0x2802/0x2202 for AV stream]
 FN_FS_PARSE_PATH = 0x062E43A9        # fs_parse_path(path, &vol, &subpath, &drive)
 FN_FS_PREP_MOUNT = 0x062E4479        # fs_prep_mount(drive, &tok, subpath)
+FN_RTOS_CHG_PRI = 0x062F83E1         # μITRON4 chg_pri(tskid, tskpri) [0x69=RecMov Slot1, 0=restore initial prio]
+FN_RTOS_DLY_TSK = 0x062D2D09         # μITRON4 dly_tsk(dlytim)
+FN_RTOS_ACRE_TSK = 0x060DF469        # μITRON4 acre_tsk(pk_ctsk) -> tskid (>0) or <0 err (T_CTSK 24B @ 0x060DF66C)
+FN_RTOS_STA_TSK = 0x0614CF81         # μITRON4 sta_tsk(tskid, stacd)
+FN_RTOS_DEL_TSK = 0x060DF851         # μITRON4 del_tsk(tskid)
 
 # Ephemeral volatile cave & uncached mailbox inside 0x06AA2000..0x06AA2FFF scratch window
 BENCH_CAVE_VA = 0x06AA2800           # max 1,792 bytes (0x06AA2800..0x06AA2EFF)
@@ -125,6 +133,7 @@ BSTATE_ARMED = 1
 BSTATE_RUNNING_IO = 2
 BSTATE_DONE = 3
 BSTATE_OPENING = 4
+BSTATE_CLOSING = 5
 BSTATE_ERROR = 0xEE
 
 # Hardware VFE Bayer Writer #0 (Voie 1: 0% CPU DMA in Movie M LiveView 4080x2720 @ 24p)
@@ -141,8 +150,27 @@ VSYNC_CTRL_UNC = 0x86AA2700          # 64-byte VSync capture mailbox (uncached V
 FORBIDDEN_DSP_PA_MIN = 0x1F000000
 FORBIDDEN_DSP_PA_MAX = 0x40000000
 RAW_DRAM_PA_MIN = 0x43000000         # start of proven COLD_FREE contiguous DRAM
-RAW_DRAM_PA_MAX = 0x65000000         # end of 0x43000000..0x64FFFFFF (first 352 MiB = 0x43000000..0x58FFFFFF)
+RAW_DRAM_PA_MAX = 0x65000000         # end of 0x43000000..0x64FFFFFF (544 MiB total COLD_FREE)
 RAW_DRAM_UNC_MASK = 0x80000000       # Normal Non-Cacheable DMA alias: 0xC3000000..0xE4FFFFFF (MMU L1 0xX0011c02)
+
+# Palier 2B continuous ring-buffer memory map inside COLD_FREE (0x43000000..0x65000000 = 544 MiB)
+RING_DRAM_LIMIT_PA = 0x64600000      # 534 MiB contiguous VFE ring buffer (0x43000000..0x645FFFFF)
+RING_BOUNCE_PA = 0x64600000          # 8 MiB wrap bounce buffer (used only 1x per ~534 MiB wrap)
+RING_HDR_PA = 0x64E00000             # 512 KiB streaming YPRW v2 header block
+RING_TASK_STACK_VA = 0xE4F00000      # 32 KiB Normal Non-Cacheable mapped COLD_FREE stack (MMU L1 0xE4F11C02; del_tsk skips free!)
+RING_TASK_STACK_SIZE = 0x8000        # 32,768 bytes (>3.2 KiB exFAT open stack with 10x margin)
+
+# VSync continuous ring producer states at [VSYNC_CTRL_UNC + 0x00]
+VSTATE_IDLE = 0
+VSTATE_RECORDING = 1
+VSTATE_DISARMING = 2
+VSTATE_STOPPED = 3
+
+# Task-240 μITRON4 launcher commands at [BENCH_CTRL_UNC + 0x04]
+RCMD_IDLE = 0
+RCMD_START_TASK = 1
+RCMD_CLEANUP_DEL = 2
+RCMD_CLEANED = 3
 
 # Verified VFE Bayer Writer #0 4080x2720 12-bit panasonicC7 (10px/16B, 100% linear, zero 8 KiB swizzle)
 VFE_RAW_W = 4080
@@ -197,16 +225,21 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     Strictly 8-byte AAPCS stack aligned (`push {r4..r10, lr}` = 32B + `sub sp, #64` = 96B).
 
     BENCH_CTRL_UNC (0x86AA2F00) layout:
-      +0x00: u32 state       (0=IDLE, 1=ARMED, 4=OPENING, 2=RUNNING_IO, 3=DONE, 0xEE=ERROR)
+      +0x00: u32 state       (0=IDLE, 1=ARMED, 4=OPENING, 2=RUNNING_IO, 5=CLOSING, 3=DONE, 0xEE=ERROR)
       +0x04: u32 mode        (1=Slot1 A:\\, 2=Slot2 B:\\, 3=Dual Ping-Pong A:\\ + B:\\)
       +0x08: u32 chunk_bytes (e.g. 4 MiB = 0x00400000)
       +0x0C: u32 n_chunks    (total chunks written across selected mode)
       +0x10: u32 bytes_done  (live byte counter updated after every chunk)
       +0x14: u32 last_rc     (0 on OK, or failing RTOS return code)
-      +0x18: u32 src_buf_va  (0x86000000 uncached DMA or 0x06000000 cached)
+      +0x18: u32 src_buf_va  (0x86000000 uncached DMA or 0x06000000 cached or Pool #1)
       +0x1C: u32 use_stream  (1=FN_FS_STREAM_WRITE 0x060F5E9B + open 0x2802/0x2202, 0=legacy FN_FS_WRITE)
       +0x20: char path_a[32] ("A:\\\\YIPENGIO.TMP\\0")
       +0x40: char path_b[32] ("B:\\\\YIPENGIO.TMP\\0")
+      +0x60: u32 recmov_prio (0=keep Task240 prio, e.g. 0x69=chg_pri(0, 0x69) during IO + chg_pri(0, 0) on exit)
+      +0x64: u32 pin_dma     (0=arg9/10 zero, 1=pass [src_buf_va, chunk_bytes] for SDD_Ioctl cmd=4)
+      +0x68: u32 vol_info    (OUT: u16[vol+0xef4] | (u16[vol+0xed8] << 16); 0x10=exFAT, 7=FAT32)
+      +0x6C: u32 startrec_rc (OUT: return code of FN_FS_STREAM_START_REC(vol, fh))
+      +0x70: u32 prio_rc     (OUT: return code of chg_pri(0, recmov_prio))
     """
     assert (prev_target_va & 1) == 0
     tb = ThumbBuilder(BENCH_CAVE_VA)
@@ -235,6 +268,19 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     tb.movs(7, 0)                           # r7 = fh_b
     tb.str_(6, 4, 0x10)                     # bytes_done = 0
     tb.str_(6, 4, 0x14)                     # last_rc = 0
+    tb.str_(6, 4, 0x68)                     # vol_info = 0
+    tb.str_(6, 4, 0x6C)                     # startrec_rc = 0
+    tb.str_(6, 4, 0x70)                     # prio_rc = 0
+
+    # Optional RecMov priority elevation via μITRON4 chg_pri(0, recmov_prio) [0x69 like 0x060B6042]
+    tb.ldr(1, 4, 0x60)                      # r1 = ctrl->recmov_prio
+    tb.cmp_imm(1, 0)
+    tb.b("skip_prio_up", cond="eq")
+    tb.movs(0, 0)                           # r0 = TSK_SELF (0)
+    tb.mov32(12, FN_RTOS_CHG_PRI)
+    tb.hw(0x47E0)                           # blx r12
+    tb.str_(0, 4, 0x70)                     # ctrl->prio_rc
+    tb.label("skip_prio_up")
 
     # Open Slot 1 ("A:\YIPENGIO.TMP") if mode == 1 or mode == 3
     tb.cmp_imm(5, 2)
@@ -283,15 +329,23 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     tb.mov_reg(0, 7)
 
     # Call either:
-    #   use_stream==1: FN_FS_STREAM_WRITE(fh, buf, 0, size, 0, &io_stat, &flag_out, 0, 0, 0)
+    #   use_stream==1: FN_FS_STREAM_WRITE(fh, buf, 0, size, 0, &io_stat, &flag_out, 0, arg9, arg10)
     #   use_stream==0: FN_FS_WRITE(fh, buf, 0, size, 0, &io_stat)
     # r0 holds fh and is untouched until blx r12!
     tb.label("do_write")
     tb.movs(1, 0)
     tb.str_(1, 13, 0)                       # [sp + 0]  = 0 (arg5)
     tb.str_(1, 13, 12)                      # [sp + 12] = 0 (arg8)
-    tb.str_(1, 13, 16)                      # [sp + 16] = 0 (arg9 = ring_start, 0=linear)
-    tb.str_(1, 13, 20)                      # [sp + 20] = 0 (arg10 = ring_size, 0=linear)
+    tb.str_(1, 13, 16)                      # [sp + 16] = 0 (arg9 default)
+    tb.str_(1, 13, 20)                      # [sp + 20] = 0 (arg10 default)
+    tb.ldr(2, 4, 0x64)                      # r2 = ctrl->pin_dma
+    tb.cmp_imm(2, 0)
+    tb.b("skip_pin_dma", cond="eq")
+    tb.ldr(2, 4, 0x18)                      # arg9 = src_buf_va
+    tb.str_(2, 13, 16)
+    tb.ldr(2, 4, 0x08)                      # arg10 = chunk_bytes
+    tb.str_(2, 13, 20)
+    tb.label("skip_pin_dma")
     tb.str_(1, 13, 24)                      # io_stat[0] = 0
     tb.str_(1, 13, 28)                      # io_stat[1] = 0
     tb.str_(1, 13, 32)                      # flag_out = 0
@@ -332,9 +386,13 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     tb.str_(0, 4, 0x14)                     # last_rc
     tb.b("fail_cleanup")
 
-    # Normal completion: flush & close handle(s) BEFORE signaling BSTATE_DONE!
+    # Normal completion: signal BSTATE_CLOSING before FN_FS_CLOSE so host times steady-state vs close flush!
     tb.label("close_ok")
+    tb.hw(0xF3BF, 0x8F4F)                   # dsb sy
+    tb.movs(0, BSTATE_CLOSING)
+    tb.str_(0, 4, 0x00)
     tb.bl("close_handles_helper")
+    tb.bl("restore_prio_helper")
     tb.hw(0xF3BF, 0x8F4F)                   # dsb sy
     tb.movs(0, BSTATE_DONE)
     tb.str_(0, 4, 0x00)
@@ -344,12 +402,26 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
 
     tb.label("fail_cleanup")
     tb.bl("close_handles_helper")
+    tb.bl("restore_prio_helper")
     tb.hw(0xF3BF, 0x8F4F)                   # dsb sy
     tb.movs(0, BSTATE_ERROR)
     tb.str_(0, 4, 0x00)
     tb.ldr(0, 13, 56)                       # restore prev_target_va return code
     tb.hw(0xB010)                           # add sp, #64
     tb.pop([4, 5, 6, 7, 8, 9, 10], pc=True)
+
+    # Local helper: restore Task 240 initial priority if recmov_prio was set (saves LR in r10)
+    tb.label("restore_prio_helper")
+    tb.mov_reg(10, 14)
+    tb.ldr(1, 4, 0x60)
+    tb.cmp_imm(1, 0)
+    tb.b("skip_prio_dn", cond="eq")
+    tb.movs(0, 0)                           # TSK_SELF (0)
+    tb.movs(1, 0)                           # TPRI_INI (0) -> restore initial priority
+    tb.mov32(12, FN_RTOS_CHG_PRI)
+    tb.hw(0x47E0)                           # blx r12
+    tb.label("skip_prio_dn")
+    tb.hw(0x4750)                           # bx r10
 
     # Local helper: close r6 (fh_a) and r7 (fh_b) if non-zero. Saves LR in r10 (zero SP change!).
     tb.label("close_handles_helper")
@@ -444,6 +516,12 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     tb.cmp_reg(0, 1)
     tb.b("open_fail_rc", cond="ne")
     tb.label("open_ok")
+    # Record volume mount type: u16[vol+0xef4] (0x10=exFAT, 7=FAT32) | (u16[vol+0xed8] << 16)
+    tb.ldr(0, 13, 36)                       # r0 = vol
+    tb.hw(0xF8B0, 0x1EF4)                   # ldrh.w r1, [r0, #0xef4]
+    tb.hw(0xF8B0, 0x2ED8)                   # ldrh.w r2, [r0, #0xed8]
+    tb.hw(0xEA41, 0x4102)                   # orr.w r1, r1, r2, lsl #16
+    tb.str_(1, 4, 0x68)                     # ctrl->vol_info
     # In AV-stream mode, arm SD Video Speed Class (CMD20 Start Recording) just like RecMov @ 0x060B4DF0
     tb.ldr(0, 4, 0x1C)
     tb.cmp_imm(0, 0)
@@ -452,6 +530,7 @@ def build_sd_bench_cave(prev_target_va: int = FN_STOCK_UI_DISPATCH) -> bytes:
     tb.ldr(1, 13, 48)                       # r1 = fh_tmp
     tb.mov32(12, FN_FS_STREAM_START_REC)
     tb.hw(0x47E0)                           # blx r12
+    tb.str_(0, 4, 0x6C)                     # ctrl->startrec_rc
     tb.label("open_ret_fh")
     tb.ldr(0, 13, 48)                       # return fh_tmp
     tb.hw(0x4750)                           # bx r10
@@ -575,13 +654,80 @@ def inspect_live_isp(r) -> dict[str, int]:
         s_cva = read_u32(r, slot_va + 0x48)
         print(f"    Last Ring Slot[{prev_slot:3d}]  : valid={slot_valid} state={s_state} raw={s_rw}x{s_rh}@0x{s_rva:08x} cmp_sz={s_csz}@0x{s_cva:08x}")
 
+    # Read RAM-resident Sdd driver structs FIRST (100% DRAM, never hangs!), and ONLY probe
+    # 0x7C300000 / 0x7C302000 MMIO on a mounted slot whose SDIO peripheral clock is active!
+    active_slots: set[int] = set()
+    for slot_idx in (0, 1):
+        h_ptr = read_u32(r, ADDR_SDD_DRV_HANDLES + slot_idx * 4)
+        if 0x08000000 <= h_ptr <= 0x0A000000:
+            inner = read_u32(r, h_ptr)
+            if 0x08000000 <= inner <= 0x0A000000:
+                active_slots.add(slot_idx + 1)
+                uhs2_en = (read_u32(r, inner + 0x348) >> 16) & 0xFF
+                uhs2_act = read_u32(r, inner + 0x34C) & 0xFF
+                fifo_pa = read_u32(r, inner + 0x0AC)
+                bus_spd = read_u32(r, inner + 0x0E8) & 0xFF
+                au_bytes = read_u32(r, inner + 0x058)
+                vsc = (read_u32(r, inner + 0x068) >> 8) & 0xFF
+                bus_lbl = "UHS-II ACTIVE" if uhs2_act == 1 else f"UHS-I FALLBACK (bus_mode={bus_spd})"
+                print(
+                    f"  SDD Slot {slot_idx + 1} Driver      : {bus_lbl}  uhs2_cap={uhs2_en}  "
+                    f"VSC=V{vsc}  AU={au_bytes // (1024 * 1024)} MiB  FIFO=0x{fifo_pa:08x}"
+                )
+        else:
+            print(f"  SDD Slot {slot_idx + 1} Driver      : empty (handle=0x{h_ptr:08x}, MMIO clock-gated — skipped)")
+
     for slot_no, mmio in ((1, ADDR_UHS2_SLOT1_MMIO), (2, ADDR_UHS2_SLOT2_MMIO)):
+        if slot_no not in active_slots:
+            continue
         try:
             w0 = read_u32(r, mmio)
-            w1 = read_u32(r, mmio + 4)
-            print(f"  UHS-II Slot {slot_no} MMIO     : [0x{mmio:08x}]=0x{w0:08x}  [+0x04]=0x{w1:08x}")
+            w8 = read_u32(r, mmio + 0x08)
+            w28 = read_u32(r, mmio + 0x28)
+            w70 = read_u32(r, mmio + 0x70)
+            w78 = read_u32(r, mmio + 0x78)
+            w90 = read_u32(r, mmio + 0x90)
+            wa0 = read_u32(r, mmio + 0xA0)
+            w4e0 = read_u32(r, mmio + 0x4E0)
+            w4e8 = read_u32(r, mmio + 0x4E8)
+            w548 = read_u32(r, mmio + 0x548)
+            w558 = read_u32(r, mmio + 0x558)
+            print(
+                f"  UHS-II Slot {slot_no} MMIO     : cmd=0x{w0:x} +08=0x{w8:x} sec=0x{w28:x} info1/2=0x{w70:x}/0x{w78:x} "
+                f"clk=0x{w90:x} tune=0x{wa0:x}\n"
+                f"                           uhs2_spd(+4e0)=0x{w4e0:x} cfg(+4e8)=0x{w4e8:x} "
+                f"+548=0x{w548:x} +558=0x{w558:x}"
+            )
         except Exception as exc:
             print(f"  UHS-II Slot {slot_no} MMIO     : masked over Service Mode 0x9B ({exc})")
+    if active_slots:
+        try:
+            hm0 = read_u32(r, ADDR_SDD_HOST_MODE)
+            hm1 = read_u32(r, ADDR_SDD_HOST_MODE + 4)
+            print(f"  SDD_HOST_MODE (7C30A60C): +00=0x{hm0:08x}  +04=0x{hm1:08x}")
+        except Exception as exc:
+            print(f"  SDD_HOST_MODE (7C30A60C): masked ({exc})")
+
+    # VFE Front-End Cropper (0x0819271C) & Shadow Writer #0/#1/#2 controls (0x08191D34)
+    fe_in_w = read_u32(r, ADDR_VFE_FECROP + 0x14)
+    fe_in_h = read_u32(r, ADDR_VFE_FECROP + 0x18)
+    fe_cx = read_u32(r, ADDR_VFE_FECROP + 0x34)
+    fe_cy = read_u32(r, ADDR_VFE_FECROP + 0x38)
+    x0, x1 = fe_cx & 0xFFFF, fe_cx >> 16
+    y0, y1 = fe_cy & 0xFFFF, fe_cy >> 16
+    sh_c0 = read_u32(r, ADDR_VFE_SHADOW + 0x158)
+    sh_c1 = read_u32(r, ADDR_VFE_SHADOW + 0x15C)
+    sh_c2 = read_u32(r, ADDR_VFE_SHADOW + 0x160)
+    sh_hh = read_u32(r, ADDR_VFE_SHADOW + 0x024)
+    sh_bw = read_u32(r, ADDR_VFE_SHADOW + 0x028)
+    print(
+        f"  VFE FE-Crop (0819271C) : in={fe_in_w}x{fe_in_h}  "
+        f"crop_x=[{x0}..{x1}] ({x1 - x0} px)  crop_y=[{y0}..{y1}] ({y1 - y0} rows)"
+    )
+    print(
+        f"  VFE Shadow  (08191D34) : W0(+158)=0x{sh_c0:08x}  W1(+15c)=0x{sh_c1:08x}  W2(+160)=0x{sh_c2:08x}  "
+        f"half_h_m1={sh_hh}  burst_wh=0x{sh_bw:08x}"
+    )
 
     return {
         "raw_w": raw_w, "raw_h": raw_h, "raw_pitch": raw_pitch, "raw_bytes": raw_bytes, "raw_pa": raw_pa,
@@ -1111,6 +1257,95 @@ def build_vsync_capture_cave() -> bytes:
     tb.align4()
     code = tb.finish()
     assert VSYNC_CAVE_VA + len(code) <= VSYNC_CTRL_VA, f"VSync cave overflow: {len(code)} B"
+    return code
+
+
+def build_vsync_ring_cave() -> bytes:
+    """
+    Build the lock-free continuous VSync ring-buffer producer cave @ VSYNC_CAVE_VA (0x06AA2600).
+    Strictly ZERO stack touch, ZERO RTOS/FS calls, uses ONLY caller-saved r0..r3, r12.
+
+    VSYNC_CTRL_UNC (0x86AA2700) ring layout (56 bytes, cur_pa/frame_bytes 8B aligned):
+      +0x00: u32 state         (0=IDLE, 1=RECORDING, 2=DISARMING [VSync N], 3=STOPPED [VSync N+1 drained])
+      +0x04: u32 stop_req      (host or consumer writes 1 to request clean stop)
+      +0x08: u32 cur_pa        (8B-aligned; advances by frame_bytes and wraps ring_end_pa -> ring_base_pa)
+      +0x0C: u32 frame_bytes   (constant frame size, multiple of 128 B)
+      +0x10: u32 ring_base_pa  (0x43000000)
+      +0x14: u32 ring_end_pa   (ring_base_pa + ring_frames * frame_bytes)
+      +0x18: u32 row_pitch     (e.g. 2304 for 1920px CMP12)
+      +0x1C: u32 ctrl_on       (0x20000009 for 12b HW CMP)
+      +0x20: u32 ctrl_off      (0x20000000)
+      +0x24: u32 vfe_shadow_va (0x08191D34, cached VA read by VFE_COMMIT 0x063AD3CE on same core!)
+      +0x28: u32 ring_max_used (ring_frames - 2 overflow guard; never overwrites an un-flushed slot!)
+      +0x2C: u32 prod_frames   (monotonic count of programmed VFE frames)
+      +0x30: u32 cons_frames   (monotonic count of completely flushed frames written by consumer)
+      +0x34: u32 overflow_flag (1 if stopped cleanly due to ring full)
+    """
+    tb = ThumbBuilder(VSYNC_CAVE_VA)
+
+    tb.mov32(0, VSYNC_CTRL_UNC)             # r0 = 0x86AA2700 (uncached)
+    tb.ldr(1, 0, 0x00)                      # r1 = state
+    tb.cmp_imm(1, VSTATE_RECORDING)
+    tb.b("check_rec", cond="eq")
+    tb.cmp_imm(1, VSTATE_DISARMING)
+    tb.b("tail", cond="ne")                 # IDLE (0) or STOPPED (3) -> fast-path tail!
+
+    # VSync N+1 drain complete: frame (prod_frames - 1) DMA has finished!
+    tb.movs(1, VSTATE_STOPPED)
+    tb.str_(1, 0, 0x00)                     # state = 3 (STOPPED)
+    tb.b("tail")
+
+    tb.label("check_rec")
+    tb.ldr(12, 0, 0x24)                     # r12 = VFE_SHADOW (0x08191D34, cached)
+    tb.ldr(1, 0, 0x04)                      # r1 = stop_req
+    tb.cmp_imm(1, 0)
+    tb.b("do_disarm", cond="ne")            # stop requested -> VSync N disarm!
+    tb.ldr(1, 0, 0x2C)                      # r1 = prod_frames
+    tb.ldr(2, 0, 0x30)                      # r2 = cons_frames
+    tb.hw(0x1A8A)                           # subs r2, r1, r2 (used = prod - cons)
+    tb.ldr(3, 0, 0x28)                      # r3 = ring_max_used (ring_frames - 2)
+    tb.cmp_reg(2, 3)
+    tb.b("do_capture", cond="lo")           # used < ring_frames - 2 -> safe!
+    tb.movs(2, 1)
+    tb.str_(2, 0, 0x34)                     # overflow_flag = 1
+    tb.b("do_disarm")
+
+    # Active VSync k: advance prod_frames, program current slot + wrap cur_pa
+    tb.label("do_capture")
+    tb.adds_imm8(1, 1)                      # prod_frames + 1
+    tb.str_(1, 0, 0x2C)
+    tb.hw(0xE9D0, 0x2302)                   # ldrd r2, r3, [r0, #8] (r2=cur_pa, r3=frame_bytes)
+    tb.hw(0x18D3)                           # adds r3, r2, r3 (next_pa)
+    tb.ldr(1, 0, 0x14)                      # r1 = ring_end_pa
+    tb.cmp_reg(3, 1)
+    tb.b("store_next", cond="lo")
+    tb.ldr(3, 0, 0x10)                      # wrap: next_pa = ring_base_pa
+    tb.label("store_next")
+    tb.str_(3, 0, 0x08)                     # ctrl->cur_pa = next_pa
+    tb.ldr(3, 0, 0x18)                      # r3 = row_pitch
+    tb.hw(0x18D3)                           # adds r3, r2, r3 (odd_PA = even_PA + row_pitch)
+    tb.ldr(1, 0, 0x1C)                      # r1 = ctrl_on
+    tb.b("commit_shadow")
+
+    # Disarm VSync N: PA = 0, ctrl_off, state = DISARMING (wait VSync N+1 drain!)
+    tb.label("do_disarm")
+    tb.movs(1, VSTATE_DISARMING)
+    tb.str_(1, 0, 0x00)
+    tb.movs(2, 0)
+    tb.movs(3, 0)
+    tb.ldr(1, 0, 0x20)                      # ctrl_off = 0x20000000
+
+    tb.label("commit_shadow")
+    tb.str_(2, 12, 0x04)                    # VFE_SHADOW+0x004 = even_PA
+    tb.str_(3, 12, 0x0C)                    # VFE_SHADOW+0x00C = odd_PA
+    tb.str_(1, 12, 0x158)                   # VFE_SHADOW+0x158 = ctrl_on / ctrl_off
+
+    tb.label("tail")
+    tb.b_w(FN_VFE_COMMIT_WRAPPER)           # tail-call 0x06339688
+
+    tb.align4()
+    code = tb.finish()
+    assert VSYNC_CAVE_VA + len(code) <= VSYNC_CTRL_VA, f"VSync ring cave overflow: {len(code)} B"
     return code
 
 
@@ -2079,6 +2314,9 @@ def run_dual_sd_benchmark(
     engine: str = "stream",
     uncached: bool = True,
     filename: str = "YIPENGIO.TMP",
+    recmov_prio: int = 0,
+    pin_dma: bool = False,
+    src_va_override: int | None = None,
 ) -> int:
     """Install volatile Task-240 SD benchmark cave, run Slot 1 / Slot 2 / Dual Ping-Pong, and restore RAM."""
     _prog, _pb2, stock_pb5 = load_decrypted_v25(fw_dir)
@@ -2086,7 +2324,7 @@ def run_dual_sd_benchmark(
     orig_stub = stock_pb5[STUB_ADDR - PB5_BASE : STUB_ADDR - PB5_BASE + len(stub_atomic)]
 
     use_stream = 1 if engine == "stream" else 0
-    src_va = BENCH_SRC_UNC_VA if uncached else BENCH_SRC_DRAM_VA
+    src_va = src_va_override if src_va_override is not None else (BENCH_SRC_UNC_VA if uncached else BENCH_SRC_DRAM_VA)
     chunk_bytes = chunk_kb * 1024
     n_chunks = max(2, (total_mb * 1024 * 1024) // chunk_bytes)
     if n_chunks & 1:
@@ -2108,7 +2346,7 @@ def run_dual_sd_benchmark(
         eng_lbl = "FN_FS_STREAM_WRITE 0x060F5E9B (open 0x2802/0x2202)" if use_stream else "legacy FN_FS_WRITE 0x06151B2D"
         print(
             f"[BENCH-SD] Connected (04da:2370). Task240 hook @ 0x{TASK240_HOOK_VA:08x} currently -> 0x{prev_target:08x}.\n"
-            f"           Engine: {eng_lbl}  src=0x{src_va:08x}\n"
+            f"           Engine: {eng_lbl}  src=0x{src_va:08x}  prio=0x{recmov_prio:x}  pin_dma={int(pin_dma)}\n"
             f"           Staging {len(cave_code)} B volatile cave @ 0x{BENCH_CAVE_VA:08x} "
             f"({n_chunks} x {chunk_kb} KiB = {n_chunks * chunk_bytes / (1024*1024):.1f} MiB/run)...",
             flush=True,
@@ -2127,9 +2365,10 @@ def run_dual_sd_benchmark(
             pa = f"A:\\{filename}".encode("ascii") + b"\x00"
             pb = f"B:\\{filename}".encode("ascii") + b"\x00"
             assert len(pa) <= 32 and len(pb) <= 32, f"Filename too long: {filename}"
-            ctrl_init = bytearray(0x60)
+            ctrl_init = bytearray(0x80)
             ctrl_init[0x20 : 0x20 + len(pa)] = pa
             ctrl_init[0x40 : 0x40 + len(pb)] = pb
+            struct.pack_into("<2I", ctrl_init, 0x60, recmov_prio, int(pin_dma))
             _write_block_op80(r, BENCH_CTRL_VA, bytes(ctrl_init), allowed=None)
             for off in range(0, len(cave_code), OP80_MAX_BLOCK_BYTES):
                 _write_block_op80(r, BENCH_CAVE_VA + off, cave_code[off : off + OP80_MAX_BLOCK_BYTES], allowed=None)
@@ -2158,6 +2397,9 @@ def run_dual_sd_benchmark(
                 )
                 for off in range(0, len(hdr), 2):
                     _write_u16_both(r, BENCH_CTRL_VA + off, struct.unpack_from("<H", hdr, off)[0], allowed=None)
+                ext_hdr = struct.pack("<5I", recmov_prio, int(pin_dma), 0, 0, 0)
+                for off in range(0, len(ext_hdr), 2):
+                    _write_u16_both(r, BENCH_CTRL_VA + 0x60 + off, struct.unpack_from("<H", ext_hdr, off)[0], allowed=None)
                 tot_bytes = (n_chunks * 2 if mode == 3 else n_chunks) * chunk_bytes
 
                 print(f"\n  -> Running Mode {mode}: {mode_names[mode]} ({tot_bytes / 1e6:.1f} MB)...", flush=True)
@@ -2166,36 +2408,60 @@ def run_dual_sd_benchmark(
 
                 t_arm = time.monotonic()
                 t_io_start: float | None = None
+                t_close_start: float | None = None
                 t_io_end: float | None = None
                 final_state = BSTATE_ARMED
                 while time.monotonic() - t_arm < 45.0:
                     st = read_u32(r, BENCH_CTRL_UNC + 0x00)
                     done_b = read_u32(r, BENCH_CTRL_UNC + 0x10)
+                    now = time.monotonic()
                     if st == BSTATE_RUNNING_IO and t_io_start is None:
-                        t_io_start = time.monotonic()
+                        t_io_start = now
+                    if (st == BSTATE_CLOSING or done_b == tot_bytes) and t_close_start is None and t_io_start is not None:
+                        t_close_start = now
                     if st in (BSTATE_DONE, BSTATE_ERROR):
-                        t_io_end = time.monotonic()
+                        t_io_end = now
                         final_state = st
                         break
                     if t_io_start is not None:
-                        el = max(1e-3, time.monotonic() - t_io_start)
+                        el = max(1e-3, now - t_io_start)
                         print(f"\r     {done_b / 1e6:6.1f} / {tot_bytes / 1e6:6.1f} MB ({done_b / 1e6 / el:5.1f} MB/s)...", end="", flush=True)
                     time.sleep(0.004)
                 print()
 
                 rc = read_u32(r, BENCH_CTRL_UNC + 0x14)
                 done_b = read_u32(r, BENCH_CTRL_UNC + 0x10)
+                vol_info = read_u32(r, BENCH_CTRL_UNC + 0x68)
+                startrec_rc = read_u32(r, BENCH_CTRL_UNC + 0x6C)
+                prio_rc = read_u32(r, BENCH_CTRL_UNC + 0x70)
+                fs_type = vol_info & 0xFFFF
+                media_type = vol_info >> 16
+                fs_lbl = "exFAT(0x10)" if fs_type == 0x10 else ("FAT32(7)" if fs_type == 7 else f"0x{fs_type:x}")
                 if final_state != BSTATE_DONE or done_b != tot_bytes:
-                    print(f"     [SKIP/ERR] state=0x{final_state:x} last_rc=0x{rc:08x} bytes={done_b}/{tot_bytes} (card missing or write-protected?)")
+                    print(
+                        f"     [SKIP/ERR] state=0x{final_state:x} last_rc=0x{rc:08x} bytes={done_b}/{tot_bytes} "
+                        f"fs={fs_lbl} media={media_type} startrec_rc=0x{startrec_rc:x} prio_rc=0x{prio_rc:x}"
+                    )
                     continue
 
-                dt = max(1e-4, (t_io_end or time.monotonic()) - (t_io_start or t_arm))
-                mbs = (done_b / 1e6) / dt
-                results[mode] = mbs
+                dt_tot = max(1e-4, (t_io_end or time.monotonic()) - (t_io_start or t_arm))
+                dt_wr = max(1e-4, (t_close_start or t_io_end or time.monotonic()) - (t_io_start or t_arm))
+                dt_close_ms = max(0.0, (dt_tot - dt_wr) * 1000.0)
+                mbs_tot = (done_b / 1e6) / dt_tot
+                mbs_wr = (done_b / 1e6) / dt_wr
+                results[mode] = mbs_wr
                 if mode == 3:
-                    print(f"     [OK] Aggregate = {mbs:.1f} MB/s ({mbs / 2:.1f} MB/s per card, {dt:.3f}s incl. FAT/exFAT close flush)")
+                    print(
+                        f"     [OK] Steady={mbs_wr:.1f} MB/s ({mbs_wr / 2:.1f}/card) | Total={mbs_tot:.1f} MB/s "
+                        f"({dt_tot:.3f}s, close={dt_close_ms:.0f} ms)  fs={fs_lbl} media={media_type} "
+                        f"startrec_rc=0x{startrec_rc:x} prio_rc=0x{prio_rc:x}"
+                    )
                 else:
-                    print(f"     [OK] Sustained = {mbs:.1f} MB/s ({dt:.3f}s incl. FAT/exFAT close flush)")
+                    print(
+                        f"     [OK] Steady={mbs_wr:.1f} MB/s | Total={mbs_tot:.1f} MB/s "
+                        f"({dt_tot:.3f}s, close={dt_close_ms:.0f} ms)  fs={fs_lbl} media={media_type} "
+                        f"startrec_rc=0x{startrec_rc:x} prio_rc=0x{prio_rc:x}"
+                    )
 
             print("\n=== GH5S Internal RAW Video Bandwidth Verdict ===")
             if 3 in results:
@@ -2469,6 +2735,786 @@ def run_neon_benchmark(
         r.close()
 
 
+# ---------------------------------------------------------------------------
+# Palier 2B: Continuous Asynchronous μITRON4 Ring-Buffer RAW Recorder
+# ---------------------------------------------------------------------------
+
+_RAW_RECORDER_C = r"""
+#include <stdint.h>
+
+typedef uint32_t (*ui_fn_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+typedef int32_t  (*acre_tsk_fn_t)(const void *);
+typedef int32_t  (*sta_tsk_fn_t)(int32_t, uint32_t);
+typedef int32_t  (*del_tsk_fn_t)(int32_t);
+typedef int32_t  (*dly_tsk_fn_t)(uint32_t);
+
+typedef uint32_t (*fs_parse_fn_t)(const char *, uint32_t *, uint32_t *, uint32_t *);
+typedef uint32_t (*fs_prep_fn_t)(uint32_t, uint32_t *, uint32_t);
+typedef uint32_t (*fs_mrel_fn_t)(uint32_t);
+typedef uint32_t (*fs_open_fn_t)(uint32_t, uint32_t *, uint32_t, uint32_t);
+typedef uint32_t (*fs_srec_fn_t)(uint32_t, uint32_t);
+typedef uint32_t (*fs_close_fn_t)(uint32_t, uint32_t);
+typedef uint32_t (*fs_swr_fn_t)(
+    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+    uint32_t *, uint32_t *, uint32_t, uint32_t, uint32_t
+);
+typedef uint32_t (*fs_wr_fn_t)(
+    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t *
+);
+
+typedef struct {
+    uint32_t tskatr;
+    uint32_t exinf;
+    uint32_t task;
+    uint32_t itskpri;
+    uint32_t stksz;
+    uint32_t stk;
+} t_ctsk_t;
+
+typedef struct {
+    volatile uint32_t state;         /* +0x00: 0=IDLE, 1=RECORDING, 2=DISARMING, 3=STOPPED */
+    volatile uint32_t stop_req;      /* +0x04 */
+    volatile uint32_t cur_pa;        /* +0x08 */
+    volatile uint32_t frame_bytes;   /* +0x0C */
+    volatile uint32_t ring_base_pa;  /* +0x10 */
+    volatile uint32_t ring_end_pa;   /* +0x14 */
+    volatile uint32_t row_pitch;     /* +0x18 */
+    volatile uint32_t ctrl_on;       /* +0x1C */
+    volatile uint32_t ctrl_off;      /* +0x20 */
+    volatile uint32_t vfe_shadow_va; /* +0x24 */
+    volatile uint32_t ring_max_used; /* +0x28 */
+    volatile uint32_t prod_frames;   /* +0x2C */
+    volatile uint32_t cons_frames;   /* +0x30 */
+    volatile uint32_t overflow_flag; /* +0x34 */
+} vsync_ring_t;
+
+typedef struct {
+    volatile uint32_t state;         /* +0x00: 0=IDLE, 4=OPENING, 2=RUNNING_IO, 5=CLOSING, 3=DONE, 0xEE=ERROR */
+    volatile uint32_t cmd;           /* +0x04: 0=IDLE, 1=START_TASK, 2=CLEANUP_DEL, 3=CLEANED */
+    volatile uint32_t prev_target;   /* +0x08 */
+    volatile int32_t  tskid;         /* +0x0C */
+    volatile uint32_t task_prio;     /* +0x10: 0x69 (Slot 1) or 0x6A (Slot 2) */
+    volatile uint32_t task_stack_va; /* +0x14: 0x64F00000 (32 KiB cached COLD_FREE) */
+    volatile uint32_t ring_base_unc; /* +0x18: 0xC3000000 */
+    volatile uint32_t ring_bytes;    /* +0x1C: N_RING * frame_bytes */
+    volatile uint32_t frame_bytes;   /* +0x20 */
+    volatile uint32_t bounce_unc;    /* +0x24: 0xE4600000 (8 MiB wrap bounce) */
+    volatile uint32_t hdr_buf_unc;   /* +0x28: 0xE4E00000 (512 KiB YPRW v2 hdr) */
+    volatile uint32_t data_offset;   /* +0x2C: 0x00080000 */
+    volatile uint32_t chunk_bytes;   /* +0x30: 0x00800000 */
+    volatile uint32_t bytes_lo;      /* +0x34: 64-bit payload bytes flushed (lo) */
+    volatile uint32_t bytes_hi;      /* +0x38: 64-bit payload bytes flushed (hi) */
+    volatile uint32_t chunks_done;   /* +0x3C */
+    volatile uint32_t wrap_count;    /* +0x40 */
+    volatile uint32_t peak_used;     /* +0x44 */
+    volatile uint32_t last_rc;       /* +0x48 */
+    volatile uint32_t vol_info;      /* +0x4C */
+    volatile uint32_t startrec_rc;   /* +0x50 */
+    volatile int32_t  del_rc;        /* +0x54 */
+    volatile uint32_t fallback_used; /* +0x58 */
+    volatile uint32_t pad0;          /* +0x5C */
+    char              path[32];      /* +0x60 */
+    uint8_t           ypr_hdr[64];   /* +0x80 */
+} rec_ctrl_t;
+
+#define VSYNC_PTR ((vsync_ring_t *)0x86AA2700u)
+#define CTRL_PTR  ((rec_ctrl_t  *)0x86AA2F00u)
+
+static void copy_16b_unc(uint32_t dst_va, uint32_t src_va, uint32_t n_bytes) {
+    uint32_t *d = (uint32_t *)dst_va;
+    const uint32_t *s = (const uint32_t *)src_va;
+    uint32_t words = n_bytes >> 2;
+    for (uint32_t i = 0; i < words; i += 4u) {
+        uint32_t a = s[i + 0u];
+        uint32_t b = s[i + 1u];
+        uint32_t c = s[i + 2u];
+        uint32_t e = s[i + 3u];
+        d[i + 0u] = a;
+        d[i + 1u] = b;
+        d[i + 2u] = c;
+        d[i + 3u] = e;
+        __asm__ volatile("" ::: "memory");
+    }
+}
+
+static uint32_t write_chunk_direct(rec_ctrl_t *c, uint32_t fh, uint32_t buf_unc, uint32_t n_bytes) {
+    uint32_t io_stat[2];
+    uint32_t flag_out = 0u;
+    io_stat[0] = 0u;
+    io_stat[1] = 0u;
+    __asm__ volatile("dsb sy" ::: "memory");
+    uint32_t rc = ((fs_swr_fn_t)0x060F5E9Bu)(
+        fh, buf_unc, 0u, n_bytes, 0u, io_stat, &flag_out, 0u, 0u, 0u
+    );
+    if (rc != 0u && n_bytes < c->chunk_bytes) {
+        io_stat[0] = 0u;
+        io_stat[1] = 0u;
+        c->fallback_used = 1u;
+        rc = ((fs_wr_fn_t)0x06151B2Du)(fh, buf_unc, 0u, n_bytes, 0u, io_stat);
+    }
+    if (rc != 0u) {
+        c->last_rc = rc;
+        return rc;
+    }
+    if (io_stat[1] != n_bytes) {
+        c->last_rc = 0xE002u;
+        return 0xE002u;
+    }
+    return 0u;
+}
+
+static uint32_t open_stream_file(rec_ctrl_t *c, uint32_t *fh_out) {
+    uint32_t vol = 0u, subpath = 0u, drive = 0u, tok = 0u, fh = 0u;
+    uint32_t rc = ((fs_parse_fn_t)0x062E43A9u)(c->path, &vol, &subpath, &drive);
+    if (rc != 0u) {
+        c->last_rc = rc;
+        return rc;
+    }
+    ((fs_prep_fn_t)0x062E4479u)(drive & 0xFFFFu, &tok, subpath);
+    if (tok != 0u) {
+        ((fs_mrel_fn_t)0x06158BBDu)(tok);
+    }
+    rc = ((fs_open_fn_t)0x06161B9Du)(vol, &fh, subpath, 0x2802u);
+    if (rc == 0xA405u) {
+        fh = 0u;
+        rc = ((fs_open_fn_t)0x06161B9Du)(vol, &fh, subpath, 0x2202u);
+    }
+    if (rc != 0u && rc != 0xA414u) {
+        c->last_rc = rc;
+        return rc;
+    }
+    uint32_t fs_type = *(const volatile uint16_t *)(vol + 0xEF4u);
+    uint32_t media_t = *(const volatile uint16_t *)(vol + 0xED8u);
+    c->vol_info = fs_type | (media_t << 16);
+    c->startrec_rc = ((fs_srec_fn_t)0x0610EA35u)(vol, fh);
+    *fh_out = fh;
+    return 0u;
+}
+
+static void raw_consumer_task(uint32_t exinf) {
+    (void)exinf;
+    rec_ctrl_t *c = CTRL_PTR;
+    vsync_ring_t *v = VSYNC_PTR;
+    dly_tsk_fn_t dly_tsk = (dly_tsk_fn_t)0x062D2D09u;
+    uint32_t fh = 0u;
+    uint32_t err = 0u;
+
+    c->state = 4u; /* BSTATE_OPENING */
+    c->bytes_lo = 0u;
+    c->bytes_hi = 0u;
+    c->chunks_done = 0u;
+    c->wrap_count = 0u;
+    c->peak_used = 0u;
+    c->last_rc = 0u;
+    c->fallback_used = 0u;
+
+    if (open_stream_file(c, &fh) != 0u) {
+        c->state = 0xEEu;
+        return;
+    }
+
+    /* Build 512 KiB streaming YPRW v2 header block (n_frames=0 auto-EOF + entry #0 frame_bytes) */
+    uint32_t hdr_va = c->hdr_buf_unc;
+    uint32_t data_off = c->data_offset;
+    uint32_t frame_bytes = c->frame_bytes;
+    volatile uint32_t *hp = (volatile uint32_t *)hdr_va;
+    uint32_t hdr_words = data_off >> 2;
+    for (uint32_t i = 0u; i < hdr_words; ++i) {
+        hp[i] = 0u;
+    }
+    const uint32_t *src_h = (const uint32_t *)c->ypr_hdr;
+    for (uint32_t i = 0u; i < 16u; ++i) {
+        hp[i] = src_h[i];
+    }
+    hp[16] = 0u;           /* entry #0: frame_idx = 0 */
+    hp[17] = frame_bytes;  /* entry #0: payload_bytes = constant frame_bytes */
+    hp[18] = 0u;           /* entry #0: pts_lo = 0 */
+    hp[19] = 0u;           /* entry #0: pts_hi = 0 */
+
+    if (write_chunk_direct(c, fh, hdr_va, data_off) != 0u) {
+        ((fs_close_fn_t)0x0615C5C3u)(fh, 0u);
+        c->state = 0xEEu;
+        return;
+    }
+
+    /* Arm VSync ring producer & enter streaming state */
+    __asm__ volatile("dsb sy" ::: "memory");
+    v->state = 1u; /* VSTATE_RECORDING */
+    c->state = 2u; /* BSTATE_RUNNING_IO */
+
+    uint32_t ring_base = c->ring_base_unc;
+    uint32_t ring_bytes = c->ring_bytes;
+    uint32_t bounce = c->bounce_unc;
+    uint32_t chunk_sz = c->chunk_bytes;
+    uint64_t bytes_flushed = 0u;
+    uint32_t ring_off = 0u;
+    uint32_t cons_frames = 0u;
+    uint32_t cons_rem = 0u;
+    uint32_t peak = 0u;
+    uint32_t is_first = 1u;
+
+    for (;;) {
+        uint32_t vst = v->state;
+        uint32_t prod = v->prod_frames;
+        /* Tear-free DMA lag: while recording, leave 2 frames in-flight; once STOPPED (VSync N+1), all drained! */
+        uint32_t safe = (vst == 3u) ? prod : ((prod >= 2u) ? (prod - 2u) : 0u);
+        uint64_t prod_bytes = (uint64_t)safe * (uint64_t)frame_bytes;
+        uint64_t avail = (prod_bytes > bytes_flushed) ? (prod_bytes - bytes_flushed) : 0u;
+        uint32_t want = is_first ? (chunk_sz - data_off) : chunk_sz;
+
+        uint32_t used = prod - cons_frames;
+        if (used > peak) {
+            peak = used;
+            c->peak_used = peak;
+        }
+
+        uint32_t take = 0u;
+        if (avail >= (uint64_t)want) {
+            take = want;
+        } else if (vst == 3u) {
+            if (avail == 0u) {
+                break;
+            }
+            take = (uint32_t)avail;
+        } else {
+            dly_tsk(2u);
+            continue;
+        }
+
+        uint32_t src_addr;
+        if (ring_off + take <= ring_bytes) {
+            src_addr = ring_base + ring_off;
+            ring_off += take;
+            if (ring_off == ring_bytes) {
+                ring_off = 0u;
+            }
+        } else {
+            uint32_t part1 = ring_bytes - ring_off;
+            uint32_t part2 = take - part1;
+            copy_16b_unc(bounce, ring_base + ring_off, part1);
+            copy_16b_unc(bounce + part1, ring_base, part2);
+            src_addr = bounce;
+            ring_off = part2;
+            c->wrap_count += 1u;
+        }
+
+        if (write_chunk_direct(c, fh, src_addr, take) != 0u) {
+            err = 1u;
+            v->stop_req = 1u;
+            break;
+        }
+
+        bytes_flushed += (uint64_t)take;
+        is_first = 0u;
+        cons_rem += take;
+        while (cons_rem >= frame_bytes) {
+            cons_rem -= frame_bytes;
+            cons_frames += 1u;
+        }
+        v->cons_frames = cons_frames;
+        c->bytes_lo = (uint32_t)(bytes_flushed & 0xFFFFFFFFu);
+        c->bytes_hi = (uint32_t)(bytes_flushed >> 32);
+        c->chunks_done += 1u;
+    }
+
+    /* On error, wait cleanly for VSync N+1 drain before exiting */
+    if (err != 0u) {
+        for (uint32_t w = 0u; w < 25u && v->state != 3u && v->state != 0u; ++w) {
+            dly_tsk(5u);
+        }
+    }
+
+    c->state = 5u; /* BSTATE_CLOSING */
+    ((fs_close_fn_t)0x0615C5C3u)(fh, 0u);
+    __asm__ volatile("dsb sy" ::: "memory");
+    c->state = err ? 0xEEu : 3u; /* BSTATE_ERROR or BSTATE_DONE */
+}
+
+__attribute__((section(".text.entry"), used))
+uint32_t rec_task240_hook(uint32_t r0, uint32_t r1, uint32_t r2, uint32_t r3) {
+    rec_ctrl_t *c = CTRL_PTR;
+    ui_fn_t prev = (ui_fn_t)(c->prev_target | 1u);
+    uint32_t cmd = c->cmd;
+    if (cmd == 0u || cmd >= 3u) {
+        return prev(r0, r1, r2, r3);
+    }
+    if (cmd == 1u) {
+        c->cmd = 10u; /* claim START */
+        uint32_t ret = prev(r0, r1, r2, r3);
+        t_ctsk_t ct;
+        ct.tskatr = 0u;
+        ct.exinf = 0u;
+        ct.task = ((uint32_t)raw_consumer_task) | 1u;
+        ct.itskpri = c->task_prio;
+        ct.stksz = 0x8000u;
+        ct.stk = c->task_stack_va;
+        int32_t tid = ((acre_tsk_fn_t)0x060DF469u)(&ct);
+        if (tid <= 0) {
+            c->last_rc = (uint32_t)tid;
+            c->state = 0xEEu;
+            c->cmd = 0u;
+            return ret;
+        }
+        c->tskid = tid;
+        int32_t src = ((sta_tsk_fn_t)0x0614CF81u)(tid, 0u);
+        if (src != 0) {
+            c->last_rc = (uint32_t)src;
+            c->state = 0xEEu;
+            c->cmd = 0u;
+            return ret;
+        }
+        c->cmd = 11u; /* RUNNING */
+        return ret;
+    }
+    if (cmd == 2u) {
+        c->cmd = 12u; /* claim CLEANUP */
+        uint32_t ret = prev(r0, r1, r2, r3);
+        int32_t tid = c->tskid;
+        if (tid > 0) {
+            int32_t drc = ((del_tsk_fn_t)0x060DF851u)(tid);
+            c->del_rc = drc;
+            if (drc == 0) {
+                c->tskid = 0;
+            }
+        }
+        __asm__ volatile("dsb sy" ::: "memory");
+        c->cmd = 3u; /* RCMD_CLEANED */
+        return ret;
+    }
+    return prev(r0, r1, r2, r3);
+}
+"""
+
+
+def build_raw_recorder_cave() -> bytes:
+    """Compile the freestanding μITRON4 continuous SD consumer + Task-240 launcher @ BENCH_CAVE_VA."""
+    for tool in ("clang", "ld.lld", "llvm-objcopy"):
+        if not shutil.which(tool):
+            raise RuntimeError(f"Required toolchain binary not found: {tool}")
+    with tempfile.TemporaryDirectory(prefix="gh5s_raw_rec_") as td:
+        tdir = Path(td)
+        src_c = tdir / "rec.c"
+        src_c.write_text(_RAW_RECORDER_C, encoding="utf-8")
+        ld_s = tdir / "rec.ld"
+        ld_s.write_text(
+            f"ENTRY(rec_task240_hook)\nSECTIONS {{\n  . = 0x{BENCH_CAVE_VA:08x};\n"
+            f"  .text : {{ *(.text.entry) *(.text*) *(.rodata*) }}\n  /DISCARD/ : {{ *(.ARM.*) *(.comment) *(.note*) }}\n}}\n",
+            encoding="utf-8",
+        )
+        cflags = [
+            "clang", "--target=thumbv7a-none-eabi", "-mcpu=cortex-a7", "-mfpu=none", "-mthumb", "-Os",
+            "-ffreestanding", "-fno-builtin", "-fno-pie", "-fno-stack-protector",
+            "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-c",
+        ]
+        obj, elf, bin_f = tdir / "rec.o", tdir / "rec.elf", tdir / "rec.bin"
+        subprocess.run(cflags + [str(src_c), "-o", str(obj)], check=True)
+        subprocess.run(["ld.lld", "-T", str(ld_s), "-nostdlib", str(obj), "-o", str(elf)], check=True)
+        subprocess.run(["llvm-objcopy", "-O", "binary", str(elf), str(bin_f)], check=True)
+        code = bin_f.read_bytes()
+        if len(code) % 4:
+            code += b"\x00" * (4 - (len(code) % 4))
+        max_sz = BENCH_CTRL_VA - BENCH_CAVE_VA
+        assert len(code) <= max_sz, f"RAW recorder cave overflow: {len(code)} B > {max_sz} B"
+        return code
+
+
+def run_continuous_raw_record(
+    fw_dir: Path,
+    *,
+    filename: str = "RAW00001.YPR",
+    slot: int = 0,
+    duration_s: float = 10.0,
+    height_override: int = 0,
+    fps_str: str = "23.976",
+    cfa_id: int = 1,
+    chunk_mb: int = 8,
+    cmp12: bool = True,
+    skip_mode_check: bool = False,
+) -> int:
+    """
+    Palier 2B (`record-raw --confirm-ram-only`):
+      Continuous asynchronous 12-bit RAW video recorder using:
+        - Lock-free VSync ring producer @ 0x06AA2600 (0% CPU, VFE Bayer Writer #0 HW CMP12 `panasonicC6`)
+        - Dedicated μITRON4 SD consumer task (`acre_tsk` @ prio 0x69/0x6A, 32 KiB stack in COLD_FREE)
+        - 534 MiB ring buffer (`0x43000000..0x64600000`) + 8 MiB wrap bounce (`0x64600000`)
+        - Streaming auto-EOF `YPRW v2` (`n_frames=0`, 64-bit byte counters for >4 GiB exFAT clips)
+      Restores all RAM hooks, VFE_SHADOW, μITRON4 task, and op80 stub cleanly on exit or Ctrl-C.
+    """
+    _prog, _pb2, stock_pb5 = load_decrypted_v25(fw_dir)
+    stub_atomic, atomic_code = build_atomic_hook_installer()
+    orig_stub = stock_pb5[STUB_ADDR - PB5_BASE : STUB_ADDR - PB5_BASE + len(stub_atomic)]
+    vsync_cave = build_vsync_ring_cave()
+    rec_cave = build_raw_recorder_cave()
+
+    r = _open_service_mode_device()
+    try:
+        if read_u32(r, ADDR_MOVIE_REC_STATE) in (4, 6, 8):
+            raise RuntimeError("SAFETY ABORT: camera is currently recording video.")
+
+        pipe_mode = read_u32(r, ADDR_PIPE_MODE) & 0xFF
+        lv_w = read_u32(r, ADDR_LV_SENS_W)
+        lv_h = read_u32(r, ADDR_LV_SENS_H)
+        if not skip_mode_check and (pipe_mode != 2 or lv_w < 1920 or lv_h < 800 or (lv_h & 1) != 0):
+            raise RuntimeError(
+                f"SAFETY ABORT: expected Movie M LiveView (pipe=2), got pipe={pipe_mode} sensor={lv_w}x{lv_h}. "
+                f"Switch to Creative Video M (FHD 24p + Ex. Tele Conv. ON) or pass --skip-mode-check."
+            )
+        cap_w = lv_w if lv_w >= 1920 else 1920
+        cap_h = height_override if height_override > 0 else (lv_h if lv_h >= 800 else 1080)
+        if cap_h > lv_h and not skip_mode_check:
+            raise RuntimeError(f"Requested --height {cap_h} exceeds active sensor height {lv_h}")
+        if (cap_h & 1) != 0 or cap_h < 64:
+            raise RuntimeError(f"Height must be an even integer >= 64 (got {cap_h})")
+
+        # Auto-detect active SD slot (1=A:\, 2=B:\) from RAM Sdd handle table (never touches clock-gated MMIO!)
+        if slot == 0:
+            s1_h = read_u32(r, ADDR_SDD_DRV_HANDLES)
+            s2_h = read_u32(r, ADDR_SDD_DRV_HANDLES + 4)
+            if 0x08000000 <= s1_h <= 0x0A000000:
+                eff_slot = 1
+            elif 0x08000000 <= s2_h <= 0x0A000000:
+                eff_slot = 2
+            else:
+                raise RuntimeError("No mounted SD card found in Slot 1 or Slot 2!")
+        else:
+            assert slot in (1, 2)
+            eff_slot = slot
+        drive_ch = "A" if eff_slot == 1 else "B"
+        task_prio = 0x69 if eff_slot == 1 else 0x6A
+        sd_path = f"{drive_ch}:\\{filename}".encode("ascii") + b"\x00"
+        assert len(sd_path) <= 32, f"Filename too long for 8.3 SD root: {filename}"
+
+        mp = _vfe_mode_params(cmp12, width_px=cap_w, height_px=cap_h)
+        row_pitch = int(mp["pitch"])
+        stride_px = int(mp["stride_px"])
+        frame_bytes = int(mp["frame_bytes"])
+        stride_128 = int(mp["stride_128"])
+        half_h_m1 = int(mp["half_h_m1"])
+        burst_wh = int(mp["burst_wh"])
+        ctrl_on = int(mp["ctrl_on"])
+
+        chunk_bytes = chunk_mb * 1024 * 1024
+        data_offset = YPR_V2_DATA_OFFSET
+        assert chunk_bytes >= data_offset * 2 and (chunk_bytes % data_offset) == 0
+        assert (frame_bytes % 128) == 0 and (chunk_bytes % 128) == 0
+
+        ring_span = RING_DRAM_LIMIT_PA - RAW_DRAM_PA_MIN
+        ring_frames = ring_span // frame_bytes
+        assert ring_frames >= 16, f"Ring buffer too small ({ring_frames} frames)"
+        ring_bytes = ring_frames * frame_bytes
+        ring_end_pa = RAW_DRAM_PA_MIN + ring_bytes
+        validate_cold_free_dram_range(RAW_DRAM_PA_MIN, RAW_DRAM_PA_MAX - RAW_DRAM_PA_MIN)
+
+        fps_num, fps_den = _parse_fps_pair(fps_str)
+        fps_f = fps_num / fps_den
+        req_mbs = (frame_bytes * fps_f) / 1e6
+
+        ypr_hdr = pack_ypr_header_raw(
+            sensor_w=stride_px,
+            sensor_h=cap_h,
+            crop_top=0,
+            crop_left=0,
+            crop_bottom=cap_h,
+            crop_right=cap_w,
+            bpp=12,
+            cfa_id=cfa_id,
+            codec=int(mp["codec"]),
+            fps_num=fps_num,
+            fps_den=fps_den,
+            wb_r=256,
+            wb_g=256,
+            wb_b=256,
+            black_r=128,
+            black_g=128,
+            black_b=128,
+            white_level=4095,
+            version=2,
+            data_offset=data_offset,
+            n_frames=0,  # Streaming auto-EOF sentinel!
+        )
+
+        # Verify stock VSync hook & live Task 240 target
+        vhw0 = read_u16(r, VSYNC_HOOK_VA)
+        vhw1 = read_u16(r, VSYNC_HOOK_VA + 2)
+        orig_vsync_u32 = vhw0 | (vhw1 << 16)
+        if orig_vsync_u32 != VSYNC_HOOK_STOCK_U32:
+            raise RuntimeError(
+                f"SAFETY ABORT: unexpected instruction @ 0x{VSYNC_HOOK_VA:08x}: "
+                f"0x{orig_vsync_u32:08x} != 0x{VSYNC_HOOK_STOCK_U32:08x}"
+            )
+        thw0 = read_u16(r, TASK240_HOOK_VA)
+        thw1 = read_u16(r, TASK240_HOOK_VA + 2)
+        orig_t240_u32 = thw0 | (thw1 << 16)
+        prev_target = decode_thumb_bl_target(TASK240_HOOK_VA, thw0, thw1)
+
+        orig_s08 = read_u32(r, ADDR_VFE_SHADOW + 0x008)
+        orig_s10 = read_u32(r, ADDR_VFE_SHADOW + 0x010)
+        orig_s24 = read_u32(r, ADDR_VFE_SHADOW + 0x024)
+        orig_s28 = read_u32(r, ADDR_VFE_SHADOW + 0x028)
+
+        print(
+            f"[RECORD-RAW] Connected (04da:2370). Mode: {cap_w}x{cap_h} {mp['label']}\n"
+            f"             Pitch={row_pitch} B  Frame={frame_bytes / 1e6:.3f} MB  Rate={req_mbs:.2f} MB/s @ {fps_f:.3f}p\n"
+            f"             Ring: {ring_frames} frames ({ring_bytes / (1024*1024):.1f} MiB @ 0x{RAW_DRAM_PA_MIN:08x}..0x{ring_end_pa:08x})\n"
+            f"             Output: {drive_ch}:\\{filename} (Slot {eff_slot}, prio=0x{task_prio:x}, AU={chunk_mb} MiB, "
+            f"duration={'unlimited (Ctrl-C)' if duration_s <= 0 else f'{duration_s:.1f}s'})\n"
+            f"             Caves: VSync={len(vsync_cave)} B @ 0x{VSYNC_CAVE_VA:08x}, Consumer={len(rec_cave)} B @ 0x{BENCH_CAVE_VA:08x}",
+            flush=True,
+        )
+
+        # Install atomic op80 engine
+        for off in range(0, len(atomic_code), 2):
+            _write_u16_both(r, ATOMIC_CODE_VA + off, struct.unpack_from("<H", atomic_code, off)[0], allowed=None)
+
+        vsync_installed = False
+        t240_installed = False
+        try:
+            for off in range(0, len(stub_atomic), 2):
+                _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", stub_atomic, off)[0], allowed=None)
+
+            # Stage IDLE VSync ring mailbox & cave
+            v_init = struct.pack(
+                "<14I",
+                VSTATE_IDLE,            # +0x00 state
+                0,                      # +0x04 stop_req
+                RAW_DRAM_PA_MIN,        # +0x08 cur_pa
+                frame_bytes,            # +0x0C frame_bytes
+                RAW_DRAM_PA_MIN,        # +0x10 ring_base_pa
+                ring_end_pa,            # +0x14 ring_end_pa
+                row_pitch,              # +0x18 row_pitch
+                ctrl_on,                # +0x1C ctrl_on
+                VFE_SHADOW_CTRL_OFF,    # +0x20 ctrl_off
+                ADDR_VFE_SHADOW,        # +0x24 vfe_shadow_va
+                ring_frames - 2,        # +0x28 ring_max_used
+                0,                      # +0x2C prod_frames
+                0,                      # +0x30 cons_frames
+                0,                      # +0x34 overflow_flag
+            )
+            _write_block_op80(r, VSYNC_CTRL_VA, v_init, allowed=None)
+            _write_block_op80(r, VSYNC_CAVE_VA, vsync_cave, allowed=None)
+
+            # Stage IDLE consumer mailbox & cave
+            c_init = bytearray(0xC0)
+            struct.pack_into(
+                "<24I",
+                c_init,
+                0x00,
+                BSTATE_IDLE,                            # +0x00 state
+                RCMD_IDLE,                              # +0x04 cmd
+                prev_target,                            # +0x08 prev_target
+                0,                                      # +0x0C tskid
+                task_prio,                              # +0x10 task_prio
+                RING_TASK_STACK_VA,                     # +0x14 task_stack_va
+                RAW_DRAM_PA_MIN | RAW_DRAM_UNC_MASK,    # +0x18 ring_base_unc
+                ring_bytes,                             # +0x1C ring_bytes
+                frame_bytes,                            # +0x20 frame_bytes
+                RING_BOUNCE_PA | RAW_DRAM_UNC_MASK,     # +0x24 bounce_unc
+                RING_HDR_PA | RAW_DRAM_UNC_MASK,        # +0x28 hdr_buf_unc
+                data_offset,                            # +0x2C data_offset
+                chunk_bytes,                            # +0x30 chunk_bytes
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            )
+            c_init[0x60 : 0x60 + len(sd_path)] = sd_path
+            c_init[0x80 : 0x80 + YPR_HDR_SIZE] = ypr_hdr
+            _write_block_op80(r, BENCH_CTRL_VA, bytes(c_init), allowed=None)
+            for off in range(0, len(rec_cave), OP80_MAX_BLOCK_BYTES):
+                _write_block_op80(r, BENCH_CAVE_VA + off, rec_cave[off : off + OP80_MAX_BLOCK_BYTES], allowed=None)
+
+            # Atomically program VFE_SHADOW geometry + install BOTH hooks (both start in IDLE fast-path!)
+            new_vsync_u32 = struct.unpack("<I", thumb_bl(VSYNC_HOOK_VA, VSYNC_CAVE_VA))[0]
+            new_t240_u32 = struct.unpack("<I", thumb_bl(TASK240_HOOK_VA, BENCH_CAVE_VA))[0]
+            _exec_atomic_table(
+                r,
+                [
+                    (ADDR_VFE_SHADOW + 0x008, stride_128),
+                    (ADDR_VFE_SHADOW + 0x010, stride_128),
+                    (ADDR_VFE_SHADOW + 0x024, half_h_m1),
+                    (ADDR_VFE_SHADOW + 0x028, burst_wh),
+                    (VSYNC_HOOK_VA, new_vsync_u32),
+                    (TASK240_HOOK_VA, new_t240_u32),
+                ],
+            )
+            vsync_installed = True
+            t240_installed = True
+
+            # Verify uncached YPRW magic before launching consumer task
+            if read_u32(r, BENCH_CTRL_UNC + 0x80) != 0x57525059:
+                raise RuntimeError("Consumer mailbox YPRW magic readback mismatch!")
+
+            # Trigger Task 240 to spawn dedicated μITRON4 consumer task via acre_tsk + sta_tsk
+            ack = _send_16(r, _build_16_req(0x9C, BENCH_CTRL_UNC + 0x04, RCMD_START_TASK))
+            assert ack[:5] == b"\x08\x00\xff\x01\x00", f"Task spawn command failed: {ack.hex()}"
+
+            t_launch = time.monotonic()
+            t_rec_start: float | None = None
+            t_stop_sent: float | None = None
+            stop_requested = False
+            final_st = BSTATE_IDLE
+
+            try:
+                while True:
+                    st = read_u32(r, BENCH_CTRL_UNC + 0x00)
+                    vst = read_u32(r, VSYNC_CTRL_UNC + 0x00)
+                    prod = read_u32(r, VSYNC_CTRL_UNC + 0x2C)
+                    cons = read_u32(r, VSYNC_CTRL_UNC + 0x30)
+                    ovf = read_u32(r, VSYNC_CTRL_UNC + 0x34)
+                    b_lo = read_u32(r, BENCH_CTRL_UNC + 0x34)
+                    b_hi = read_u32(r, BENCH_CTRL_UNC + 0x38)
+                    bytes_done = b_lo | (b_hi << 32)
+                    now = time.monotonic()
+
+                    if st == BSTATE_RUNNING_IO and t_rec_start is None:
+                        t_rec_start = now
+
+                    if duration_s > 0 and t_rec_start is not None and not stop_requested:
+                        if (now - t_rec_start) >= duration_s:
+                            _write_unc_u32(r, VSYNC_CTRL_UNC + 0x04, 1)
+                            stop_requested = True
+                            t_stop_sent = now
+
+                    if st in (BSTATE_DONE, BSTATE_ERROR):
+                        final_st = st
+                        break
+
+                    if t_rec_start is None and (now - t_launch) > 8.0:
+                        raise RuntimeError(f"Timeout waiting for consumer task to start (st={st}, cmd={read_u32(r, BENCH_CTRL_UNC + 0x04)})")
+
+                    el = max(1e-3, now - (t_rec_start or t_launch))
+                    sd_mbs = (bytes_done / 1e6) / el
+                    used = max(0, prod - cons)
+                    phase = "DRAIN" if (vst in (VSTATE_DISARMING, VSTATE_STOPPED) or stop_requested) else ("CLOSING" if st == BSTATE_CLOSING else "REC")
+                    if ovf:
+                        phase = "RING-FULL->DRAIN"
+                    print(
+                        f"\r  [{phase:16s}] t={el:5.1f}s  cap={prod:5d}f  sd={bytes_done / 1e6:7.1f} MB ({sd_mbs:5.1f} MB/s)  "
+                        f"ring={used:3d}/{ring_frames} ({used * 100 // ring_frames:2d}%)...",
+                        end="",
+                        flush=True,
+                    )
+                    time.sleep(0.05)
+            except KeyboardInterrupt:
+                print("\n  [STOP] Ctrl-C received — requesting clean VSync N+1 stop & ring drain...", flush=True)
+                _write_unc_u32(r, VSYNC_CTRL_UNC + 0x04, 1)
+                stop_requested = True
+                t_stop_sent = time.monotonic()
+                while time.monotonic() - t_stop_sent < 30.0:
+                    st = read_u32(r, BENCH_CTRL_UNC + 0x00)
+                    prod = read_u32(r, VSYNC_CTRL_UNC + 0x2C)
+                    cons = read_u32(r, VSYNC_CTRL_UNC + 0x30)
+                    b_lo = read_u32(r, BENCH_CTRL_UNC + 0x34)
+                    b_hi = read_u32(r, BENCH_CTRL_UNC + 0x38)
+                    bytes_done = b_lo | (b_hi << 32)
+                    print(
+                        f"\r  [DRAINING        ] cap={prod:5d}f  flushed={cons:5d}f  sd={bytes_done / 1e6:7.1f} MB...",
+                        end="",
+                        flush=True,
+                    )
+                    if st in (BSTATE_DONE, BSTATE_ERROR):
+                        final_st = st
+                        break
+                    time.sleep(0.05)
+            print()
+
+            t_end = time.monotonic()
+            prod = read_u32(r, VSYNC_CTRL_UNC + 0x2C)
+            cons = read_u32(r, VSYNC_CTRL_UNC + 0x30)
+            ovf = read_u32(r, VSYNC_CTRL_UNC + 0x34)
+            b_lo = read_u32(r, BENCH_CTRL_UNC + 0x34)
+            b_hi = read_u32(r, BENCH_CTRL_UNC + 0x38)
+            bytes_done = b_lo | (b_hi << 32)
+            chunks = read_u32(r, BENCH_CTRL_UNC + 0x3C)
+            wraps = read_u32(r, BENCH_CTRL_UNC + 0x40)
+            peak = read_u32(r, BENCH_CTRL_UNC + 0x44)
+            rc = read_u32(r, BENCH_CTRL_UNC + 0x48)
+            vol_info = read_u32(r, BENCH_CTRL_UNC + 0x4C)
+            srec_rc = read_u32(r, BENCH_CTRL_UNC + 0x50)
+            fb_used = read_u32(r, BENCH_CTRL_UNC + 0x58)
+            tid = read_u32(r, BENCH_CTRL_UNC + 0x0C)
+
+            # Give consumer task 60 ms to finish trampoline -> TTS_DMT, then delete task cleanly via Task 240!
+            time.sleep(0.06)
+            if tid > 0:
+                _send_16(r, _build_16_req(0x9C, BENCH_CTRL_UNC + 0x04, RCMD_CLEANUP_DEL))
+                t_del = time.monotonic()
+                while time.monotonic() - t_del < 1.0:
+                    if read_u32(r, BENCH_CTRL_UNC + 0x04) == RCMD_CLEANED:
+                        break
+                    time.sleep(0.01)
+            del_rc = read_u32(r, BENCH_CTRL_UNC + 0x54)
+
+            dt_tot = max(1e-3, t_end - (t_rec_start or t_launch))
+            dt_cap = max(1e-3, (t_stop_sent or t_end) - (t_rec_start or t_launch))
+            sd_mbs = (bytes_done / 1e6) / dt_tot
+            expected_bytes = prod * frame_bytes
+            fs_lbl = "exFAT(0x10)" if (vol_info & 0xFFFF) == 0x10 else f"0x{vol_info & 0xFFFF:x}"
+
+            if final_st != BSTATE_DONE or bytes_done != expected_bytes:
+                print(
+                    f"  [ERR] Recording ended with state=0x{final_st:x} last_rc=0x{rc:08x} "
+                    f"frames={prod} bytes={bytes_done}/{expected_bytes} tid={tid} del_rc={del_rc}"
+                )
+                return 2
+
+            print(
+                f"\n=== Palier 2B Continuous RAW Verdict ({drive_ch}:\\{filename}) ===\n"
+                f"  Captured frames : {prod} frames ({prod / fps_f:.2f}s @ {fps_f:.3f}p, meas={prod / dt_cap:.2f} fps, ring_full={ovf})\n"
+                f"  Payload flushed : {bytes_done:,} B ({bytes_done / 1e6:.2f} MB + 0.52 MB hdr) in {dt_tot:.2f}s ({sd_mbs:.1f} MB/s avg)\n"
+                f"  Ring & RTOS     : peak={peak}/{ring_frames}f ({peak * 100 // ring_frames}%)  wraps={wraps}  chunks={chunks}  "
+                f"tail_fb={fb_used}  fs={fs_lbl}  srec_rc=0x{srec_rc:x}  tid={tid} (del_rc={del_rc})\n"
+                f"  Convert to DNG  : python3 tools/ypr2dng.py {filename} -o {Path(filename).stem.lower()}_dng/"
+            )
+            return 0
+        finally:
+            # Ensure VSync producer is cleanly disarmed + drained BEFORE unhooking!
+            if vsync_installed:
+                try:
+                    vst = read_u32(r, VSYNC_CTRL_UNC + 0x00)
+                    if vst == VSTATE_RECORDING:
+                        _write_unc_u32(r, VSYNC_CTRL_UNC + 0x04, 1)
+                    if vst in (VSTATE_RECORDING, VSTATE_DISARMING):
+                        t_w = time.monotonic()
+                        while time.monotonic() - t_w < 0.30:
+                            if read_u32(r, VSYNC_CTRL_UNC + 0x00) in (VSTATE_IDLE, VSTATE_STOPPED):
+                                break
+                            time.sleep(0.005)
+                except Exception:
+                    pass
+            cleanup_entries: list[tuple[int, int]] = []
+            if vsync_installed:
+                cleanup_entries.extend(
+                    [
+                        (VSYNC_HOOK_VA, orig_vsync_u32),
+                        (ADDR_VFE_SHADOW + 0x004, 0),
+                        (ADDR_VFE_SHADOW + 0x00C, 0),
+                        (ADDR_VFE_SHADOW + 0x158, VFE_SHADOW_CTRL_OFF),
+                        (ADDR_VFE_SHADOW + 0x008, orig_s08),
+                        (ADDR_VFE_SHADOW + 0x010, orig_s10),
+                        (ADDR_VFE_SHADOW + 0x024, orig_s24),
+                        (ADDR_VFE_SHADOW + 0x028, orig_s28),
+                    ]
+                )
+            if t240_installed:
+                cleanup_entries.append((TASK240_HOOK_VA, orig_t240_u32))
+            if cleanup_entries:
+                try:
+                    _exec_atomic_table(r, cleanup_entries)
+                    print(
+                        f"  [CLEANUP] Restored VSync @ 0x{VSYNC_HOOK_VA:08x}, Task240 @ 0x{TASK240_HOOK_VA:08x}, "
+                        f"and VFE_SHADOW (idle 0x{VFE_SHADOW_CTRL_OFF:08x}).",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    print(f"  [CLEANUP WARN] Could not restore RAM hooks (camera disconnected?): {exc}", flush=True)
+            try:
+                for off in range(0, len(orig_stub), 2):
+                    _write_u16_both(r, STUB_ADDR + off, struct.unpack_from("<H", orig_stub, off)[0], allowed=None)
+                print("  [CLEANUP] Restored stock postboot5 op80 stub.", flush=True)
+            except Exception:
+                pass
+    finally:
+        r.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="GH5S Phase-1 RAW Video USB Service Mode Probe & Dual-UHS-II Benchmark.")
     sub = ap.add_subparsers(dest="cmd")
@@ -2487,6 +3533,9 @@ def main(argv: list[str] | None = None) -> int:
     sp_bench.add_argument("--modes", default="1,2,3", help="Comma-separated modes: 1=Slot1, 2=Slot2, 3=Dual Ping-Pong")
     sp_bench.add_argument("--engine", choices=("stream", "legacy"), default="stream", help="FS engine: stream=0x060F5E9B RecMov AU writer (default) vs legacy=0x06151B2D")
     sp_bench.add_argument("--cached", action="store_true", help="Use cached 0x06000000 source buffer instead of uncached DMA 0x86000000")
+    sp_bench.add_argument("--src-va", type=lambda s: int(s, 0), default=None, help="Explicit source VA (e.g. 0xC3000000 Pool #1 uncached)")
+    sp_bench.add_argument("--prio", type=lambda s: int(s, 0), default=0, help="μITRON4 chg_pri target during IO (e.g. 0x69 for RecMov Slot 1)")
+    sp_bench.add_argument("--pin-dma", action="store_true", help="Pass [src_va, chunk_bytes] in arg9/arg10 (SDD_Ioctl cmd=4)")
     sp_bench.add_argument("--file", default="YIPENGIO.TMP", help="8.3 temporary filename on SD root (default: YIPENGIO.TMP)")
 
     sp_neon = sub.add_parser("bench-neon", help="Volatile Task-240 Cortex-A7 NEON benchmark of osd_c/bayer_neon_kernel.c")
@@ -2521,6 +3570,19 @@ def main(argv: list[str] | None = None) -> int:
     sp_burst.add_argument("--no-flush", action="store_true", help="Capture to DRAM only (skip Task 240 SD flush)")
     sp_burst.add_argument("--skip-mode-check", action="store_true", help="Skip Movie M 4080x2720 LiveView pre-flight check")
 
+    sp_rec = sub.add_parser("record-raw", help="Palier 2B: continuous asynchronous FHD 12-bit RAW ring-buffer recorder -> .YPR v2 (auto-EOF)")
+    sp_rec.add_argument("--confirm-ram-only", action="store_true", help="Required safety confirmation for volatile RAM hooks")
+    sp_rec.add_argument("--fw-dir", type=Path, default=ROOT.parent / "firmware" / "GH5S_V25_decrypted")
+    sp_rec.add_argument("--file", default="FHDRAW01.YPR", help="8.3 output filename on SD root (default: FHDRAW01.YPR)")
+    sp_rec.add_argument("--slot", type=int, choices=(0, 1, 2), default=0, help="Target SD slot: 0=auto-detect (default), 1=A:\\, 2=B:\\")
+    sp_rec.add_argument("--duration", type=float, default=10.0, help="Recording duration in seconds (0 = unlimited until Ctrl-C or ring full, default: 10.0)")
+    sp_rec.add_argument("--height", type=int, default=0, help="Optional vertical crop height (0=full active e.g. 1080; 800=2.40:1 unlimited @ 44.2 MB/s; 960=2:1)")
+    sp_rec.add_argument("--fps", default="23.976", help="Nominal frame rate metadata (default: 23.976)")
+    sp_rec.add_argument("--cfa-id", type=int, default=1, help="Panasonic CFA pattern ID (default: 1=RGGB)")
+    sp_rec.add_argument("--chunk-mb", type=int, default=8, help="AU flush chunk size in MiB (default: 8)")
+    sp_rec.add_argument("--c7", action="store_true", help="Use uncompressed 12-bit C7 instead of default 12-bit HW CMP (panasonicC6)")
+    sp_rec.add_argument("--skip-mode-check", action="store_true", help="Skip Movie M LiveView pre-flight check")
+
     sub.add_parser("self-test", help="Offline self-test of all Thumb-2 VSync, YPR flush, Dual-SD & NEON caves")
 
     args = ap.parse_args(argv)
@@ -2531,8 +3593,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[OK] Built Dual-SD Task-240 benchmark cave: {len(cave)} bytes @ 0x{BENCH_CAVE_VA:08x}..0x{BENCH_CAVE_VA + len(cave):08x}")
         vsync_cave = build_vsync_capture_cave()
         print(f"[OK] Built VSync VFE capture cave:          {len(vsync_cave)} bytes @ 0x{VSYNC_CAVE_VA:08x}..0x{VSYNC_CAVE_VA + len(vsync_cave):08x}")
+        vsync_ring = build_vsync_ring_cave()
+        print(f"[OK] Built VSync VFE ring producer cave:    {len(vsync_ring)} bytes @ 0x{VSYNC_CAVE_VA:08x}..0x{VSYNC_CAVE_VA + len(vsync_ring):08x}")
         ypr_cave = build_ypr_flush_cave(FN_STOCK_UI_DISPATCH)
         print(f"[OK] Built Task-240 YPR stream flush cave:  {len(ypr_cave)} bytes @ 0x{BENCH_CAVE_VA:08x}..0x{BENCH_CAVE_VA + len(ypr_cave):08x}")
+        rec_cave = build_raw_recorder_cave()
+        print(f"[OK] Built μITRON4 continuous RAW consumer: {len(rec_cave)} bytes @ 0x{BENCH_CAVE_VA:08x}..0x{BENCH_CAVE_VA + len(rec_cave):08x}")
         neon_cave = build_neon_bench_cave()
         print(f"[OK] Built Cortex-A7 NEON benchmark cave:   {len(neon_cave)} bytes @ 0x{BENCH_CAVE_VA:08x}..0x{BENCH_CAVE_VA + len(neon_cave):08x}")
         return 0
@@ -2564,6 +3630,9 @@ def main(argv: list[str] | None = None) -> int:
             engine=args.engine,
             uncached=not args.cached,
             filename=args.file,
+            recmov_prio=args.prio,
+            pin_dma=args.pin_dma,
+            src_va_override=args.src_va,
         )
 
     if cmd == "bench-neon":
@@ -2605,6 +3674,22 @@ def main(argv: list[str] | None = None) -> int:
             no_flush=args.no_flush,
             skip_mode_check=args.skip_mode_check,
             cmp12=args.cmp12,
+        )
+
+    if cmd == "record-raw":
+        if not args.confirm_ram_only:
+            raise SystemExit("Refusing to install volatile VSync / Task-240 / μITRON4 RAM hooks without --confirm-ram-only.")
+        return run_continuous_raw_record(
+            args.fw_dir,
+            filename=args.file,
+            slot=args.slot,
+            duration_s=args.duration,
+            height_override=args.height,
+            fps_str=args.fps,
+            cfa_id=args.cfa_id,
+            chunk_mb=args.chunk_mb,
+            cmp12=not args.c7,
+            skip_mode_check=args.skip_mode_check,
         )
 
     return 1
