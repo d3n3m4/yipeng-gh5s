@@ -762,7 +762,13 @@ def test_modular_lut_and_wifi_suite() -> None:
     # 6. Verify Handheld Super-Resolution engine (.RW2 SensorBorders parser + sub-pixel FFT + 16-bit TIFF)
     try:
         import numpy as np
-        from tools.superres_rw2 import _phase_corr_subpixel, parse_rw2_active_crop, save_linear_tiff16
+        from tools.superres_rw2 import (
+            _phase_corr_subpixel,
+            _sample_bicubic_rgb,
+            _warp_affine_fast_rgb,
+            parse_rw2_active_crop,
+            save_linear_tiff16,
+        )
     except ImportError:
         np = None  # optional companion deps (numpy/Pillow)
 
@@ -799,11 +805,35 @@ def test_modular_lut_and_wifi_suite() -> None:
             assert abs(est_dx - true_dx) < 0.16 and abs(est_dy - true_dy) < 0.16 and conf > 0.2, (
                 f"Sub-pixel phase corr drift: got ({est_dx:.3f}, {est_dy:.3f}) vs ({true_dx}, {true_dy})"
             )
+            # Verify fast PIL 2x-Catmull-Rom + BILINEAR affine warp matches exact 16-tap Catmull-Rom (<0.005 MAE, 0 px shift)
+            sm_h, sm_w = 48, 64
+            gx_r = np.linspace(0.05, 0.95, sm_w, dtype=np.float32)
+            gy_r = np.linspace(0.05, 0.95, sm_h, dtype=np.float32)
+            ramp_rgb = np.stack(
+                [
+                    np.broadcast_to(gx_r[None, :], (sm_h, sm_w)),
+                    np.broadcast_to(gy_r[:, None], (sm_h, sm_w)),
+                    0.5 + 0.3 * np.sin(gx_r[None, :] * 12.0) * np.cos(gy_r[:, None] * 9.0),
+                ],
+                axis=2,
+            ).astype(np.float32)
+            M_t = np.array([[1.001, -0.003, 2.37], [0.002, 0.999, -1.64]], dtype=np.float64)
+            ow_t, oh_t = int(round(sm_w * 1.5)), int(round(sm_h * 1.5))
+            fast_w = _warp_affine_fast_rgb(ramp_rgb, M_t, 1.5, ow_t, oh_t)
+            inv_t = np.float32(1.0 / 1.5)
+            gxt = (np.arange(ow_t, dtype=np.float32) + 0.5) * inv_t - 0.5
+            gyt = (np.arange(oh_t, dtype=np.float32) + 0.5) * inv_t - 0.5
+            xm_t = (M_t[0, 0] * gxt[None, :] + M_t[0, 1] * gyt[:, None] + M_t[0, 2]).astype(np.float32)
+            ym_t = (M_t[1, 0] * gxt[None, :] + M_t[1, 1] * gyt[:, None] + M_t[1, 2]).astype(np.float32)
+            exact_w, _ = _sample_bicubic_rgb(ramp_rgb, ym_t, xm_t)
+            m_in = (xm_t >= 4) & (xm_t < sm_w - 4) & (ym_t >= 4) & (ym_t < sm_h - 4)
+            mae_w = float(np.abs(fast_w[m_in] - exact_w[m_in]).mean())
+            assert mae_w < 0.002, f"Fast PIL warp drift vs exact Catmull-Rom: MAE={mae_w:.5f}"
             tiff_p = Path(td_sr) / "sr.tiff"
             save_linear_tiff16(tiff_p, np.full((16, 24, 3), 0.5, dtype=np.float32), iso=2500, frames=8)
             tb_raw = tiff_p.read_bytes()
             assert b"Panasonic\x00DC-GH5S\x00" in tb_raw and len(tb_raw) > 16 * 24 * 6
-        print("[PASS] superres_rw2 (.RW2 4080/4128/4144 SensorBorders crop + sub-pixel FFT alignment + 16-bit TIFF) verified")
+        print("[PASS] superres_rw2 (.RW2 4080/4128/4144 SensorBorders crop + sub-pixel FFT + fast PIL warp + 16-bit TIFF) verified")
 
 
 def test_webusb_bundle() -> None:
