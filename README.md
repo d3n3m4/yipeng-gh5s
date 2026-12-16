@@ -15,13 +15,13 @@
   &nbsp;·&nbsp;
   <a href="#hardware-qualification-status-gh5s-v25">Qualification</a>
   &nbsp;·&nbsp;
-  <a href="#roadmap--other-lumix-cameras">Roadmap</a>
+  <a href="#roadmap--support-independent-rd">Roadmap &amp; Support</a>
 </p>
 
 **Yi Peng** turns the **Panasonic Lumix DC-GH5S (firmware V2.5)** into a full-sensor multi-aspect cinema and still RAW camera — installable in one click from Chrome/Edge over WebUSB either **temporarily in volatile RAM** (0% flash writes) or **permanently ("Always On")** across battery swaps, with **zero external firmware files, zero `.UPD` SD updates, and zero encryption keys**.
 
 * **[Open 1-Click WebUSB Installer](https://d3n3m4.github.io/yipeng-gh5s/)** *(Chrome, Chromium, Brave, or Edge on macOS, Windows, Linux, or Android USB-OTG)*
-* **Support development:** [Ko-fi](https://ko-fi.com/denema) · [Patreon](https://www.patreon.com/cw/d3n3m4)
+* **100% Free & MIT Open-Source — Support Independent R&D:** **[Ko-fi (one-time coffee)](https://ko-fi.com/denema)** · **[Patreon](https://www.patreon.com/cw/d3n3m4)** — *Hundreds of hours of clean-room ARM / Venus 10 reverse engineering shared with zero paywalls, zero license keys, and zero subscriptions. Voluntary tips directly fund R&D time and test bodies (S5IIX, GH5, G9…).*
 
 ---
 
@@ -175,15 +175,15 @@ python3 tools/persistent_flasher.py --uninstall --confirm-flash
 
 ---
 
-## Roadmap & Other Lumix Cameras
+## Roadmap & Support Independent R&D
 
-Yi Peng is — and will always remain — **100% free and open-source (MIT)**, with zero paywalled features.
+All stable releases of Yi Peng are — and will always remain — **100% free and open-source (MIT)**. Building this took hundreds of hours of clean-room ARM / Venus Engine 10 reverse engineering, live hardware qualification, and offline verification — shared openly with **zero paywalls, zero license keys, and zero subscriptions**.
 
 * **GH5S Internal RAW Video (Active R&D):** Phase-1 tooling is already live in this repository (`tools/raw_video_probe.py` for hardware-validated VFE DMA `4080×2720` 12-bit RAW bursts & Dual-UHS-II `bench-sd`, and `tools/ypr2dng.py` for offline `.YPR`/`.RW2` → 16-bit Bayer **CinemaDNG 1.4** conversion in `NOCMP` 12/14-bit and lossless Panasonic `CMP` v4/v5 for DaVinci Resolve). Phase-2 research is actively exploring continuous internal RAW recording (12-bit / lossless `CMP` v4/v5) to **Dual UHS-II SD** or the camera's free **`1.74 GiB` `Pool #1` DRAM** burst buffer — targeting **`3:2` Open Gate (`4080×2720` / `4128×2752 @ 23.976p`)**, **`16:9` UHD**, and **`2.39:1` scope** crops depending on sustained UHS-II throughput.
 * **Next Planned Body — Panasonic Lumix S5IIX (`Yi Peng OS`):** Bringing Yi Peng OS to the **Lumix S5IIX** is the next personal hardware target once GH5S v5.x / RAW R&D settles.
-* **Supporting Other Lumix Bodies (GH5, GH5 II, G9, BGH1, S5, S1H…):** Every firmware port is tested and qualified on real hardware — nothing is shipped blind without a physical body on the bench. Because I don't own other Lumix models, there are two completely optional ways to help expand support:
+* **Supporting Other Lumix Bodies (GH5, GH5 II, G9, BGH1, S5, S1H…):** Every firmware port is tested and qualified on real hardware — nothing is shipped blind without a physical body on the bench. Because I don't own other Lumix models, there are two ways to help expand support:
   * **Community contributors & testers:** If you own another Lumix body and want to collaborate on firmware analysis, testing, or lending a spare body, feel free to open a GitHub Issue.
-  * **Voluntary support:** If Yi Peng is useful to you and you want to help fund R&D time — and eventually used Lumix bodies to port Yi Peng to — you can optionally chip in on **[Ko-fi](https://ko-fi.com/denema)** or **[Patreon](https://www.patreon.com/cw/d3n3m4)**. Zero obligation, pure open-source sharing.
+  * **Fund R&D & test bodies:** If Yi Peng unlocked your GH5S or saved you from buying a newer camera, a one-time coffee on **[Ko-fi](https://ko-fi.com/denema)** or a monthly pledge on **[Patreon](https://www.patreon.com/cw/d3n3m4)** goes directly toward R&D time and used Lumix bodies to port Yi Peng to.
 
 ---
 

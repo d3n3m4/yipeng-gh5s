@@ -420,6 +420,64 @@
     border: 1px solid var(--border);
     background: var(--bg);
   }
+  .badge.sup {
+    border-color: rgba(184,93,12,.42);
+    background: var(--amber-bg);
+    color: var(--amber);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .badge.sup:hover { background: #f2dfb9; text-decoration: none; }
+  .support-banner {
+    margin-top: 14px;
+    padding: 13px 15px;
+    border-radius: 5px;
+    border: 1px solid rgba(45,106,80,.38);
+    border-left: 3px solid var(--green);
+    background: var(--green-bg);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 13.5px;
+  }
+  .support-banner strong { color: var(--green); }
+  .support-card {
+    border-left: 3px solid var(--amber);
+    background: var(--panel);
+  }
+  .support-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+  }
+  .support-copy { flex: 1 1 420px; font-size: 14px; color: var(--text); }
+  .support-copy p { margin: 0; }
+  .support-copy .sub-note { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  .support-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 5px;
+    font: 600 13px/1.2 var(--sans);
+    text-decoration: none;
+    border: 1px solid var(--border-strong);
+    background: var(--panel-2);
+    color: var(--text);
+    transition: background .12s ease;
+  }
+  .btn-link:hover { background: #ebe5d8; text-decoration: none; }
+  .btn-link.kofi {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #fff;
+  }
+  .btn-link.kofi:hover { background: #9c4d08; border-color: #9c4d08; color: #fff; }
 </style>
 </head>
 <body>
@@ -432,6 +490,7 @@
     <div class="badges">
       <span class="badge safe">Temporary RAM · Always On (postboot3/4)</span>
       <span class="badge ver" id="bundleBadge">Loading bundle…</span>
+      <a class="badge sup" href="#supportCard">100% Free MIT · Support R&amp;D</a>
     </div>
   </header>
 
@@ -624,6 +683,16 @@
     </div>
     <div class="progress-wrap"><div id="progBar" class="progress-bar"></div></div>
     <div id="progLabel" class="progress-label">Ready. Connect your GH5S in USB Service Mode to begin.</div>
+    <div id="installSupport" class="support-banner hidden">
+      <div>
+        <strong>Yi Peng is ready on your GH5S!</strong>
+        Hundreds of hours of independent reverse engineering kept 100% free &amp; open-source — if this unlocked your camera, a one-time coffee helps fund R&amp;D and future bodies (S5IIX, GH5…).
+      </div>
+      <div class="support-btns">
+        <a class="btn-link kofi" href="https://ko-fi.com/denema" target="_blank" rel="noopener">Support on Ko-fi (1-time)</a>
+        <a class="btn-link" href="https://www.patreon.com/cw/d3n3m4" target="_blank" rel="noopener">Patreon</a>
+      </div>
+    </div>
   </section>
 
   <!-- STEP 4 -->
@@ -640,6 +709,21 @@
   <section class="card">
     <h2>Live Activity Log <span class="sub"><a href="#" id="btnClearLog">Clear</a></span></h2>
     <pre id="log"></pre>
+  </section>
+
+  <!-- SUPPORT -->
+  <section class="card support-card" id="supportCard">
+    <h2>100% Free &amp; Open-Source (MIT) <span class="sub">Support Independent Firmware R&amp;D</span></h2>
+    <div class="support-row">
+      <div class="support-copy">
+        <p><strong>Yi Peng</strong> represents hundreds of hours of clean-room ARM &amp; Venus Engine 10 reverse engineering — shared <strong>100% free &amp; MIT open-source</strong>, with <strong>zero paywalls, zero license keys, and zero subscriptions</strong>.</p>
+        <p class="sub-note">If Yi Peng gave your GH5S a second life, a one-time coffee on Ko-fi or a Patreon pledge directly funds ongoing R&amp;D (internal 12-bit RAW) and test hardware for future Lumix bodies (S5IIX, GH5, G9…).</p>
+      </div>
+      <div class="support-btns">
+        <a class="btn-link kofi" href="https://ko-fi.com/denema" target="_blank" rel="noopener">Buy a Coffee on Ko-fi</a>
+        <a class="btn-link" href="https://www.patreon.com/cw/d3n3m4" target="_blank" rel="noopener">Join on Patreon</a>
+      </div>
+    </div>
   </section>
 
   <footer>
@@ -1797,6 +1881,7 @@
       ? `Restored 100% stock V2.5 in RAM (${totalSec}s).`
       : `Yi Peng installed & verified 100% in RAM (${totalSec}s)! Unplug USB & press Fn4.`
     );
+    if (!isRestore) $("installSupport").classList.remove("hidden");
     log(
       `VERIFIED 100% (${hooks.length}/${hooks.length} hooks cached==uncached, ` +
       `${verifyPassive.length}/${verifyPassive.length} passive DRAM halfwords) in ${totalSec}s!`,
@@ -1999,6 +2084,7 @@
         $("ackFlash").checked = false;
         const dt = ((performance.now() - tStart) / 1000).toFixed(1);
         setProgress(100, `Always On installed & verified 100% (${dt}s)! Unplug USB, pull battery 5 s (or power cycle) to activate.`);
+        $("installSupport").classList.remove("hidden");
         log(
           `ALWAYS-ON INSTALL VERIFIED 100% in ${dt}s! Unplug USB and power-cycle (pull battery 5 s) — Yi Peng now persists across battery swaps.`,
           "log-ok"
