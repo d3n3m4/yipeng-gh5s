@@ -172,7 +172,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     feat.add_argument("--fixed-3x2", action="store_true", help="Use fixed 3:2 (3744x2496) instead of Aspect Ratio menu switching")
     feat.add_argument("--no-video-menu-aspect", action="store_true", help="Do not add Aspect Ratio directly into the Motion Picture menu tab")
     feat.add_argument("--enable-1x1", action="store_true", help="Enable 1:1 Square (2496x2496) when Aspect Ratio == 1:1")
-    feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.2%% of 4096x2778 (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
+    feat.add_argument("--enable-open-gate", "--enable-full-og", dest="enable_open_gate", action="store_true", help="Map Aspect Ratio == 16:9 to Open Gate, 99.3%% of 4096x2778 (4080x2768 -> 3680x2496, 10-bit 4:2:2); requires --aspect-modes")
     feat.add_argument("--wide-open-gate", action="store_true", help="Wide 3:2 Open Gate: 4080x2720 -> 3744x2496 3:2 10-bit 4:2:2 video (LDC-safe margin; + 4128x2752 11.36 MP 3:2 RAW when paired with --photo-full-raw)")
     feat.add_argument("--photo-3x2-og", action="store_true", help="Also override Still Photo 3:2 slot (3840x2560) to Full-Width 3:2 Open Gate RAW (4128x2752, 11.36 MP)")
     feat.add_argument("--allow-2997p", action="store_true", help="[Experimental] Enable 3744x2496 on 29.97p (exceeds H.264 L5.1)")
@@ -185,7 +185,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         choices=tuple(PHOTO_FULL_RAW_PROFILES.keys()),
         metavar="RES",
-        help="Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP, HW-verified]; optional: 4080x2760, 4000x2760, 4016x2760)",
+        help="Override 4:3 Still Photo RAW to Full Sensor (default: 4080x2768 [11.29 MP, HW-verified]; optional: 4128x2752 [3:2 OG], 4144x2768 [max bus], 4080x2760, 4000x2760, 4016x2760)",
     )
     feat.add_argument(
         "--film-sim",
@@ -204,7 +204,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     feat.add_argument(
         "--osd-cinema",
         action="store_true",
-        help="Yi Peng OS v5.0: 5-Tab 36-Control Cinema Menu (EN/FR/ES/DE/IT) + 1-Press High-Res Burst + Live ISP Organic Bypass + YUV Scopes + 15 Guides + SD .YP3/CFG (clean HDMI)",
+        help="Yi Peng OS v5.0: 5-Tab 38-Control Cinema Menu (EN/FR/ES/DE/IT) + Autonomous FHD 12-bit RAW Video (.YPR) + 1-Press High-Res Burst + Live ISP Organic Bypass + YUV Scopes + 18 Guides + SD .YP3/CFG (clean HDMI)",
     )
     feat.add_argument(
         "--osd-lang",

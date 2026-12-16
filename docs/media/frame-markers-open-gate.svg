@@ -1,11 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 820 373" aria-label="Delivery crops inside the GH5S Open Gate frame, to scale">
-  <rect width="820" height="373" fill="#20272a"/>
-  <rect x="40" y="40" width="320" height="217.0" fill="#5c411d" stroke="#ffc969" stroke-width="4" paint-order="stroke fill"/>
-  <line x1="40.0" y1="58.5" x2="360.0" y2="58.5" stroke="#ffffff" stroke-width="2.5"/><line x1="40.0" y1="238.5" x2="360.0" y2="238.5" stroke="#ffffff" stroke-width="2.5"/>
-  <line x1="40.0" y1="81.6" x2="360.0" y2="81.6" stroke="#c2c9ca" stroke-width="2" stroke-dasharray="7 4"/><line x1="40.0" y1="215.5" x2="360.0" y2="215.5" stroke="#c2c9ca" stroke-width="2" stroke-dasharray="7 4"/>
-  <line x1="40.0" y1="41.9" x2="360.0" y2="41.9" stroke="#f1e3b8" stroke-width="1.5" stroke-dasharray="3 3"/><line x1="40.0" y1="255.2" x2="360.0" y2="255.2" stroke="#f1e3b8" stroke-width="1.5" stroke-dasharray="3 3"/>
-  <rect x="460" y="40" width="320" height="217.0" fill="#5c411d" stroke="#ffc969" stroke-width="4" paint-order="stroke fill"/>
-  <line x1="533.2" y1="40.0" x2="533.2" y2="257.0" stroke="#2abcec" stroke-width="2.5"/><line x1="706.8" y1="40.0" x2="706.8" y2="257.0" stroke="#2abcec" stroke-width="2.5"/>
-  <line x1="559.0" y1="40.0" x2="559.0" y2="257.0" stroke="#75d7cf" stroke-width="2" stroke-dasharray="7 4"/><line x1="681.1" y1="40.0" x2="681.1" y2="257.0" stroke="#75d7cf" stroke-width="2" stroke-dasharray="7 4"/>
-  <g font-family="sans-serif" font-size="17"><text x="40" y="26" fill="#c2c9ca">Widescreen cuts</text><text x="460" y="26" fill="#c2c9ca">Vertical cuts</text><text x="40" y="287.04347826086956" fill="#ffc969">Open Gate · 3680 × 2496 · 1.47:1</text><text x="40" y="309.04347826086956" fill="#f1e3b8">3:2 · −1.7 % height</text><text x="40" y="331.04347826086956" fill="#ffffff">16:9 · −17 % height</text><text x="40" y="353.04347826086956" fill="#c2c9ca">2.39:1 · −38 % height</text><text x="460" y="287.04347826086956" fill="#ffc969">Open Gate · 3680 × 2496 · 1.47:1</text><text x="460" y="309.04347826086956" fill="#2abcec">4:5 · −46 % width</text><text x="460" y="331.04347826086956" fill="#75d7cf">9:16 · −62 % width</text></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="446" viewBox="0 0 1160 446" role="img"
+  aria-label="Delivery crop guides inside the GH5S Open Gate 3680x2496 frame: Widescreen 16:9, 2.39:1, XPan 65:24 and Vertical 4:5, 9:16">
+  <rect width="1160" height="446" fill="#f3efe6" rx="6"/>
+
+  <!-- Editorial Header -->
+  <text x="56" y="44" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="21" fill="#1c1b18" font-weight="700" letter-spacing="-0.3">Shoot Once in Open Gate — Deliver Any Aspect Ratio</text>
+  <text x="56" y="67" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="13" fill="#666259">On-camera LCD/EVF Cinema Guides (18 overlays in Photo &amp; Video · clean HDMI output) inside the 3680 × 2496 Open Gate canvas</text>
+  <line x1="56" y1="84" x2="1104" y2="84" stroke="#d8d2c5" stroke-width="1"/>
+
+  <!-- ================= LEFT PANEL: WIDESCREEN CROPS ================= -->
+  <text x="56.0" y="110" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.5" fill="#b85d0c" font-weight="600" letter-spacing="0.8">WIDESCREEN &amp; CINEMA DELIVERY</text>
+  <text x="410.0" y="110" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.5" fill="#666259">1.47:1 canvas</text>
+
+  <!-- Open Gate full frame -->
+  <rect x="56.0" y="136.0" width="354.0" height="240.1" fill="#f8d386" stroke="#b85d0c" stroke-width="2.2"/>
+  <!-- Subtle light core inside 16:9 -->
+  <rect x="57.0" y="156.5" width="352.0" height="199.1" fill="#fdf6e7" fill-opacity="0.52"/>
+
+  <!-- 16:9 lines -->
+  <line x1="56.0" y1="156.5" x2="410.0" y2="156.5" stroke="#1c1b18" stroke-width="2"/>
+  <line x1="56.0" y1="355.6" x2="410.0" y2="355.6" stroke="#1c1b18" stroke-width="2"/>
+
+  <!-- 2.39:1 Scope lines -->
+  <line x1="56.0" y1="182.0" x2="410.0" y2="182.0" stroke="#b85d0c" stroke-width="1.8" stroke-dasharray="7 4"/>
+  <line x1="56.0" y1="330.1" x2="410.0" y2="330.1" stroke="#b85d0c" stroke-width="1.8" stroke-dasharray="7 4"/>
+
+  <!-- XPan 65:24 lines -->
+  <line x1="56.0" y1="190.7" x2="410.0" y2="190.7" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <line x1="56.0" y1="321.4" x2="410.0" y2="321.4" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="3 3"/>
+
+  <!-- Clean right-side margin callouts for Left Panel -->
+  <line x1="414.0" y1="138.0" x2="422.0" y2="138.0" stroke="#b85d0c" stroke-width="1"/>
+  <text x="426.0" y="142.0" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#b85d0c" font-weight="700">Open Gate</text>
+  <text x="426.0" y="156.0" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">1.47:1 · 100%</text>
+
+  <line x1="414.0" y1="156.5" x2="422.0" y2="170.5" stroke="#1c1b18" stroke-width="1"/>
+  <text x="426.0" y="173.5" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#1c1b18" font-weight="700">16:9 UHD</text>
+  <text x="426.0" y="187.5" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">−17% height</text>
+
+  <line x1="414.0" y1="182.0" x2="422.0" y2="210.0" stroke="#b85d0c" stroke-width="1"/>
+  <text x="426.0" y="213.0" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#b85d0c" font-weight="700">2.39:1 Scope</text>
+  <text x="426.0" y="227.0" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">−38% height</text>
+
+  <line x1="414.0" y1="321.4" x2="422.0" y2="341.4" stroke="#7c3aed" stroke-width="1"/>
+  <text x="426.0" y="344.4" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#7c3aed" font-weight="700">XPan 65:24</text>
+  <text x="426.0" y="358.4" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">−45% height</text>
+
+  <!-- ================= RIGHT PANEL: VERTICAL / SOCIAL CROPS ================= -->
+  <text x="602.0" y="110" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.5" fill="#0f766e" font-weight="600" letter-spacing="0.8">VERTICAL &amp; SOCIAL DELIVERY</text>
+  <text x="956.0" y="110" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.5" fill="#666259">full 2496 px height</text>
+
+  <!-- Open Gate full frame -->
+  <rect x="602.0" y="136.0" width="354.0" height="240.1" fill="#f8d386" stroke="#b85d0c" stroke-width="2.2"/>
+  <!-- Subtle highlight inside 4:5 -->
+  <rect x="683.0" y="137.0" width="192.1" height="238.1" fill="#fdf6e7" fill-opacity="0.52"/>
+
+  <!-- 4:5 Portrait lines -->
+  <line x1="683.0" y1="136.0" x2="683.0" y2="376.1" stroke="#0f766e" stroke-width="2"/>
+  <line x1="875.0" y1="136.0" x2="875.0" y2="376.1" stroke="#0f766e" stroke-width="2"/>
+
+  <!-- 9:16 Vertical lines -->
+  <line x1="711.5" y1="136.0" x2="711.5" y2="376.1" stroke="#0369a1" stroke-width="1.8" stroke-dasharray="7 4"/>
+  <line x1="846.5" y1="136.0" x2="846.5" y2="376.1" stroke="#0369a1" stroke-width="1.8" stroke-dasharray="7 4"/>
+
+  <!-- Clean in-frame vertical badges -->
+  <text x="779.0" y="250.1" text-anchor="middle" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="13.5" fill="#0369a1" font-weight="700">9:16</text>
+  <text x="779.0" y="267.1" text-anchor="middle" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.5" fill="#666259">1404 × 2496</text>
+
+  <!-- Right-side legend for Vertical panel -->
+  <line x1="972.0" y1="162.0" x2="990.0" y2="162.0" stroke="#b85d0c" stroke-width="2.2"/>
+  <text x="998.0" y="166.0" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#b85d0c" font-weight="700">Open Gate</text>
+  <text x="998.0" y="180.0" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">3680 × 2496</text>
+
+  <line x1="972.0" y1="228.0" x2="990.0" y2="228.0" stroke="#0f766e" stroke-width="2"/>
+  <text x="998.0" y="232.0" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#0f766e" font-weight="700">4:5 Portrait</text>
+  <text x="998.0" y="246.0" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">−46% width</text>
+
+  <line x1="972.0" y1="294.0" x2="990.0" y2="294.0" stroke="#0369a1" stroke-width="1.8" stroke-dasharray="6 3"/>
+  <text x="998.0" y="298.0" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="12" fill="#0369a1" font-weight="700">9:16 Vertical</text>
+  <text x="998.0" y="312.0" font-family="'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" font-size="10.2" fill="#666259">−62% width</text>
+
+  <!-- Footer note summarizing additional guides -->
+  <line x1="56" y1="402" x2="1104" y2="402" stroke="#d8d2c5" stroke-width="1"/>
+  <text x="56" y="424" font-family="'Noto Sans', 'Liberation Sans', -apple-system, sans-serif" font-size="11.8" fill="#666259">Also included in <tspan fill="#1c1b18" font-weight="600">3. ASSIST → Cinema Guides</tspan>: 1.85:1 Flat · Dual 2.39 + 9:16 · M43 Overscan (3:2 / 4:3 / 16:9) · Anamorphic Desqueeze (2.0× / 1.5× / 1.33× → 2.39) · Golden Phi · 3×3</text>
 </svg>

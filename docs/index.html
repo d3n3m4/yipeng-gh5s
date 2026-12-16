@@ -37,18 +37,22 @@
 </script>
 <style>
   :root {
-    --bg: #0d0e10;
-    --panel: #15161a;
-    --panel-2: #1b1d23;
-    --border: #2a2d36;
-    --text: #e8eaef;
-    --muted: #9aa0ad;
-    --amber: #f5a623;
-    --green: #2ecc71;
-    --cyan: #2abcec;
-    --rose: #ec4e72;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    --bg: #f3efe6;
+    --panel: #fbf9f4;
+    --panel-2: #f4f0e7;
+    --border: #d8d2c5;
+    --border-strong: #b8b09e;
+    --text: #1c1b18;
+    --muted: #666259;
+    --amber: #b85d0c;
+    --amber-bg: #f7ecd7;
+    --green: #2d6a50;
+    --green-bg: #e3f0e9;
+    --cyan: #1f5c78;
+    --rose: #a63437;
+    --rose-bg: #f8e8e7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --sans: "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   }
   * { box-sizing: border-box; }
   body {
@@ -60,23 +64,33 @@
   }
   a { color: var(--cyan); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 18px 64px; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.9em;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--text);
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 32px 20px 64px; }
 
   header {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-end;
-    gap: 12px;
+    gap: 14px;
     padding-bottom: 18px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 2px solid var(--text);
     margin-bottom: 22px;
   }
   .brand h1 {
     margin: 0;
-    font-size: 26px;
-    letter-spacing: -0.02em;
+    font-size: 27px;
+    letter-spacing: -0.025em;
     font-weight: 700;
+    color: var(--text);
   }
   .brand h1 span { color: var(--amber); }
   .brand p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
@@ -86,123 +100,131 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     padding: 6px 9px;
-    border-radius: 6px;
+    border-radius: 4px;
     border: 1px solid var(--border);
     background: var(--panel);
     color: var(--muted);
   }
-  .badge.safe { border-color: rgba(46,204,113,.45); color: var(--green); }
-  .badge.ver { border-color: rgba(245,166,35,.45); color: var(--amber); }
+  .badge.safe { border-color: rgba(45,106,80,.38); background: var(--green-bg); color: var(--green); }
+  .badge.ver { border-color: rgba(184,93,12,.38); background: var(--amber-bg); color: var(--amber); }
 
   .banner {
     padding: 13px 16px;
-    border-radius: 10px;
+    border-radius: 5px;
     border: 1px solid var(--border);
+    border-left: 3px solid var(--border-strong);
     background: var(--panel);
     margin-bottom: 18px;
     font-size: 14px;
+    color: var(--text);
   }
-  .banner.warn { border-color: rgba(236,78,114,.55); background: rgba(236,78,114,.09); }
-  .banner.info { border-color: rgba(42,188,236,.45); background: rgba(42,188,236,.07); }
-  .banner strong { color: #fff; }
+  .banner.warn { border-color: rgba(166,52,55,.3); border-left-color: var(--rose); background: var(--rose-bg); }
+  .banner.info { border-color: var(--border); border-left-color: var(--amber); background: var(--panel); }
+  .banner strong { color: var(--text); }
   .hidden { display: none !important; }
 
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px 20px;
+    border-radius: 6px;
+    padding: 20px 22px;
     margin-bottom: 16px;
   }
   .card h2 {
-    margin: 0 0 12px;
-    font-size: 14px;
+    margin: 0 0 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
     font-family: var(--mono);
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.07em;
     color: var(--amber);
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
   }
-  .card h2 .sub { color: var(--muted); font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .card h2 .sub { color: var(--muted); font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 
   .steps { margin: 0; padding-left: 20px; color: var(--text); }
-  .steps li { margin: 5px 0; }
+  .steps li { margin: 6px 0; }
   .kbd {
     display: inline-block;
     font: 600 12px/1.2 var(--mono);
     padding: 2px 6px;
-    border-radius: 4px;
+    border-radius: 3px;
     background: var(--panel-2);
-    border: 1px solid var(--border);
-    color: #fff;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
   }
-  details { margin-top: 10px; }
+  details { margin-top: 12px; }
   summary {
     cursor: pointer;
     color: var(--muted);
     font-size: 13px;
+    font-weight: 600;
     user-select: none;
   }
   summary:hover { color: var(--text); }
   .os-note {
     margin-top: 8px;
-    padding: 10px 12px;
+    padding: 11px 13px;
     background: var(--panel-2);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
     font-size: 13px;
     color: var(--muted);
   }
-  .os-note code { font-family: var(--mono); color: var(--text); font-size: 12px; }
+  .os-note strong { color: var(--text); }
+  .os-note code { font-family: var(--mono); color: var(--text); font-size: 12px; background: var(--panel); }
 
   .conn-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    margin-top: 14px;
+    gap: 10px;
+    margin-top: 16px;
   }
   .status-pill {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
-    border-radius: 8px;
+    padding: 9px 12px;
+    border-radius: 5px;
     background: var(--panel-2);
     border: 1px solid var(--border);
-    font: 500 13px/1.2 var(--mono);
+    font: 500 12.5px/1.2 var(--mono);
     color: var(--muted);
   }
   .dot {
-    width: 9px; height: 9px; border-radius: 50%;
-    background: #555a66;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #9a9488;
     flex: none;
   }
-  .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(46,204,113,.6); }
-  .dot.busy { background: var(--amber); box-shadow: 0 0 8px rgba(245,166,35,.6); }
-  .dot.err { background: var(--rose); box-shadow: 0 0 8px rgba(236,78,114,.6); }
+  .dot.ok { background: var(--green); }
+  .dot.busy { background: var(--amber); }
+  .dot.err { background: var(--rose); }
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
     gap: 10px;
   }
   .opt {
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 11px 12px;
-    border-radius: 9px;
+    padding: 11px 13px;
+    border-radius: 5px;
     border: 1px solid var(--border);
     background: var(--panel-2);
     cursor: pointer;
-    transition: border-color .15s;
+    transition: border-color .15s, background .15s;
   }
-  .opt:hover { border-color: #414654; }
+  .opt:hover { border-color: var(--border-strong); background: #efeae0; }
   .opt input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
-  .opt .title { font-weight: 600; font-size: 14px; display: block; color: #fff; }
-  .opt .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 2px; }
+  .opt .title { font-weight: 600; font-size: 14px; display: block; color: var(--text); }
+  .opt .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 3px; line-height: 1.45; }
   .opt.disabled { opacity: 0.45; cursor: not-allowed; }
   .mode-grid {
     display: grid;
@@ -214,35 +236,36 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 12px 14px;
-    border-radius: 10px;
+    padding: 13px 14px;
+    border-radius: 5px;
     border: 1px solid var(--border);
     background: var(--panel-2);
     cursor: pointer;
     transition: border-color .15s, background .15s;
   }
-  .mode-card:hover { border-color: #4a5060; }
-  .mode-card.active { border-color: var(--amber); background: rgba(245,166,35,.07); }
+  .mode-card:hover { border-color: var(--border-strong); }
+  .mode-card.active { border-color: var(--amber); background: var(--amber-bg); }
   .mode-card input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
-  .mode-card .title { font-weight: 600; font-size: 14px; display: block; color: #fff; }
+  .mode-card .title { font-weight: 600; font-size: 14px; display: block; color: var(--text); }
   .mode-card .tag {
     display: inline-block;
     font: 600 10px/1 var(--mono);
     text-transform: uppercase;
     padding: 3px 6px;
-    border-radius: 4px;
+    border-radius: 3px;
     margin-left: 6px;
     vertical-align: middle;
   }
-  .mode-card .tag.rec { background: rgba(46,204,113,.16); color: var(--green); border: 1px solid rgba(46,204,113,.4); }
-  .mode-card .tag.adv { background: rgba(245,166,35,.15); color: var(--amber); border: 1px solid rgba(245,166,35,.4); }
-  .mode-card .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 3px; }
+  .mode-card .tag.rec { background: var(--green-bg); color: var(--green); border: 1px solid rgba(45,106,80,.35); }
+  .mode-card .tag.adv { background: #f3dec0; color: var(--amber); border: 1px solid rgba(184,93,12,.38); }
+  .mode-card .desc { font-size: 12.5px; color: var(--muted); display: block; margin-top: 4px; }
   .flash-guard {
     padding: 11px 13px;
-    border-radius: 9px;
-    border: 1px solid rgba(245,166,35,.45);
-    background: rgba(245,166,35,.07);
-    margin-bottom: 12px;
+    border-radius: 5px;
+    border: 1px solid rgba(184,93,12,.4);
+    border-left: 3px solid var(--amber);
+    background: var(--amber-bg);
+    margin-bottom: 14px;
     font-size: 13px;
   }
   .flash-guard label { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; color: var(--text); }
@@ -252,17 +275,17 @@
     display: flex;
     flex-wrap: wrap;
     gap: 14px;
-    margin-top: 12px;
-    padding-top: 12px;
+    margin-top: 14px;
+    padding-top: 14px;
     border-top: 1px solid var(--border);
   }
   .field { display: flex; flex-direction: column; gap: 5px; min-width: 210px; flex: 1; }
-  .field label { font: 600 12px/1 var(--mono); color: var(--muted); text-transform: uppercase; }
+  .field label { font: 600 11.5px/1 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   select {
-    background: var(--panel-2);
+    background: var(--panel);
     color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
     padding: 9px 11px;
     font: 14px var(--sans);
   }
@@ -275,48 +298,48 @@
   }
   button {
     font: 600 14px/1 var(--sans);
-    padding: 12px 18px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
-    background: var(--panel-2);
+    padding: 11px 17px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
     color: var(--text);
     cursor: pointer;
     transition: transform .06s, background .15s, border-color .15s;
   }
-  button:hover:not(:disabled) { border-color: #555c6e; background: #23262f; }
+  button:hover:not(:disabled) { border-color: var(--text); background: var(--panel-2); }
   button:active:not(:disabled) { transform: translateY(1px); }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
   button.primary {
     background: var(--amber);
     border-color: var(--amber);
-    color: #111;
+    color: #fff;
   }
-  button.primary:hover:not(:disabled) { background: #ffba42; border-color: #ffba42; }
+  button.primary:hover:not(:disabled) { background: #9d4e08; border-color: #9d4e08; }
   button.connect {
-    background: rgba(42,188,236,.15);
-    border-color: rgba(42,188,236,.55);
-    color: #dff6ff;
+    background: var(--text);
+    border-color: var(--text);
+    color: #fbf9f4;
   }
-  button.connect:hover:not(:disabled) { background: rgba(42,188,236,.25); }
+  button.connect:hover:not(:disabled) { background: #33312c; border-color: #33312c; }
   button.danger {
-    background: rgba(236,78,114,.12);
-    border-color: rgba(236,78,114,.45);
-    color: #ffd5df;
+    background: var(--rose-bg);
+    border-color: rgba(166,52,55,.45);
+    color: var(--rose);
   }
-  button.danger:hover:not(:disabled) { background: rgba(236,78,114,.22); }
+  button.danger:hover:not(:disabled) { background: #f2dad8; border-color: var(--rose); }
 
   .progress-wrap {
     margin-top: 14px;
-    height: 8px;
-    border-radius: 99px;
-    background: var(--panel-2);
+    height: 7px;
+    border-radius: 4px;
+    background: #e7e1d4;
     border: 1px solid var(--border);
     overflow: hidden;
   }
   .progress-bar {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, var(--amber), var(--green));
+    background: var(--amber);
     transition: width .12s linear;
   }
   .progress-label {
@@ -335,29 +358,29 @@
   .stat {
     background: var(--panel-2);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 5px;
     padding: 9px 11px;
   }
-  .stat .k { font: 600 11px/1 var(--mono); color: var(--muted); text-transform: uppercase; }
-  .stat .v { font: 600 13.5px/1.3 var(--mono); color: #fff; margin-top: 4px; word-break: break-word; }
+  .stat .k { font: 600 10.5px/1 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font: 600 13.5px/1.3 var(--mono); color: var(--text); margin-top: 4px; word-break: break-word; }
 
   #log {
     margin: 0;
-    padding: 12px 14px;
-    background: #090a0c;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    font: 12px/1.5 var(--mono);
-    color: #c8ceda;
+    padding: 13px 15px;
+    background: #1c1b18;
+    border: 1px solid #1c1b18;
+    border-radius: 5px;
+    font: 12px/1.55 var(--mono);
+    color: #e6e2d8;
     max-height: 280px;
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .log-ok { color: var(--green); }
-  .log-warn { color: var(--amber); }
-  .log-err { color: var(--rose); }
-  .log-dim { color: var(--muted); }
+  .log-ok { color: #7fd4a8; }
+  .log-warn { color: #f5b95b; }
+  .log-err { color: #f28b8e; }
+  .log-dim { color: #9a9488; }
 
   footer {
     margin-top: 26px;
@@ -370,7 +393,33 @@
     justify-content: space-between;
     gap: 10px;
   }
-.opt .markers{display:block;width:100%;max-width:440px;height:auto;margin-top:8px;border-radius:6px}
+  .visuals-panel {
+    margin-top: 16px;
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+  }
+  .visuals-panel summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    user-select: none;
+  }
+  .visuals-panel summary:hover { color: var(--text); }
+  .visuals-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .visuals-stack img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
 </style>
 </head>
 <body>
@@ -444,22 +493,22 @@
       <label class="opt" id="wrapOpenGate">
         <input type="checkbox" id="optOpenGate" checked>
         <span>
-          <span class="title">Open Gate 99.2% Sensor (16:9 slot)</span>
+          <span class="title">Open Gate 99.3% Sensor (16:9 slot)</span>
           <span class="desc">Full 4080×2768 multi-aspect sensor → 3680×2496 10-bit 4:2:2 (1.474:1)</span>
         </span>
       </label>
       <label class="opt" id="wrapWideOg">
         <input type="checkbox" id="optWideOg">
         <span>
-          <span class="title">Full-Width 3:2 Open Gate (4128×2752)</span>
-          <span class="desc">Unlock lateral IMX294 columns → exact 3:2 3744×2496 10-bit video &amp; 4128×2752 (11.36 MP) 14-bit .RW2</span>
+          <span class="title">Wide 3:2 Open Gate (4080×2720 / 4128×2752)</span>
+          <span class="desc">Exact 3:2 Open Gate: LDC-safe 4080×2720 → 3744×2496 10-bit video &amp; 4128×2752 (11.36 MP) 14-bit .RW2</span>
         </span>
       </label>
       <label class="opt">
         <input type="checkbox" id="optOsd" checked>
         <span>
-          <span class="title">Yi Peng Cinema OS v5.0 (Fn4)</span>
-          <span class="desc">37 live controls across 5 scrollable tabs: Live Codec/Quality (ALL-I ↔ LongG &amp; RAW/JPG), 1-Press Discrete High-Res RAW Burst, Live ISP Detail Bypass, YUV False Color (V-Log L &amp; Rec.709), 60fps Luma Waveform, Live White Balance, 18 Cinema / OG / M43 Overscan Guides (Photo+Video, clean shutdown), Live [DISP] Spotlight Help, Clean 86% SET Preview.<img class="markers" src="media/frame-markers-open-gate.svg" alt="Delivery crops inside the Open Gate frame, to scale" width="820" height="373"></span>
+          <span class="title">Yi Peng Cinema OS v5.0 (Fn4 / Q.MENU)</span>
+          <span class="desc">38 live controls across 5 scrollable tabs + ★ Favorites: Autonomous FHD 12-bit RAW Video (1080p &amp; centered 800p 2.40 Scope .YPR to exFAT SD), Live Codec/Quality (ALL-I ↔ LongG &amp; RAW/JPG), 1-Press High-Res RAW Burst, Live ISP Detail Bypass, YUV False Color (V-Log L &amp; Rec.709), 60 fps Luma Waveform, Live WB, 18 Cinema / OG / M43 Guides, [DISP] Spotlight Help &amp; 86% Naked SET Preview</span>
         </span>
       </label>
       <label class="opt" id="wrap1x1">
@@ -527,6 +576,14 @@
         </select>
       </div>
     </div>
+
+    <details class="visuals-panel" open>
+      <summary>Sensor Coverage &amp; Open Gate Framing Guides (IMX294CJK)</summary>
+      <div class="visuals-stack">
+        <img src="media/sensor-open-gate.svg" alt="What Yi Peng unlocks on the GH5S multi-aspect Sony IMX294CJK sensor" width="1160" height="788">
+        <img src="media/frame-markers-open-gate.svg" alt="Delivery crop guides inside the GH5S Open Gate frame" width="1160" height="446">
+      </div>
+    </details>
   </section>
 
   <!-- STEP 3 -->
@@ -575,7 +632,7 @@
     <ol class="steps">
       <li>Unplug USB and turn the physical <strong>Mode Dial</strong> to <strong>Creative Video (<span class="kbd">🎥M</span>)</strong>. <em>(Pressing Record from Photo modes <span class="kbd">P/A/S/M</span> starts stock 16:9 video instead of Open Gate.)</em></li>
       <li>In Panasonic's <strong>Motion Picture → Rec Quality</strong> menu, select a <strong>10-bit 4:2:2 4K Anamorphic (<span class="kbd">4K/A</span>)</strong> mode at <strong>23.98p</strong>, <strong>24.00p</strong>, or <strong>25.00p</strong> (<code>MOV</code> or <code>MP4 LPCM</code>). Standard 4K 16:9, C4K, FHD, 8-bit 50/60p, and 29.97p stay stock for H.264 L5.1 safety.</li>
-      <li>Press <span class="kbd">Fn4</span> (Delete / Trash) in LiveView to open <strong>Yi Peng Cinema OS</strong> → <strong>1. SENSOR → Sensor Format</strong> to switch live between <strong>Open Gate</strong> (<code>16:9</code> slot), <strong>3:2 MFT</strong>, <strong>4:3 Ana</strong>, and <strong>1:1</strong>, or <strong>3. ASSIST → Cinema Guides</strong> for framing overlays.</li>
+      <li>Press <span class="kbd">Fn4</span> (Delete / Trash) or <span class="kbd">Q.MENU</span> in LiveView to open <strong>Yi Peng Cinema OS</strong> → <strong>1. SENSOR → Sensor Format</strong> to switch live between <strong>3:2 OG</strong> / <strong>Open Gate</strong> (<code>16:9</code> slot), <strong>3:2 MFT</strong>, <strong>4:3 Ana</strong>, and <strong>1:1</strong>, hold <span class="kbd">SET</span> to pin favorites to <strong>★</strong>, or open <strong>3. ASSIST → Cinema Guides</strong> for framing overlays.</li>
     </ol>
   </section>
 
@@ -2052,7 +2109,12 @@
   });
 
   for (const id of ["modeRam", "modePerm", "ackFlash", "optAspect", "optOpenGate", "optWideOg", "opt1x1", "optPhotoRaw", "optLpcm", "optGh7", "optFilmSim", "optOrganic", "optOsd", "selSd", "selLang"]) {
-    $(id).addEventListener("change", refreshButtons);
+    $(id).addEventListener("change", () => {
+      if (id === "optWideOg" && $("optWideOg").checked && $("optAspect").checked) {
+        $("optOpenGate").checked = true;
+      }
+      refreshButtons();
+    });
   }
 
   if ("usb" in navigator) {
