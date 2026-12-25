@@ -21,13 +21,13 @@ SECTIONS
         *(.data*)
     } > CAVE
 
-    .bss (NOLOAD) : ALIGN(4) {
-        *(.bss*)
-        *(COMMON)
-    } > CAVE
-
     .pb4_rodata 0x06ACA800 : ALIGN(4) {
         KEEP(*(.pb4_rodata*))
+    } > PB4DATA
+
+    .bss (NOLOAD) : ALIGN(16) {
+        *(.bss*)
+        *(COMMON)
     } > PB4DATA
 
     /DISCARD/ : {

@@ -46,9 +46,9 @@
 
 #define NUM_TABS   6u
 #define TAB_FAV    5u
-#define NUM_ITEMS  38u
+#define NUM_ITEMS  39u
 
-/* Item indices across the 5 scrollable Cinema tabs (8 + 8 + 8 + 6 + 7 = 37 controls) */
+/* Item indices across the 5 Cinema tabs (9 + 8 + 8 + 6 + 8 = 39 controls) */
 enum {
     /* Tab 0: 1. SENSOR (0..5) */
     ITEM_SENSOR_FMT  = 0,
@@ -98,7 +98,8 @@ enum {
     ITEM_ISP_ORGANIC = 34,
     ITEM_HIRES_BURST = 35,
     ITEM_REC_CODEC   = 36,
-    ITEM_RAW_VIDEO   = 37
+    ITEM_RAW_VIDEO   = 37,
+    ITEM_EVF_HUD     = 38
 };
 
 typedef struct {
@@ -180,7 +181,11 @@ typedef struct {
     ItemText items[NUM_ITEMS];
 } UiStrings;
 
-static const UiStrings UI_LANGS[NUM_LANGS] = {
+#ifndef OSD_PB4_RODATA
+#define OSD_PB4_RODATA __attribute__((section(".pb4_rodata")))
+#endif
+
+static const UiStrings UI_LANGS[NUM_LANGS] OSD_PB4_RODATA = {
     /* =====================================================================
      * 0: ENGLISH (Default)
      * ===================================================================== */
@@ -386,8 +391,8 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
 
             /* 5. OSD */
             [ITEM_HUD_MODE] = {
-                "LiveView HUD",
-                "Selects the LiveView HUD preset for the display you are using (LCD or EVF).\n"
+                "LCD HUD",
+                "Selects the LiveView HUD preset for the rear 3.2\" LCD screen.\n"
                 "Tip: Hold your Menu button (>0.4s) in LiveView to cycle presets instantly."
             },
             [ITEM_LV_OVERLAYS] = {
@@ -454,6 +459,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "RAW 12-Bit Video",
                 "Records continuous 12-bit RAW (.YPR) to exFAT SD (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
                 "800p 2.40 Scope runs unlimited even on UHS-I (~44 MB/s). REC/Shutter starts & stops."
+            },
+            [ITEM_EVF_HUD] = {
+                "EVF HUD",
+                "Selects the LiveView HUD preset for the OLED viewfinder (auto eye sensor).\n"
+                "Tip: EVF 28px keeps the eyepiece uncluttered while LCD stays full-featured."
             },
         },
     },
@@ -663,8 +673,8 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
 
             /* 5. OSD */
             [ITEM_HUD_MODE] = {
-                "HUD LiveView",
-                "Choisit le profil HUD vid" G_e_ac "o pour l'" G_e_ac "cran actif (LCD ou viseur EVF).\n"
+                "HUD " G_E_ac "cran",
+                "Choisit le profil HUD LiveView pour l'" G_e_ac "cran LCD arri" G_e_gr "re.\n"
                 "Astuce : Maintenez votre touche Menu (>0,4 s) en vis" G_e_ac "e pour changer au vol."
             },
             [ITEM_LV_OVERLAYS] = {
@@ -731,6 +741,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Vid" G_e_ac "o RAW 12-bit",
                 "Enregistre en RAW 12 bits continu (.YPR) sur SD exFAT (FHD 24/25/30p + Ex. Tele Conv.).\n"
                 "800p 2.40 Scope illimit" G_e_ac " m" G_e_cf "me en UHS-I (~44 Mo/s). Bouton REC d" G_e_ac "marre/arr" G_e_cf "te."
+            },
+            [ITEM_EVF_HUD] = {
+                "HUD Viseur",
+                "Choisit le profil HUD LiveView pour le viseur OLED (d" G_e_ac "tecteur oculaire).\n"
+                "Astuce : VISEUR 28px garde l'oeilleton " G_e_ac "pur" G_e_ac " ind" G_e_ac "pendamment du LCD."
             },
         },
     },
@@ -931,8 +946,8 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Consejo: Usa SONIDO REC para verificar LPCM 24-bit."
             },
             [ITEM_HUD_MODE] = {
-                "HUD LiveView",
-                "Selecciona el perfil HUD en directo para el LCD o EVF activo:\n"
+                "HUD Pantalla",
+                "Selecciona el perfil HUD en directo para la pantalla LCD trasera.\n"
                 "Consejo: Mant" G_e_ac "n tu bot" G_o_ac "n Men" G_u_ac " (>0,4 s) en LiveView para cambiar al vuelo."
             },
             [ITEM_LV_OVERLAYS] = {
@@ -999,6 +1014,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "V" G_i_ac "deo RAW 12-bit",
                 "Graba RAW 12 bits continuo (.YPR) en SD exFAT (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
                 "800p 2.40 Scope ilimitado incluso en UHS-I (~44 MB/s). Bot" G_o_ac "n REC inicia/detiene."
+            },
+            [ITEM_EVF_HUD] = {
+                "HUD Visor",
+                "Selecciona el perfil HUD para el visor OLED (cambio auto por sensor ocular).\n"
+                "Consejo: VISOR 28px mantiene el ocular despejado sin afectar el LCD."
             },
         },
     },
@@ -1199,8 +1219,8 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Tipp: AUFN.-TON zur Kontrolle von 24-Bit LPCM nutzen."
             },
             [ITEM_HUD_MODE] = {
-                "LiveView HUD",
-                "W" G_a_um "hlt das LiveView-HUD-Profil f" G_u_um "r das aktive LCD oder EVF:\n"
+                "LCD-HUD",
+                "W" G_a_um "hlt das LiveView-HUD-Profil f" G_u_um "r das hintere LCD-Display.\n"
                 "Tipp: Men" G_u_um "taste (>0,4 s) im LiveView halten wechselt das Profil sofort."
             },
             [ITEM_LV_OVERLAYS] = {
@@ -1267,6 +1287,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "12-Bit RAW-Video",
                 "Nimmt 12-Bit-RAW (.YPR) endlos auf exFAT-SD auf (FHD 24/25/30p + Ex. Tele Conv. AN).\n"
                 "800p 2.40 Scope unbegrenzt auch mit UHS-I (~44 MB/s). REC startet/stoppt."
+            },
+            [ITEM_EVF_HUD] = {
+                "Sucher-HUD",
+                "W" G_a_um "hlt das LiveView-HUD-Profil f" G_u_um "r den OLED-Sucher (Augensensor).\n"
+                "Tipp: SUCHER 28px h" G_a_um "lt den Sucher schlank, unabh" G_a_um "ngig vom LCD."
             },
         },
     },
@@ -1467,8 +1492,8 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Consiglio: Usa AUDIO REC per verificare il LPCM 24-bit."
             },
             [ITEM_HUD_MODE] = {
-                "HUD LiveView",
-                "Seleziona il profilo HUD LiveView per lo schermo LCD o EVF attivo:\n"
+                "HUD Schermo",
+                "Seleziona il profilo HUD LiveView per lo schermo LCD posteriore.\n"
                 "Consiglio: Tieni premuto Tasto Menu (>0,4 s) in LiveView per cambiare al volo."
             },
             [ITEM_LV_OVERLAYS] = {
@@ -1535,6 +1560,11 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Video RAW 12-bit",
                 "Registra RAW 12 bit continuo (.YPR) su SD exFAT (FHD 24/25/30p + Ex. Tele Conv. ON).\n"
                 "800p 2.40 Scope illimitato anche su UHS-I (~44 MB/s). Tasto REC avvia/ferma."
+            },
+            [ITEM_EVF_HUD] = {
+                "HUD Mirino",
+                "Seleziona il profilo HUD per il mirino OLED (cambio auto sensore oculare).\n"
+                "Consiglio: MIRINO 28px mantiene l'oculare pulito indipendentemente dall'LCD."
             },
         },
     },
