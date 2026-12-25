@@ -152,6 +152,7 @@ typedef struct {
     const char *fc_709;
     const char *fc_vlog;
     const char *fc_bw;
+    const char *fc_spec;
     const char *wifi_off;
     const char *wifi_on;
     const char *cfg_idle;
@@ -229,6 +230,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .fc_709         = "False Col 709",
         .fc_vlog        = "False Col VLog",
         .fc_bw          = "Mono B&W",
+        .fc_spec        = "FC Spectrum",
         .wifi_off       = "OFF (" G_right " Start)",
         .wifi_on        = "ACTIVE 5GHz",
         .cfg_idle       = "Load / Save",
@@ -325,9 +327,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Turning the dial previews masks live over 82% of the frame."
             },
             [ITEM_FALSE_COLOR] = {
-                "Monochrome Finder",
-                "Switches LCD & EVF to crisp hardware monochrome while keeping MOV/RAW in full color.\n"
-                "Tip: For live IRE Waveform & Histogram, open Wi-Fi Director Studio on iPhone."
+                "False Color / B&W",
+                "Real-time 1x1 IRE exposure map & B&W viewfinder (HDMI stays 100% clean!).\n"
+                "Modes: ARRI V-Log L, Rec.709, 12-zone Spectrum, or pure hardware Mono B&W."
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
@@ -505,6 +507,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .fc_709         = "False Col 709",
         .fc_vlog        = "False Col VLog",
         .fc_bw          = "Viseur N&B",
+        .fc_spec        = "FC Spectre",
         .wifi_off       = "OFF (" G_right " Lancer)",
         .wifi_on        = "ACTIF 5GHz",
         .cfg_idle       = "Charg. / Sauv.",
@@ -601,9 +604,9 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
                 "Tourner la molette active l'Aper" G_c_cd "u Direct sur 82% de l'image."
             },
             [ITEM_FALSE_COLOR] = {
-                "Viseur Monochrome",
-                "Passe LCD et EVF en noir & blanc mat" G_e_ac "riel pur tout en enregistrant en couleur.\n"
-                "Astuce : Pour la Forme d'onde Luma en direct, ouvrez Wi-Fi Studio sur l'iPhone."
+                "False Color / N&B",
+                "Carte d'exposition IRE 1x1 & viseur N&B en direct (HDMI 100% propre !).\n"
+                "Modes : ARRI V-Log L, Rec.709, Spectre 12 zones ou Viseur N&B mat" G_e_ac "riel."
             },
             [ITEM_PEAKING] = {
                 "Focus Peaking",
@@ -696,7 +699,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
             },
             [ITEM_WAVEFORM] = {
                 "Waveform Luma",
-                "Lit directement le plan YUV matériel VOU0 du LiveView en temps r" G_e_ac "el.\n"
+                "Lit directement le plan YUV mat" G_e_ac "riel VOU0 du LiveView en temps r" G_e_ac "el.\n"
                 "La sortie HDMI reste 100% propre."
             },
             [ITEM_AF_MODE] = {
@@ -781,6 +784,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .fc_709         = "False Col 709",
         .fc_vlog        = "False Col VLog",
         .fc_bw          = "Visor B/N",
+        .fc_spec        = "FC Espectro",
         .wifi_off       = "OFF (" G_right " Iniciar)",
         .wifi_on        = "ACTIVO 5GHz",
         .cfg_idle       = "Cargar / Guar.",
@@ -1048,6 +1052,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .fc_709         = "False Col 709",
         .fc_vlog        = "False Col VLog",
         .fc_bw          = "S/W-Sucher",
+        .fc_spec        = "FC Spektrum",
         .wifi_off       = "OFF (" G_right " Start)",
         .wifi_on        = "AKTIV 5GHz",
         .cfg_idle       = "Laden / Speich.",
@@ -1315,6 +1320,7 @@ static const UiStrings UI_LANGS[NUM_LANGS] = {
         .fc_709         = "False Col 709",
         .fc_vlog        = "False Col VLog",
         .fc_bw          = "Mirino B/N",
+        .fc_spec        = "FC Spettro",
         .wifi_off       = "OFF (" G_right " Avvia)",
         .wifi_on        = "ATTIVO 5GHz",
         .cfg_idle       = "Carica / Salva",

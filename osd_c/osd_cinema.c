@@ -62,6 +62,11 @@
 #define ADDR_VOU0_LCD_VIS       0x0819D6DCu  /* u8:  ROM 0x0633104E latched VOU0 LCD/EVF vis mask (b7=en,b4=P2,b5=P3) */
 #define ADDR_VOU0_PIC_PLANE2    0x082D46FCu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=2) */
 #define ADDR_VOU0_PIC_PLANE3    0x082D474Cu  /* 80B: live VOU0 LCD/EVF PicSrc (selPlane=3) */
+#define ADDR_ISP_HD10_W         0x099C2C6Au  /* u16: live linear 10-bit ISP LV width (e.g. 864) */
+#define ADDR_ISP_HD10_H         0x099C2C6Cu  /* u16: live linear 10-bit ISP LV height (e.g. 576) */
+#define ADDR_ISP_HD10_PA        0x099C2C8Cu  /* u32: live linear 10-bit ISP LV Pool #1 ring PA */
+#define ADDR_ISP_HD10_SZ        0x099C2C90u  /* u32: live linear 10-bit ISP LV buffer bytes (e.g. 0xA2000) */
+#define ADDR_ISP_HD10_ST        0x099C2C94u  /* u32: live linear 10-bit ISP LV stride (e.g. 1152 = 864/6*8) */
 #define ADDR_DRIVE_STATE_W      0x08361B50u  /* u32: [0x08361B20+0x30] bits[7:4] = Drive Dial (0=Burst,2=Single) */
 #define ADDR_PHYS_HELD_W0       0x08361B74u  /* u32: ROM 0x062824D2 live physical held-key bitmask W0 */
 #define ADDR_PLAYBACK_SUBSTATE  0x08361BDBu  /* u8:  2 while in Playback mode */
@@ -235,7 +240,12 @@
 #define FC_VLOG_L               1u
 #define FC_REC709               2u
 #define FC_MONO_BW              3u
-#define FC_COUNT                4u
+#define FC_SPECTRUM             4u
+#define FC_COUNT                5u
+
+static inline int is_fc_overlay_mode(uint8_t m) {
+    return (m == FC_VLOG_L || m == FC_REC709 || m == FC_SPECTRUM);
+}
 
 /* Real-Time 60fps YUV Luma Waveform & Spotmeter Modes */
 #define WF_OFF                  0u
@@ -352,14 +362,14 @@
 
 #define VU_HIST_COLS            195u /* 195 * 4px = 780px (7.8s @ 25Hz) */
 
-/* False Color IRE Contour Palette (semi-transparent so focus & details remain sharp!) */
-#define COL_FC_PURPLE           RGBA(0x93, 0x33, 0xEA, 0xD8)
-#define COL_FC_BLUE             RGBA(0x25, 0x63, 0xEB, 0xCA)
-#define COL_FC_CYAN             RGBA(0x06, 0xB6, 0xD4, 0xCE)
-#define COL_FC_GREEN            RGBA(0x22, 0xC5, 0x5E, 0xDC)
-#define COL_FC_PINK             RGBA(0xFB, 0x71, 0x85, 0xDC)
-#define COL_FC_YELLOW           RGBA(0xFA, 0xCC, 0x15, 0xDC)
-#define COL_FC_RED              RGBA(0xEF, 0x44, 0x44, 0xEA)
+/* False Color IRE Contour Palette (ARRI translucent so underlying focus & texture stay crisp!) */
+#define COL_FC_PURPLE           RGBA(0x93, 0x33, 0xEA, 0xC6)
+#define COL_FC_BLUE             RGBA(0x25, 0x63, 0xEB, 0xC2)
+#define COL_FC_CYAN             RGBA(0x06, 0xB6, 0xD4, 0xC4)
+#define COL_FC_GREEN            RGBA(0x22, 0xC5, 0x5E, 0xC8)
+#define COL_FC_PINK             RGBA(0xFB, 0x71, 0x85, 0xCA)
+#define COL_FC_YELLOW           RGBA(0xFA, 0xCC, 0x15, 0xD2)
+#define COL_FC_RED              RGBA(0xEF, 0x44, 0x44, 0xDC)
 
 /* -------------------------------------------------------------------------
  * Structs matching GH5S V2.5 memory layouts
@@ -1595,10 +1605,22 @@ static const char *fmt_wb_mode_full(char *buf) {
     }
 }
 
+static const uint8_t FC_RING_ORDER[FC_COUNT] = {
+    FC_OFF, FC_VLOG_L, FC_REC709, FC_SPECTRUM, FC_MONO_BW
+};
+
+static int fc_mode_to_step(uint8_t fc) {
+    for (int i = 0; i < (int)FC_COUNT; i++) {
+        if (FC_RING_ORDER[i] == fc) return i;
+    }
+    return 0;
+}
+
 static const char *get_fc_label(uint8_t fc, const UiStrings *s) {
-    if (fc == FC_VLOG_L)  return s->fc_vlog;
-    if (fc == FC_REC709)  return s->fc_709;
-    if (fc == FC_MONO_BW) return s->fc_bw;
+    if (fc == FC_VLOG_L)   return s->fc_vlog;
+    if (fc == FC_REC709)   return s->fc_709;
+    if (fc == FC_SPECTRUM) return s->fc_spec;
+    if (fc == FC_MONO_BW)  return s->fc_bw;
     return "OFF";
 }
 
@@ -2075,7 +2097,7 @@ static void query_item_view(uint32_t item_id, volatile OsdCtrl *c, const UiStrin
             if (fc == FC_OFF && *(volatile uint8_t *)ADDR_EEP_MONO_LV != 0u) fc = FC_MONO_BW;
             else if (fc == FC_MONO_BW && *(volatile uint8_t *)ADDR_EEP_MONO_LV == 0u) fc = FC_OFF;
             out->val_str  = get_fc_label(fc, s);
-            out->step_idx = (int)fc;
+            out->step_idx = fc_mode_to_step(fc);
             out->step_cnt = (int)FC_COUNT;
             out->widget   = WIDGET_CRANS;
             break;
@@ -2534,10 +2556,12 @@ static inline int is_letterbox_mask(uint32_t m) {
 
 /* -------------------------------------------------------------------------
  * Yi Peng OS v5.0 — Real-Time VOU0 Hardware YUV False Color & 60fps Luma Waveform
- *   ROM-verified VOU0 PicSrc (0x0617DF82..0x0617E1E4):
- *     u32[0]=output(0=LCD/EVF), u32[2]=y_addr, u32[4]=stride, u32[6]=dst_x, u32[7]=dst_y,
- *     u32[8]=width, u32[9]=height, u32[10]=is_nv12, u32[11]=byte_order, u32[14]=pic_mute,
- *     u32[16]=live_flipped_y_addr!
+ *   ROM-verified VOU0 PicSrc (0x0617DF82..0x0617E234, LdVOU 0x0625EE98..0x0625F164):
+ *     u32[0]=output(0=LCD/EVF), u32[2]=y_addr (always 8-bit MSB / MEMOCON base),
+ *     u32[4]=stride, u32[6]=dst_x, u32[7]=dst_y, u32[8]=width, u32[9]=height,
+ *     u32[10]=is_semiplanar, u32[11]=is_422 (0=4:2:0, !=0=4:2:2), u32[13]=h_mirror,
+ *     u32[14]=memocon (1=Venus 0x2002 32x2 tile compression; anchor Y[0] @ tile[tile_bytes-1]),
+ *     u32[15]=is_10bit, u32[16]=2-bit LSB extension plane in linear 10b (NOT a flipped Y frame!).
  * ------------------------------------------------------------------------- */
 typedef struct {
     const volatile uint8_t *y_base;
@@ -2548,7 +2572,90 @@ typedef struct {
     uint32_t dst_y;
     uint32_t step_x;
     uint32_t y_off;
+    uint32_t is_memocon;
+    uint32_t tile_bytes;
+    uint32_t ntiles;
+    uint32_t nstripes;
+    uint32_t mirror;
 } LiveYPlane;
+
+typedef struct {
+    const volatile uint8_t *base;
+    uint32_t w;
+    uint32_t h;
+    uint32_t stride;
+    uint32_t crop_x0;
+    uint32_t crop_w;
+    uint32_t crop_y0;
+    uint32_t crop_h;
+    int      valid;
+} LiveHd10Plane;
+
+#define HD10_ALIGN_MAGIC 0xA1195050u
+
+/* Shared scope scratch in .bss (NOLOAD) inside postboot3 cave — ALWAYS serialized by lock_flip/lock_task!
+ * WARNING: postboot3 cave contains 0xFF before first write, so every array MUST be initialized explicitly. */
+typedef struct {
+    uint32_t align_magic;          /* HD10_ALIGN_MAGIC once live crop state initialized */
+    uint32_t align_key;            /* Geometry/aspect cache key */
+    int32_t  bx0_q4;               /* Q4 fixed-point active left edge inside PA_B */
+    int32_t  bw_q4;                /* Q4 fixed-point active width inside PA_B */
+    int32_t  by0_q4;               /* Q4 fixed-point active top edge inside PA_B */
+    int32_t  bh_q4;                /* Q4 fixed-point active height inside PA_B */
+    uint8_t  align_locked;         /* Convergence counter (0..8) */
+    uint8_t  align_pad[3];
+    uint8_t  lut10[1024];          /* Live weighted-PAVA monotonic 10-bit PA_B -> 8-bit post-LUT Y curve */
+    uint16_t prow10[1024];         /* Unpacked 10-bit row (up to 960px) or temp PAVA interpolation */
+    union {
+        struct {
+            uint32_t sums[240];
+            uint16_t cnts[240];
+            uint32_t pava_sum[240];
+            uint16_t pava_cnt[240];
+            uint16_t pava_lo[240];
+            uint16_t pava_hi[240];
+        } cal;
+        struct {
+            uint8_t  cidx_lut10[1024];   /* Pre-baked 10-bit v10 -> False Color palette index (1-cycle lookup!) */
+            uint16_t hsum_ring[3][960];  /* 3-row rolling [1,2,1] horizontal sums for 2D 3x3 Gaussian */
+        } fc;
+        uint8_t wf_bins[96][50];         /* 96 crisp 2px Waveform columns x 50 IRE bins */
+        struct {
+            uint8_t row_y[64];
+            uint8_t row_cidx[240];
+        } fb;
+    } u;
+} ScopeScratch;
+
+static ScopeScratch g_scope_tmp;
+
+/* 32-byte (8-word) ARM Cortex-A9 AXI3 INCR8 burst copy between L1 cache and uncached 0x80000000 DRAM
+ * (eliminates single-beat volatile u32 bus stalls without ever touching external PL310 L2 cache!) */
+__attribute__((naked, noinline))
+static void burst_copy_u32(volatile uint32_t *dst __attribute__((unused)),
+                           const volatile uint32_t *src __attribute__((unused)),
+                           uint32_t nwords __attribute__((unused))) {
+    __asm__ volatile (
+        "push.w {r4-r10, lr}\n"
+        "cmp r2, #8\n"
+        "blo 2f\n"
+        "1:\n"
+        "ldmia.w r1!, {r3, r4, r5, r6, r7, r8, r9, r12}\n"
+        "stmia.w r0!, {r3, r4, r5, r6, r7, r8, r9, r12}\n"
+        "subs r2, r2, #8\n"
+        "cmp r2, #8\n"
+        "bhs 1b\n"
+        "2:\n"
+        "cbz r2, 4f\n"
+        "3:\n"
+        "ldr r3, [r1], #4\n"
+        "str r3, [r0], #4\n"
+        "subs r2, r2, #1\n"
+        "bne 3b\n"
+        "4:\n"
+        "pop.w {r4-r10, pc}\n"
+    );
+}
 
 /* Returns 1 iff VOU0 LCD/EVF master output (bit 7) AND at least one LiveView video plane
  * (bit 4 = selPlane 2 or bit 5 = selPlane 3) are enabled in the hardware visibility mask
@@ -2557,6 +2664,25 @@ typedef struct {
 static inline int is_vou0_pic_visible(void) {
     uint8_t vis = *(volatile uint8_t *)ADDR_VOU0_LCD_VIS;
     return ((vis & 0x80u) != 0u) && ((vis & 0x30u) != 0u);
+}
+
+/* Decodes the uncompressed 8-bit anchor Y[0] of a Venus MEMOCON (0x2002) 32x2 tile.
+ * Hardware quantization header in tile[0] bits[3:0]:
+ *   0 = lossless, 1 = chroma-only q1, 2/3 = luma right-shifted by 1 bit (7-bit anchor -> << 1). */
+static inline uint8_t memocon_tile_y_ptr(const volatile uint8_t *tile, uint32_t tb, uint32_t *out_q) {
+    uint32_t qi = tile[0] & 0x0Fu;
+    uint32_t y  = tile[tb - 1u];
+    if (out_q) *out_q = qi;
+    if (qi == 2u || qi == 3u) {
+        y <<= 1;
+        if (y > 255u) y = 255u;
+    }
+    return (uint8_t)y;
+}
+
+static inline uint8_t memocon_tile_y(const LiveYPlane *pl, uint32_t stripe, uint32_t tile) {
+    const volatile uint8_t *tp = pl->y_base + stripe * pl->byte_stride + tile * pl->tile_bytes;
+    return memocon_tile_y_ptr(tp, pl->tile_bytes, (uint32_t *)0);
 }
 
 static int get_live_pic_plane(LiveYPlane *out) {
@@ -2569,14 +2695,41 @@ static int get_live_pic_plane(LiveYPlane *out) {
     for (int i = 0; i < 2; i++) {
         if ((vis & ((i == 0) ? 0x10u : 0x20u)) == 0u) continue; /* Plane must be visible in VOU0 */
         const volatile uint32_t *p = (const volatile uint32_t *)PLANE_ADDRS[i];
-        if (p[0] != 0u) continue; /* Must be LCD/EVF (output 0); note p[14] is YUV buffer-mode flag (=1 in LiveView!) */
-        uint32_t y_raw = (p[16] != 0u) ? p[16] : p[2];
+        if (p[0] != 0u) continue; /* Must be LCD/EVF (output 0) */
+        uint32_t y_raw = p[2]; /* Always 8-bit MSB / MEMOCON base; p[16] is 2-bit LSB extension! */
         uint32_t y_phys = y_raw & 0x7FFFFFFFu;
         uint32_t w = p[8];
         uint32_t h = p[9];
         uint32_t st = p[4];
         if (y_phys < 0x08000000u || y_phys >= 0x3E000000u) continue;
         if (w < 160u || w > 1920u || h < 120u || h > 1200u) continue;
+        uint32_t is_memocon = (p[14] != 0u) ? 1u : 0u;
+        if (is_memocon != 0u) {
+            /* ROM 0x0625EF42 + 0x0617E1A8: 32x2 tiles; 4:2:0 8b=48B, 4:2:2 8b or 4:2:0 10b=64B, 4:2:2 10b=80B */
+            uint32_t is_420   = (p[11] == 0u) ? 1u : 0u;
+            uint32_t is_10bit = (p[15] != 0u) ? 1u : 0u;
+            uint32_t tb = is_420 ? (is_10bit ? 64u : 48u) : (is_10bit ? 80u : 64u);
+            uint32_t nt = (w + 31u) >> 5;
+            uint32_t ns = h >> 1;
+            y_phys &= ~0x3Fu;
+            if (nt < 1u || nt > 64u || ns < 1u) continue;
+            if (st < nt * tb || st > 8192u) continue;
+            if (y_phys + (ns - 1u) * st + nt * tb >= 0x3FF00000u) continue;
+            out->y_base      = (const volatile uint8_t *)(y_phys | 0x80000000u);
+            out->byte_stride = st;
+            out->w           = w;
+            out->h           = h;
+            out->dst_x       = (p[6] < 900u) ? p[6] : 0u;
+            out->dst_y       = (p[7] < 600u) ? p[7] : 0u;
+            out->step_x      = 1u;
+            out->y_off       = 0u;
+            out->is_memocon  = 1u;
+            out->tile_bytes  = tb;
+            out->ntiles      = nt;
+            out->nstripes    = ns;
+            out->mirror      = (p[13] != 0u) ? 1u : 0u;
+            return 1;
+        }
         uint32_t is_nv12 = p[10];
         uint32_t bstride, step_x, y_off;
         if (is_nv12 != 0u) {
@@ -2598,9 +2751,384 @@ static int get_live_pic_plane(LiveYPlane *out) {
         out->dst_y       = (p[7] < 600u) ? p[7] : 0u;
         out->step_x      = step_x;
         out->y_off       = y_off;
+        out->is_memocon  = 0u;
+        out->tile_bytes  = 0u;
+        out->ntiles      = 0u;
+        out->nstripes    = 0u;
+        out->mirror      = (p[13] != 0u) ? 1u : 0u;
         return 1;
     }
     return 0;
+}
+
+/* Non-uniform 10-bit (0..1023) -> 240-bucket index:
+ *   0..127   -> exact 1-LSB 10-bit resolution across the entire V-Log L shadow range
+ *   128..1023 -> 8-LSB steps (buckets 128..239) */
+static inline uint32_t hd10_bkt(uint32_t v10) {
+    if (v10 < 128u) return v10;
+    uint32_t b = 128u + ((v10 - 128u) >> 3);
+    return (b < 240u) ? b : 239u;
+}
+
+/* Unpacks a contiguous row of Venus 6x10-bit packed linear samples (8 bytes / 6 pixels)
+ * using 32-byte (8-word = 24-pixel) AXI3 LDMIA bursts from uncached PA_B DRAM! */
+static void unpack_hd10_row(const volatile uint8_t *row_ptr, uint32_t w, uint16_t *dst) {
+    const volatile uint32_t *src = (const volatile uint32_t *)row_ptr;
+    uint32_t blk8[8];
+    uint32_t x = 0u;
+    while (x + 24u <= w) {
+        burst_copy_u32(blk8, src, 8u);
+        src += 8u;
+        for (uint32_t p = 0u; p < 4u; p++) {
+            uint32_t w0 = blk8[p << 1];
+            uint32_t w1 = blk8[(p << 1) + 1u];
+            dst[x]      = (uint16_t)(w0 & 0x3FFu);
+            dst[x + 1u] = (uint16_t)((w0 >> 10) & 0x3FFu);
+            dst[x + 2u] = (uint16_t)((w0 >> 20) & 0x3FFu);
+            dst[x + 3u] = (uint16_t)(((w0 >> 30) | (w1 << 2)) & 0x3FFu);
+            dst[x + 4u] = (uint16_t)((w1 >> 8) & 0x3FFu);
+            dst[x + 5u] = (uint16_t)((w1 >> 18) & 0x3FFu);
+            x += 6u;
+        }
+    }
+    while (x + 6u <= w) {
+        uint32_t w0 = src[0];
+        uint32_t w1 = src[1];
+        src += 2u;
+        dst[x]      = (uint16_t)(w0 & 0x3FFu);
+        dst[x + 1u] = (uint16_t)((w0 >> 10) & 0x3FFu);
+        dst[x + 2u] = (uint16_t)((w0 >> 20) & 0x3FFu);
+        dst[x + 3u] = (uint16_t)(((w0 >> 30) | (w1 << 2)) & 0x3FFu);
+        dst[x + 4u] = (uint16_t)((w1 >> 8) & 0x3FFu);
+        dst[x + 5u] = (uint16_t)((w1 >> 18) & 0x3FFu);
+        x += 6u;
+    }
+}
+
+/* Reads a MEMOCON stripe's tile anchors with q_Y decoding and edge-preserving 3-stripe
+ * [1,2,1]/4 vertical noise damping (<= 5 LSB) to eliminate horizontal stripe chatter. */
+static void read_memocon_stripe_y(const LiveYPlane *pl, uint32_t stripe, uint8_t *out_y) {
+    uint32_t nt = pl->ntiles;
+    uint32_t tb = pl->tile_bytes;
+    const volatile uint8_t *rc = pl->y_base + stripe * pl->byte_stride;
+    const volatile uint8_t *ru = (stripe > 0u) ? (rc - pl->byte_stride) : rc;
+    const volatile uint8_t *rd = (stripe + 1u < pl->nstripes) ? (rc + pl->byte_stride) : rc;
+    for (uint32_t t = 0u; t < nt; t++) {
+        uint32_t off = t * tb;
+        uint32_t yc = memocon_tile_y_ptr(rc + off, tb, (uint32_t *)0);
+        uint32_t yu = memocon_tile_y_ptr(ru + off, tb, (uint32_t *)0);
+        uint32_t yd = memocon_tile_y_ptr(rd + off, tb, (uint32_t *)0);
+        uint32_t du = (yu > yc) ? (yu - yc) : (yc - yu);
+        uint32_t dd = (yd > yc) ? (yd - yc) : (yc - yd);
+        uint32_t acc = yc << 1;
+        uint32_t w   = 2u;
+        if (du <= 5u) { acc += yu; w++; }
+        if (dd <= 5u) { acc += yd; w++; }
+        out_y[t] = (w == 4u) ? (uint8_t)((acc + 2u) >> 2)
+                 : ((w == 3u) ? (uint8_t)div_u32(acc + 1u, 3u) : (uint8_t)yc);
+    }
+}
+
+static inline int is_raw_vlog_plane(void) {
+    return (*(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR == 14u)
+        && (*(volatile uint8_t *)ADDR_EEP_VLOG_ASSIST == 0u);
+}
+
+static inline uint32_t bkt_to_v10(uint32_t b) {
+    return (b < 128u) ? b : (128u + ((b - 128u) << 3) + 4u);
+}
+
+/* Self-validating linear 10-bit ISP LiveView buffer (0x099C2C8C, full 4080x2720 -> 864x576)
+ * with live 2D sub-pixel crop registration (handles Open Gate, 16:9, C4K, 4:3, 1:1, and E-Stab
+ * overscan margins to <1px!) and weighted PAVA monotonic tone calibration into lut10[1024].
+ * Automatically disables itself in Playback, MF Assist Zoom, Digital Zoom, or Selfie Flip. */
+static int prepare_hd10_luma(const LiveYPlane *pl, LiveHd10Plane *out) {
+    out->valid = 0;
+    if (pl->is_memocon == 0u || pl->mirror != 0u || pl->ntiles < 4u || pl->nstripes < 8u) return 0;
+    uint16_t scr = *(volatile uint16_t *)ADDR_UI_SCREEN_ID;
+    if (!is_any_shooting_screen(scr) && !is_movie_recording()) return 0;
+
+    uint32_t bw = (uint32_t)(*(volatile uint16_t *)(ADDR_ISP_HD10_W  | 0x80000000u));
+    uint32_t bh = (uint32_t)(*(volatile uint16_t *)(ADDR_ISP_HD10_H  | 0x80000000u));
+    uint32_t pa = *(volatile uint32_t *)(ADDR_ISP_HD10_PA | 0x80000000u);
+    uint32_t sz = *(volatile uint32_t *)(ADDR_ISP_HD10_SZ | 0x80000000u);
+    uint32_t st = *(volatile uint32_t *)(ADDR_ISP_HD10_ST | 0x80000000u);
+    if (pa < 0x0C000000u || pa >= 0x3E000000u || (pa & 0xFFu) != 0u) return 0;
+    if (bw < 320u || bw > 960u || bh < 200u || bh > 720u) return 0;
+    uint32_t ng = div_u32(bw, 6u);
+    if (ng * 6u != bw) return 0;
+    if (st < (ng << 3) || st > 2048u || (st & 3u) != 0u || sz < bh * st) return 0;
+    if (pa + sz >= 0x3FF00000u) return 0;
+
+    /* Initialize aspect-aware centered crop prior (matches measured GH5S optical/ISP overscan) */
+    uint32_t cur_key = (pl->w << 20) ^ (pl->h << 10) ^ (bw << 5) ^ bh
+                     ^ ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO) << 14);
+    if (g_scope_tmp.align_magic != HD10_ALIGN_MAGIC || g_scope_tmp.align_key != cur_key) {
+        uint32_t bw_p, bh_p;
+        if (bw * 946u * pl->h <= bh * 962u * pl->w) {
+            bw_p = div_u32(bw * 946u + 500u, 1000u);
+            if (pl->w * bh == pl->h * bw) {
+                bh_p = div_u32(bh * 962u + 500u, 1000u);
+            } else {
+                bh_p = div_u32(bw_p * pl->h + (pl->w >> 1), pl->w);
+            }
+        } else {
+            bh_p = div_u32(bh * 962u + 500u, 1000u);
+            bw_p = div_u32(bh_p * pl->w + (pl->h >> 1), pl->h);
+        }
+        if (bw_p < 160u) bw_p = 160u;
+        if (bw_p > bw)   bw_p = bw;
+        if (bh_p < 120u) bh_p = 120u;
+        if (bh_p > bh)   bh_p = bh;
+        uint32_t bx0_p = ((bw - bw_p) >> 1) + 2u;
+        if (bx0_p + bw_p > bw) bx0_p = bw - bw_p;
+        uint32_t by0_p = (bh - bh_p) >> 1;
+        g_scope_tmp.align_magic  = HD10_ALIGN_MAGIC;
+        g_scope_tmp.align_key    = cur_key;
+        g_scope_tmp.bx0_q4       = (int32_t)(bx0_p << 4);
+        g_scope_tmp.bw_q4        = (int32_t)(bw_p << 4);
+        g_scope_tmp.by0_q4       = (int32_t)(by0_p << 4);
+        g_scope_tmp.bh_q4        = (int32_t)(bh_p << 4);
+        g_scope_tmp.align_locked = 0u;
+    }
+
+    uint32_t cx0 = (uint32_t)((g_scope_tmp.bx0_q4 + 8) >> 4);
+    uint32_t cw  = (uint32_t)((g_scope_tmp.bw_q4  + 8) >> 4);
+    uint32_t cy0 = (uint32_t)((g_scope_tmp.by0_q4 + 8) >> 4);
+    uint32_t ch  = (uint32_t)((g_scope_tmp.bh_q4  + 8) >> 4);
+    if (cw < 160u || cw > bw) { cw = bw; cx0 = 0u; }
+    if (cx0 + cw > bw) cx0 = bw - cw;
+    if (ch < 120u || ch > bh) { ch = bh; cy0 = 0u; }
+    if (cy0 + ch > bh) cy0 = bh - ch;
+
+    const volatile uint8_t *base = (const volatile uint8_t *)(pa | 0x80000000u);
+    uint32_t step_bx_fp = div_u32(cw << 16, pl->w);
+    uint32_t nt = pl->ntiles;
+    uint32_t tb = pl->tile_bytes;
+
+    /* Explicit init of NOLOAD .bss calibration buckets (postboot3 cave starts as 0xFF!) */
+    for (uint32_t i = 0u; i < 240u; i++) {
+        g_scope_tmp.u.cal.sums[i] = 0u;
+        g_scope_tmp.u.cal.cnts[i] = 0u;
+    }
+
+    /* 7 live horizontal crop/shift candidates evaluated in L1 during the 16-stripe scan (zero extra DRAM reads!) */
+    int do_refine = (g_scope_tmp.align_locked < 4u);
+    static const int8_t CD_X0[7] = {  0, -4, +4, -1, +1, +4, -4 };
+    static const int8_t CD_W[7]  = {  0,  0,  0,  0,  0, -8, +8 };
+    int32_t  c_dot[7];
+    uint32_t c_n2[7];
+    uint32_t c_x0[7], c_step[7];
+    if (do_refine) {
+        for (int m = 0; m < 7; m++) {
+            c_dot[m] = 0;
+            c_n2[m]  = 0u;
+            int32_t tx0 = (int32_t)cx0 + CD_X0[m];
+            int32_t tw  = (int32_t)cw  + CD_W[m];
+            if (tw < 200) tw = 200;
+            if (tw > (int32_t)bw) tw = (int32_t)bw;
+            if (tx0 < 0) tx0 = 0;
+            if (tx0 + tw > (int32_t)bw) tx0 = (int32_t)bw - tw;
+            c_x0[m]   = (uint32_t)tx0;
+            c_step[m] = div_u32((uint32_t)tw << 16, pl->w);
+        }
+    }
+
+    uint32_t tested = 0u, agree = 0u, ref_edges = 0u;
+    for (uint32_t ky = 0u; ky < 16u; ky++) {
+        uint32_t s = div_u32((ky * 2u + 1u) * pl->nstripes, 32u);
+        if (s >= pl->nstripes) s = pl->nstripes - 1u;
+        uint32_t by = cy0 + div_u32(s * ch, pl->nstripes);
+        if (by >= bh) by = bh - 1u;
+        unpack_hd10_row(base + by * st, bw, g_scope_tmp.prow10);
+        const volatile uint8_t *srow = pl->y_base + s * pl->byte_stride;
+
+        for (uint32_t t = 0u; t < nt; t++) {
+            uint32_t qi = 0u;
+            uint8_t y8 = memocon_tile_y_ptr(srow + t * tb, tb, &qi);
+            if (qi <= 1u) {
+                uint32_t bx = cx0 + (((t << 5) * step_bx_fp) >> 16);
+                if (bx >= bw) bx = bw - 1u;
+                uint32_t b = hd10_bkt(g_scope_tmp.prow10[bx]);
+                g_scope_tmp.u.cal.sums[b] += (uint32_t)y8;
+                g_scope_tmp.u.cal.cnts[b]++;
+            }
+        }
+
+        if (do_refine && (ky & 1u) == 0u) {
+            for (uint32_t t = 1u; t + 2u < nt; t++) {
+                uint32_t q0 = 0u, q1 = 0u;
+                uint8_t y0 = memocon_tile_y_ptr(srow + t * tb, tb, &q0);
+                uint8_t y1 = memocon_tile_y_ptr(srow + (t + 1u) * tb, tb, &q1);
+                if (q0 > 1u || q1 > 1u) continue;
+                int32_t dy = (int32_t)y1 - (int32_t)y0;
+                if (dy > -16 && dy < 16) continue;
+                ref_edges++;
+                for (int m = 0; m < 7; m++) {
+                    uint32_t bx0 = c_x0[m] + (((t << 5) * c_step[m]) >> 16);
+                    uint32_t bx1 = c_x0[m] + ((((t + 1u) << 5) * c_step[m]) >> 16);
+                    if (bx0 >= bw) bx0 = bw - 1u;
+                    if (bx1 >= bw) bx1 = bw - 1u;
+                    int32_t da = (int32_t)hd10_bkt(g_scope_tmp.prow10[bx1])
+                               - (int32_t)hd10_bkt(g_scope_tmp.prow10[bx0]);
+                    c_dot[m] += dy * da;
+                    c_n2[m]  += (uint32_t)(da * da);
+                }
+            }
+        }
+
+        /* Live spatial edge sign-agreement verification on 4x4 interior grid */
+        if ((ky & 3u) == 1u) {
+            for (uint32_t kx = 1u; kx <= 4u; kx++) {
+                uint32_t t = div_u32(kx * (nt - 1u), 5u);
+                if (t + 1u >= nt) continue;
+                uint32_t q0 = 0u, q1 = 0u;
+                uint8_t y0 = memocon_tile_y_ptr(srow + t * tb, tb, &q0);
+                uint8_t y1 = memocon_tile_y_ptr(srow + (t + 1u) * tb, tb, &q1);
+                if (q0 > 3u || q1 > 3u) continue;
+                int32_t dy = (int32_t)y1 - (int32_t)y0;
+                if (dy > -20 && dy < 20) continue;
+                uint32_t bx0 = cx0 + (((t << 5) * step_bx_fp) >> 16);
+                uint32_t bx1 = cx0 + ((((t + 1u) << 5) * step_bx_fp) >> 16);
+                if (bx0 >= bw) bx0 = bw - 1u;
+                if (bx1 >= bw) bx1 = bw - 1u;
+                int32_t da = (int32_t)g_scope_tmp.prow10[bx1] - (int32_t)g_scope_tmp.prow10[bx0];
+                if (da > -8 && da < 8) continue;
+                tested++;
+                if ((dy > 0) == (da > 0)) agree++;
+            }
+        }
+    }
+    if (tested >= 2u && (agree << 2) < tested * 3u) return 0;
+
+    if (do_refine && ref_edges >= 10u) {
+        uint32_t sc0 = 0u, best_sc = 0u;
+        int best_m = 0;
+        for (int m = 0; m < 7; m++) {
+            uint32_t sc = 0u;
+            if (c_dot[m] > 256 && c_n2[m] > 256u) {
+                uint32_t d = (uint32_t)c_dot[m] >> 8;
+                sc = div_u32(d * d, c_n2[m] >> 8);
+            }
+            if (m == 0) sc0 = sc;
+            if (sc > best_sc) { best_sc = sc; best_m = m; }
+        }
+        if (best_m != 0 && best_sc * 64u > sc0 * 65u) {
+            int32_t nx0_q4 = ((int32_t)cx0 + CD_X0[best_m]) << 4;
+            int32_t nw_q4  = ((int32_t)cw  + CD_W[best_m])  << 4;
+            g_scope_tmp.bx0_q4 = (g_scope_tmp.bx0_q4 * 3 + nx0_q4 + 2) >> 2;
+            g_scope_tmp.bw_q4  = (g_scope_tmp.bw_q4  * 3 + nw_q4  + 2) >> 2;
+            if (CD_W[best_m] != 0) {
+                /* Keep vertical scale isotropic when electronic stabilization / crop changes */
+                int32_t nh_px = (int32_t)div_u32((uint32_t)((g_scope_tmp.bw_q4 + 8) >> 4) * pl->h + (pl->w >> 1), pl->w);
+                if (nh_px > (int32_t)bh) nh_px = (int32_t)bh;
+                if (nh_px < 120) nh_px = 120;
+                int32_t ny0_px = ((int32_t)bh - nh_px) >> 1;
+                g_scope_tmp.bh_q4  = nh_px << 4;
+                g_scope_tmp.by0_q4 = ny0_px << 4;
+            }
+            cx0 = (uint32_t)((g_scope_tmp.bx0_q4 + 8) >> 4);
+            cw  = (uint32_t)((g_scope_tmp.bw_q4  + 8) >> 4);
+            cy0 = (uint32_t)((g_scope_tmp.by0_q4 + 8) >> 4);
+            ch  = (uint32_t)((g_scope_tmp.bh_q4  + 8) >> 4);
+            if (cx0 + cw > bw) cx0 = bw - cw;
+            if (cy0 + ch > bh) cy0 = bh - ch;
+        } else {
+            g_scope_tmp.align_locked++;
+        }
+    }
+
+    /* Weighted Pool-Adjacent-Violators Algorithm (PAVA): mathematically guaranteed monotonic! */
+    int32_t nb = 0;
+    for (int32_t i = 0; i < 240; i++) {
+        uint16_t cnt = g_scope_tmp.u.cal.cnts[i];
+        if (cnt == 0u) continue;
+        g_scope_tmp.u.cal.pava_sum[nb] = g_scope_tmp.u.cal.sums[i];
+        g_scope_tmp.u.cal.pava_cnt[nb] = cnt;
+        g_scope_tmp.u.cal.pava_lo[nb]  = (uint16_t)i;
+        g_scope_tmp.u.cal.pava_hi[nb]  = (uint16_t)i;
+        nb++;
+        while (nb >= 2) {
+            if (g_scope_tmp.u.cal.pava_sum[nb - 2] * (uint32_t)g_scope_tmp.u.cal.pava_cnt[nb - 1]
+              > g_scope_tmp.u.cal.pava_sum[nb - 1] * (uint32_t)g_scope_tmp.u.cal.pava_cnt[nb - 2]) {
+                g_scope_tmp.u.cal.pava_sum[nb - 2] += g_scope_tmp.u.cal.pava_sum[nb - 1];
+                g_scope_tmp.u.cal.pava_cnt[nb - 2] += g_scope_tmp.u.cal.pava_cnt[nb - 1];
+                g_scope_tmp.u.cal.pava_hi[nb - 2]   = g_scope_tmp.u.cal.pava_hi[nb - 1];
+                nb--;
+            } else {
+                break;
+            }
+        }
+    }
+    if (nb == 0) return 0;
+
+    /* Convert merged PAVA blocks into continuous 10-bit knots (vx in pava_lo, vy in pava_hi) */
+    for (int32_t k = 0; k < nb; k++) {
+        uint32_t vx = (bkt_to_v10(g_scope_tmp.u.cal.pava_lo[k])
+                     + bkt_to_v10(g_scope_tmp.u.cal.pava_hi[k])) >> 1;
+        uint32_t cnt = (uint32_t)g_scope_tmp.u.cal.pava_cnt[k];
+        uint32_t vy = div_u32(g_scope_tmp.u.cal.pava_sum[k] + (cnt >> 1), cnt);
+        if (vy > 255u) vy = 255u;
+        g_scope_tmp.u.cal.pava_lo[k] = (uint16_t)vx;
+        g_scope_tmp.u.cal.pava_hi[k] = (uint16_t)vy;
+    }
+
+    uint32_t vx0 = g_scope_tmp.u.cal.pava_lo[0];
+    uint32_t vy0 = g_scope_tmp.u.cal.pava_hi[0];
+    uint32_t vxl = g_scope_tmp.u.cal.pava_lo[nb - 1];
+    uint32_t vyl = g_scope_tmp.u.cal.pava_hi[nb - 1];
+    uint32_t ramp_v = (vxl + 4u < 1023u) ? (vxl + 4u) : 1023u;
+    uint32_t y_ceil = is_raw_vlog_plane() ? 196u : 250u;
+    if (y_ceil < vyl) y_ceil = vyl;
+
+    /* Linearly interpolate continuous 10-bit curve into prow10[0..1023] */
+    int32_t ki = 0;
+    for (uint32_t v = 0u; v < 1024u; v++) {
+        uint32_t yv;
+        if (v <= vx0) {
+            yv = vy0;
+        } else if (v <= vxl) {
+            while (ki + 1 < nb - 1 && (uint32_t)g_scope_tmp.u.cal.pava_lo[ki + 1] < v) ki++;
+            uint32_t x0 = g_scope_tmp.u.cal.pava_lo[ki];
+            uint32_t y0 = g_scope_tmp.u.cal.pava_hi[ki];
+            uint32_t x1 = (ki + 1 < nb) ? g_scope_tmp.u.cal.pava_lo[ki + 1] : x0;
+            uint32_t y1 = (ki + 1 < nb) ? g_scope_tmp.u.cal.pava_hi[ki + 1] : y0;
+            if (x1 <= x0 || v >= x1) {
+                yv = y1;
+            } else {
+                uint32_t span = x1 - x0;
+                yv = y0 + div_u32((v - x0) * (y1 - y0) + (span >> 1), span);
+            }
+        } else if (v <= ramp_v || ramp_v >= 1023u) {
+            yv = vyl;
+        } else {
+            uint32_t span = 1023u - ramp_v;
+            yv = vyl + div_u32((v - ramp_v) * (y_ceil - vyl) + (span >> 1), span);
+        }
+        g_scope_tmp.prow10[v] = (uint16_t)yv;
+    }
+
+    /* 9-tap running-sum smoothing (preserves strict monotonicity -> C1 smooth contours!) */
+    for (uint32_t v = 0u; v < 1024u; v++) {
+        uint32_t lo = (v >= 4u) ? (v - 4u) : 0u;
+        uint32_t hi = (v + 4u < 1024u) ? (v + 4u) : 1023u;
+        uint32_t acc = 0u;
+        for (uint32_t j = lo; j <= hi; j++) acc += g_scope_tmp.prow10[j];
+        uint32_t n = hi - lo + 1u;
+        uint32_t yv = div_u32(acc + (n >> 1), n);
+        g_scope_tmp.lut10[v] = (yv > 255u) ? 255u : (uint8_t)yv;
+    }
+
+    out->base    = base;
+    out->w       = bw;
+    out->h       = bh;
+    out->stride  = st;
+    out->crop_x0 = cx0;
+    out->crop_w  = cw;
+    out->crop_y0 = cy0;
+    out->crop_h  = ch;
+    out->valid   = 1;
+    return 1;
 }
 
 /* Detects full-screen opaque Panasonic GFX screens (LUMIX power-off logo, boot splash, black Info
@@ -2636,7 +3164,45 @@ static inline uint32_t y_to_ire(uint8_t y, int full_scale) {
     return (ire > 100u) ? 100u : ire;
 }
 
-static uint32_t sample_center_spot_ire(const LiveYPlane *pl, int full_scale) {
+static uint32_t sample_center_spot_ire(const LiveYPlane *pl, const LiveHd10Plane *hd, int full_scale) {
+    if (pl->is_memocon != 0u && hd != (const LiveHd10Plane *)0 && hd->valid && pl->w >= 32u && pl->h >= 32u) {
+        /* Exact 16x16 center reticle spot metering via crop-aligned 10-bit PA_B + PAVA lut10 */
+        uint32_t bw = hd->w, bh = hd->h;
+        uint32_t step_bx_fp = div_u32(hd->crop_w << 16, pl->w);
+        uint32_t step_by_fp = div_u32(hd->crop_h << 16, pl->h);
+        uint32_t cx = pl->w >> 1;
+        uint32_t cy = pl->h >> 1;
+        uint16_t *prow10 = g_scope_tmp.prow10;
+        const uint8_t *lut10 = g_scope_tmp.lut10;
+        uint32_t sum = 0u;
+        for (uint32_t dy = 0u; dy < 8u; dy++) {
+            uint32_t py = (cy - 8u) + (dy << 1);
+            uint32_t by = hd->crop_y0 + ((py * step_by_fp) >> 16);
+            if (by >= bh) by = bh - 1u;
+            unpack_hd10_row(hd->base + by * hd->stride, bw, prow10);
+            for (uint32_t dx = 0u; dx < 8u; dx++) {
+                uint32_t px = (cx - 8u) + (dx << 1);
+                uint32_t bx = hd->crop_x0 + ((px * step_bx_fp) >> 16);
+                if (bx >= bw) bx = bw - 1u;
+                sum += (uint32_t)lut10[prow10[bx]];
+            }
+        }
+        return y_to_ire((uint8_t)((sum + 32u) >> 6), full_scale);
+    }
+    if (pl->is_memocon != 0u) {
+        if (pl->ntiles == 0u || pl->nstripes == 0u) return 0u;
+        uint32_t tx = ((pl->w >> 1) + 16u) >> 5;
+        if (tx >= pl->ntiles) tx = pl->ntiles - 1u;
+        uint32_t sy0 = (pl->nstripes >= 8u) ? ((pl->nstripes >> 1) - 4u) : 0u;
+        uint32_t scnt = (pl->nstripes >= 8u) ? 8u : pl->nstripes;
+        uint32_t sum = 0u;
+        for (uint32_t dy = 0u; dy < scnt; dy++) {
+            sum += (uint32_t)memocon_tile_y(pl, sy0 + dy, tx);
+        }
+        uint8_t yavg = (scnt == 8u) ? (uint8_t)((sum + 4u) >> 3)
+                                    : (uint8_t)div_u32(sum + (scnt >> 1), scnt);
+        return y_to_ire(yavg, full_scale);
+    }
     uint32_t cx = pl->w >> 1;
     uint32_t cy = pl->h >> 1;
     if (cx < 8u || cy < 8u) return 0u;
@@ -2651,34 +3217,90 @@ static uint32_t sample_center_spot_ire(const LiveYPlane *pl, int full_scale) {
     return y_to_ire((uint8_t)((sum + 32u) >> 6), full_scale);
 }
 
-static inline uint32_t false_color_for_ire(uint32_t ire, int is_vlog) {
+static inline uint8_t false_color_idx_for_ire(uint32_t ire, int is_vlog) {
     if (is_vlog) {
-        /* Panasonic V-Log L official IRE stops: 12.5% black, 42% 18%-grey, 50..56% skin, ~80% clip */
-        if (ire <= 13u) return COL_FC_PURPLE;
-        if (ire <= 22u) return COL_FC_BLUE;
-        if (ire >= 40u && ire <= 45u) return COL_FC_GREEN;
-        if (ire >= 50u && ire <= 56u) return COL_FC_PINK;
-        if (ire >= 79u) return COL_FC_RED;
-        if (ire >= 73u) return COL_FC_YELLOW;
-        return 0x00000000u;
+        /* Panasonic V-Log L official SMPTE IRE stops:
+         * 7.3% black floor (<=9% crushed/noise), 10..18% deep shadow, 42% 18%-grey,
+         * 50..56% skin (+1 stop), 72..77% highlight warning, >=78% GH5S V-Log L hard clip (~80 IRE) */
+        if (ire <= 9u)  return 1u; /* PURPLE */
+        if (ire <= 18u) return 2u; /* BLUE */
+        if (ire >= 40u && ire <= 44u) return 3u; /* GREEN */
+        if (ire >= 50u && ire <= 56u) return 4u; /* PINK */
+        if (ire >= 78u) return 6u; /* RED */
+        if (ire >= 72u) return 5u; /* YELLOW */
+        return 0u;
     } else {
         /* Broadcast Rec.709 IRE stops: <=4% crush, 42..48% 18%-grey, 64..72% skin, >=95% clip */
-        if (ire <= 4u)  return COL_FC_PURPLE;
-        if (ire <= 12u) return COL_FC_BLUE;
-        if (ire >= 42u && ire <= 48u) return COL_FC_GREEN;
-        if (ire >= 64u && ire <= 72u) return COL_FC_PINK;
-        if (ire >= 95u) return COL_FC_RED;
-        if (ire >= 88u) return COL_FC_YELLOW;
-        return 0x00000000u;
+        if (ire <= 4u)  return 1u;
+        if (ire <= 12u) return 2u;
+        if (ire >= 42u && ire <= 48u) return 3u;
+        if (ire >= 64u && ire <= 72u) return 4u;
+        if (ire >= 95u) return 6u;
+        if (ire >= 88u) return 5u;
+        return 0u;
     }
 }
 
-static void draw_spot_ire_pill(const Canvas *cv, uint32_t ire, int is_vlog, int32_t y_top) {
+/* Atomos / SmallHD 12-zone continuous full-spectrum thermal exposure scale */
+static const uint32_t FC_SPEC_PAL[12] = {
+    RGBA(0x8B, 0x2A, 0xE2, 0xC8), /*  0: Deep Violet (black clip)  */
+    RGBA(0x1D, 0x4E, 0xD8, 0xC4), /*  1: Royal Blue  (deep shadow) */
+    RGBA(0x0E, 0xA5, 0xE9, 0xC0), /*  2: Sky Cyan    (low shadow)  */
+    RGBA(0x14, 0xB8, 0xA6, 0xBC), /*  3: Teal        (-1 stop)     */
+    RGBA(0x52, 0x56, 0x60, 0xA8), /*  4: Dark Grey   (-0.5 stop)   */
+    RGBA(0x22, 0xC5, 0x5E, 0xC8), /*  5: Vivid Green (18% grey)    */
+    RGBA(0x9E, 0xA4, 0xB0, 0xA8), /*  6: Light Grey  (+0.5 stop)   */
+    RGBA(0xF4, 0x72, 0xB6, 0xC8), /*  7: Warm Pink   (+1 stop skin)*/
+    RGBA(0xFB, 0xBF, 0x24, 0xC6), /*  8: Amber Gold  (+2 stops)    */
+    RGBA(0xFA, 0xCC, 0x15, 0xCE), /*  9: Yellow      (shoulder)    */
+    RGBA(0xF9, 0x73, 0x16, 0xD4), /* 10: Orange      (near clip)   */
+    RGBA(0xEF, 0x2C, 0x2C, 0xDC), /* 11: Red         (hard clip)   */
+};
+
+static inline uint8_t spectrum_idx_for_ire(uint32_t ire, int is_vlog) {
+    if (is_vlog) {
+        if (ire <= 9u)  return 0u;
+        if (ire <= 16u) return 1u;
+        if (ire <= 25u) return 2u;
+        if (ire <= 34u) return 3u;
+        if (ire <= 39u) return 4u;
+        if (ire <= 44u) return 5u;
+        if (ire <= 49u) return 6u;
+        if (ire <= 56u) return 7u;
+        if (ire <= 65u) return 8u;
+        if (ire <= 72u) return 9u;
+        if (ire <= 77u) return 10u;
+        return 11u;
+    } else {
+        if (ire <= 4u)  return 0u;
+        if (ire <= 12u) return 1u;
+        if (ire <= 24u) return 2u;
+        if (ire <= 36u) return 3u;
+        if (ire <= 41u) return 4u;
+        if (ire <= 48u) return 5u;
+        if (ire <= 63u) return 6u;
+        if (ire <= 72u) return 7u;
+        if (ire <= 81u) return 8u;
+        if (ire <= 87u) return 9u;
+        if (ire <= 94u) return 10u;
+        return 11u;
+    }
+}
+
+static inline uint32_t false_color_for_ire(uint32_t ire, int is_vlog, int is_spec) {
+    if (is_spec) return FC_SPEC_PAL[spectrum_idx_for_ire(ire, is_vlog)];
+    static const uint32_t PAL[7] = {
+        0x00000000u, COL_FC_PURPLE, COL_FC_BLUE, COL_FC_GREEN, COL_FC_PINK, COL_FC_YELLOW, COL_FC_RED
+    };
+    return PAL[false_color_idx_for_ire(ire, is_vlog)];
+}
+
+static void draw_spot_ire_pill(const Canvas *cv, uint32_t ire, int is_vlog, int is_spec, int32_t y_top) {
     int32_t cx = cv->w >> 1;
     int32_t cy = cv->h >> 1;
     /* Crisp 14px center spot reticle */
     draw_box(cv, cx - 9, cy - 9, 18, 18, 2, COL_WHITE);
-    /* Compact IRE % pill below top HUD */
+    /* Fixed 4px-aligned 140px IRE % pill with left color swatch + crisp white text (ARRI/SmallHD style) */
     char ibuf[20];
     int p = 0;
     const char *pfx = is_vlog ? "V-LOG " : "IRE ";
@@ -2688,20 +3310,55 @@ static void draw_spot_ire_pill(const Canvas *cv, uint32_t ire, int is_vlog, int3
     for (int i = 0; nb[i]; i++) ibuf[p++] = nb[i];
     ibuf[p++] = '%';
     ibuf[p] = '\0';
-    int32_t pw = text_w(&FONT_SM, ibuf) + 20;
-    int32_t px = cx - (pw >> 1);
+    int32_t pw = text_w(&FONT_SM, ibuf) + 34;
+    if (pw < 140) pw = 140;
+    pw = (pw + 3) & ~3;
+    int32_t px = (cx - (pw >> 1)) & ~3;
     int32_t py = y_top + 8;
-    uint32_t acc = false_color_for_ire(ire, is_vlog);
+    uint32_t acc = false_color_for_ire(ire, is_vlog, is_spec);
     uint32_t bg  = RGBA(0x0A, 0x0B, 0x0E, 0xE6);
     fill_rect(cv, px, py, pw, 28, bg);
     draw_box(cv, px, py, pw, 28, 1, (acc != 0u) ? (acc | 0xFFu) : COL_STEEL);
-    draw_text_mid(cv, &FONT_SM, cx, py + 14, ibuf, (acc != 0u) ? (acc | 0xFFu) : COL_WHITE, bg);
+    if (acc != 0u) {
+        fill_rect(cv, px + 8, py + 6, 12, 16, acc | 0xFFu);
+        draw_text_mid(cv, &FONT_SM, px + 24 + ((pw - 28) >> 1), py + 14, ibuf, COL_WHITE, bg);
+    } else {
+        draw_text_mid(cv, &FONT_SM, px + (pw >> 1), py + 14, ibuf, COL_WHITE, bg);
+    }
+}
+
+/* Rolling 3-row [1,2,1] horizontal sum cache for 1x1 2D 3x3 Gaussian denoising of PA_B (10-bit) */
+static const uint16_t *ensure_hd10_hsum_row(const LiveHd10Plane *hd, int32_t target_by,
+                                            int32_t r_by[3], uint32_t *next_slot) {
+    if (target_by < 0) target_by = 0;
+    if ((uint32_t)target_by >= hd->h) target_by = (int32_t)(hd->h - 1u);
+    for (int s = 0; s < 3; s++) {
+        if (r_by[s] == target_by) return g_scope_tmp.u.fc.hsum_ring[s];
+    }
+    uint32_t slot = *next_slot;
+    *next_slot = (slot + 1u >= 3u) ? 0u : (slot + 1u);
+    r_by[slot] = target_by;
+    uint32_t bw = hd->w;
+    uint16_t *pr = g_scope_tmp.prow10;
+    uint16_t *hs = g_scope_tmp.u.fc.hsum_ring[slot];
+    unpack_hd10_row(hd->base + (uint32_t)target_by * hd->stride, bw, pr);
+    hs[0] = (uint16_t)((uint32_t)pr[0] * 3u + (uint32_t)pr[1]);
+    for (uint32_t x = 1u; x + 1u < bw; x++) {
+        hs[x] = (uint16_t)((uint32_t)pr[x - 1u] + ((uint32_t)pr[x] << 1) + (uint32_t)pr[x + 1u]);
+    }
+    hs[bw - 1u] = (uint16_t)((uint32_t)pr[bw - 2u] + (uint32_t)pr[bw - 1u] * 3u);
+    return hs;
 }
 
 static void draw_false_color_overlay(const Canvas *cv, volatile OsdCtrl *c, const LiveYPlane *pl,
-                                     int32_t y_top, int32_t y_bot) {
-    int is_vlog = (c->false_color_mode == FC_VLOG_L);
-    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 1u);
+                                     const LiveHd10Plane *hd, int32_t y_top, int32_t y_bot) {
+    static const uint32_t ARRI_PAL[7] = {
+        0x00000000u, COL_FC_PURPLE, COL_FC_BLUE, COL_FC_GREEN, COL_FC_PINK, COL_FC_YELLOW, COL_FC_RED
+    };
+    int is_spec = (c->false_color_mode == FC_SPECTRUM);
+    int is_vlog = (c->false_color_mode == FC_VLOG_L) || (is_spec && is_raw_vlog_plane());
+    int full_scale = (!is_vlog) && (*(volatile uint8_t *)ADDR_EEP_LUMINANCE == 0u);
+    const uint32_t *pal = is_spec ? FC_SPEC_PAL : ARRI_PAL;
 
     int32_t vx0 = (int32_t)pl->dst_x;
     int32_t vy0 = (int32_t)pl->dst_y;
@@ -2715,92 +3372,235 @@ static void draw_false_color_overlay(const Canvas *cv, volatile OsdCtrl *c, cons
     int32_t sy1 = ((vy0 + vh) < y_bot) ? (vy0 + vh) : y_bot;
     if (sy0 >= sy1 || vw < 32) return;
 
-    /* Clear lateral pillarbox margins if active aspect ratio is narrower than 900px (e.g. 4:3 or 1:1) */
+    /* Clear letterbox / pillarbox margins outside active video rectangle (never wipes active FC area!) */
+    if (sy0 > y_top) fill_rect(cv, 0, y_top, cv->w, sy0 - y_top, 0x00000000u);
+    if (sy1 < y_bot) fill_rect(cv, 0, sy1, cv->w, y_bot - sy1, 0x00000000u);
     if (vx0 > 0) fill_rect(cv, 0, sy0, vx0, sy1 - sy0, 0x00000000u);
     if (vx0 + vw < cv->w) fill_rect(cv, vx0 + vw, sy0, cv->w - (vx0 + vw), sy1 - sy0, 0x00000000u);
 
-    /* 16.16 fixed-point mapping from OSD 4x4 grid to live VOU0 YUV plane (zero division inside loop!) */
-    uint32_t step_sx_fp = div_u32(pl->w << 16, (uint32_t)vw);
-    uint32_t step_sy_fp = div_u32(pl->h << 16, (uint32_t)vh);
+    /* Pixel-exact scanline exclusions for left legend, top Spot IRE pill, active WF box & center reticle */
+    int32_t leg_x0 = 8, leg_y0 = y_top + 12, leg_x1 = 68, leg_y1 = y_top + 176;
+    int has_leg = (leg_y1 <= y_bot);
+    int32_t pill_x0 = ((cv->w >> 1) - 70) & ~3, pill_x1 = pill_x0 + 140;
+    int32_t pill_y0 = y_top + 8, pill_y1 = y_top + 36;
+    int has_wf_box = (c->waveform_mode == WF_BR || c->waveform_mode == WF_BL) && (y_bot - y_top >= 138);
+    int32_t wbx0 = (c->waveform_mode == WF_BL) ? 12 : (cv->w - 240);
+    int32_t wby0 = y_bot - 134;
+    int32_t wbx1 = wbx0 + 228, wby1 = wby0 + 126;
+    int32_t ret_x0 = (cv->w >> 1) - 9, ret_x1 = (cv->w >> 1) + 9;
+    int32_t ret_y0 = (cv->h >> 1) - 9, ret_y1 = (cv->h >> 1) + 9;
 
-    for (int32_t oy = sy0; oy < sy1; oy += 4) {
-        int32_t bh = (oy + 4 <= sy1) ? 4 : (sy1 - oy);
-        uint32_t py = (((uint32_t)(oy - vy0) * step_sy_fp) >> 16);
-        if (py >= pl->h) py = pl->h - 1u;
-        const volatile uint8_t *yrow = pl->y_base + py * pl->byte_stride + pl->y_off;
-        uint32_t sx_fp = step_sx_fp << 1;
+    if (pl->is_memocon != 0u && hd != (const LiveHd10Plane *)0 && hd->valid) {
+        /* Full native 1x1 (900x600) False Color: crop-aligned 2D 3x3 Gaussian on 10-bit PA_B
+         * + pre-baked PAVA LUT + 32-byte AXI3 STMIA burst flush (~5-6x faster, ~25fps!) */
+        uint8_t *cidx_lut = g_scope_tmp.u.fc.cidx_lut10;
+        const uint8_t *lut10 = g_scope_tmp.lut10;
+        for (uint32_t v = 0u; v < 1024u; v++) {
+            uint32_t ire = y_to_ire(lut10[v], full_scale);
+            cidx_lut[v] = is_spec ? spectrum_idx_for_ire(ire, is_vlog)
+                                  : false_color_idx_for_ire(ire, is_vlog);
+        }
 
-        if (bh == 4) {
-            volatile uint32_t *r0 = (volatile uint32_t *)(cv->base + oy * cv->stride);
-            volatile uint32_t *r1 = (volatile uint32_t *)(cv->base + (oy + 1) * cv->stride);
-            volatile uint32_t *r2 = (volatile uint32_t *)(cv->base + (oy + 2) * cv->stride);
-            volatile uint32_t *r3 = (volatile uint32_t *)(cv->base + (oy + 3) * cv->stride);
-            int32_t ox = vx0;
-            for (; ox + 4 <= vx0 + vw; ox += 4) {
-                uint32_t px = sx_fp >> 16;
-                if (px >= pl->w) px = pl->w - 1u;
-                sx_fp += (step_sx_fp << 2);
-                uint32_t col = false_color_for_ire(y_to_ire(yrow[px * pl->step_x], full_scale), is_vlog);
-                r0[ox] = col; r0[ox + 1] = col; r0[ox + 2] = col; r0[ox + 3] = col;
-                r1[ox] = col; r1[ox + 1] = col; r1[ox + 2] = col; r1[ox + 3] = col;
-                r2[ox] = col; r2[ox + 1] = col; r2[ox + 2] = col; r2[ox + 3] = col;
-                r3[ox] = col; r3[ox + 1] = col; r3[ox + 2] = col; r3[ox + 3] = col;
+        uint32_t bh = hd->h;
+        uint32_t step_bx_fp = div_u32(hd->crop_w << 16, (uint32_t)vw);
+        uint32_t step_by_fp = div_u32(hd->crop_h << 16, (uint32_t)vh);
+        uint32_t bx0_fp     = (hd->crop_x0 << 16) + (step_bx_fp >> 1);
+        int32_t  r_by[3] = { -1, -1, -1 };
+        uint32_t next_slot = 0u;
+        uint32_t chunk[64];
+
+        for (int32_t cur_y = sy0; cur_y < sy1; cur_y++) {
+            int32_t by = (int32_t)hd->crop_y0 + (int32_t)((((uint32_t)(cur_y - vy0) * step_by_fp) >> 16));
+            if ((uint32_t)by >= bh) by = (int32_t)(bh - 1u);
+            const uint16_t *h0 = ensure_hd10_hsum_row(hd, by - 1, r_by, &next_slot);
+            const uint16_t *h1 = ensure_hd10_hsum_row(hd, by,     r_by, &next_slot);
+            const uint16_t *h2 = ensure_hd10_hsum_row(hd, by + 1, r_by, &next_slot);
+
+            volatile uint32_t *dst = (volatile uint32_t *)(cv->base + cur_y * cv->stride) + vx0;
+            int s_leg  = has_leg && (cur_y >= leg_y0) && (cur_y < leg_y1);
+            int s_pill = (cur_y >= pill_y0) && (cur_y < pill_y1);
+            int s_wf   = has_wf_box && (cur_y >= wby0) && (cur_y < wby1);
+            int s_ret  = (cur_y >= ret_y0) && (cur_y < ret_y1);
+            int ret_bar = s_ret && (cur_y < ret_y0 + 2 || cur_y >= ret_y1 - 2);
+            uint32_t bx_fp = bx0_fp;
+
+            for (int32_t ox0 = 0; ox0 < vw; ox0 += 64) {
+                int32_t cnt = (ox0 + 64 <= vw) ? 64 : (vw - ox0);
+                int32_t ax0 = vx0 + ox0;
+                int32_t ax1 = ax0 + cnt;
+                int hit_ex = (s_leg  && ax1 > leg_x0  && ax0 < leg_x1)
+                          || (s_pill && ax1 > pill_x0 && ax0 < pill_x1)
+                          || (s_wf   && ax1 > wbx0    && ax0 < wbx1);
+
+                for (int32_t i = 0; i < cnt; i++) {
+                    uint32_t bx = bx_fp >> 16;
+                    bx_fp += step_bx_fp;
+                    uint32_t v10 = ((uint32_t)h0[bx] + ((uint32_t)h1[bx] << 1) + (uint32_t)h2[bx] + 8u) >> 4;
+                    chunk[i] = pal[cidx_lut[v10]];
+                }
+
+                if (s_ret && ax1 > ret_x0 && ax0 < ret_x1) {
+                    int32_t r0 = (ret_x0 > ax0) ? (ret_x0 - ax0) : 0;
+                    int32_t r1 = (ret_x1 < ax1) ? (ret_x1 - ax0) : cnt;
+                    if (ret_bar) {
+                        for (int32_t i = r0; i < r1; i++) chunk[i] = COL_WHITE;
+                    } else {
+                        for (int32_t i = r0; i < r1; i++) {
+                            int32_t ax = ax0 + i;
+                            if (ax < ret_x0 + 2 || ax >= ret_x1 - 2) chunk[i] = COL_WHITE;
+                        }
+                    }
+                }
+
+                if (!hit_ex) {
+                    burst_copy_u32(dst + ox0, chunk, (uint32_t)cnt);
+                } else {
+                    for (int32_t i = 0; i < cnt; i++) {
+                        int32_t ax = ax0 + i;
+                        if ((s_leg && ax >= leg_x0 && ax < leg_x1)
+                            || (s_pill && ax >= pill_x0 && ax < pill_x1)
+                            || (s_wf && ax >= wbx0 && ax < wbx1)) {
+                            continue;
+                        }
+                        dst[ox0 + i] = chunk[i];
+                    }
+                }
             }
-            if (ox < vx0 + vw) {
-                uint32_t px = sx_fp >> 16;
-                if (px >= pl->w) px = pl->w - 1u;
-                uint32_t col = false_color_for_ire(y_to_ire(yrow[px * pl->step_x], full_scale), is_vlog);
-                fill_rect(cv, ox, oy, (vx0 + vw) - ox, 4, col);
+        }
+    } else {
+        /* Fallback (Playback, MF Zoom, Selfie Flip, or linear YUV plane): 4x4px MEMOCON q_Y or linear Y */
+        uint32_t step_sx_fp = div_u32(pl->w << 16, (uint32_t)vw);
+        uint32_t step_sy_fp = div_u32(pl->h << 16, (uint32_t)vh);
+        int32_t nblk = vw >> 2;
+        if (nblk > 240) nblk = 240;
+        int32_t leg_b0  = (leg_x0 > vx0) ? ((leg_x0 - vx0) >> 2) : 0;
+        int32_t leg_b1  = (leg_x1 > vx0) ? ((leg_x1 - vx0 + 3) >> 2) : 0;
+        int32_t pill_b0 = (pill_x0 > vx0) ? ((pill_x0 - vx0) >> 2) : 0;
+        int32_t pill_b1 = (pill_x1 > vx0) ? ((pill_x1 - vx0 + 3) >> 2) : 0;
+        int32_t wf_b0   = (wbx0 > vx0) ? ((wbx0 - vx0) >> 2) : 0;
+        int32_t wf_b1   = (wbx1 > vx0) ? ((wbx1 - vx0 + 3) >> 2) : 0;
+        uint8_t *row_y    = g_scope_tmp.u.fb.row_y;
+        uint8_t *row_cidx = g_scope_tmp.u.fb.row_cidx;
+        uint32_t nt       = pl->ntiles;
+
+        for (int32_t oy = sy0; oy < sy1; oy += 4) {
+            int32_t bh_cur = (oy + 4 <= sy1) ? 4 : (sy1 - oy);
+            uint32_t py = (((uint32_t)(oy - vy0) * step_sy_fp) >> 16);
+            uint32_t sx_fp = step_sx_fp << 1;
+
+            if (pl->is_memocon != 0u) {
+                uint32_t stripe = py >> 1;
+                if (stripe >= pl->nstripes) stripe = pl->nstripes - 1u;
+                read_memocon_stripe_y(pl, stripe, row_y);
+                for (int32_t bi = 0; bi < nblk; bi++) {
+                    uint32_t px = sx_fp >> 16;
+                    if (px >= pl->w) px = pl->w - 1u;
+                    sx_fp += (step_sx_fp << 2);
+                    uint32_t t = px >> 5;
+                    if (t >= nt) t = nt - 1u;
+                    uint32_t t1 = (t + 1u < nt) ? (t + 1u) : t;
+                    int32_t yl = (int32_t)row_y[t];
+                    int32_t dy = (int32_t)row_y[t1] - yl;
+                    uint8_t yv = (dy >= -18 && dy <= 18)
+                               ? (uint8_t)(((yl << 5) + (int32_t)(px & 31u) * dy + 16) >> 5)
+                               : (uint8_t)yl;
+                    uint32_t ire = y_to_ire(yv, full_scale);
+                    row_cidx[bi] = is_spec ? spectrum_idx_for_ire(ire, is_vlog)
+                                           : false_color_idx_for_ire(ire, is_vlog);
+                }
+            } else {
+                if (py >= pl->h) py = pl->h - 1u;
+                const volatile uint8_t *yrow = pl->y_base + py * pl->byte_stride + pl->y_off;
+                for (int32_t bi = 0; bi < nblk; bi++) {
+                    uint32_t px = sx_fp >> 16;
+                    if (px >= pl->w) px = pl->w - 1u;
+                    sx_fp += (step_sx_fp << 2);
+                    uint32_t ire = y_to_ire(yrow[px * pl->step_x], full_scale);
+                    row_cidx[bi] = is_spec ? spectrum_idx_for_ire(ire, is_vlog)
+                                           : false_color_idx_for_ire(ire, is_vlog);
+                }
+            }
+
+            for (int32_t dy = 0; dy < bh_cur; dy++) {
+                int32_t cur_y = oy + dy;
+                volatile uint32_t *row_base = (volatile uint32_t *)(cv->base + cur_y * cv->stride);
+                volatile uint32_t *dst = row_base + vx0;
+                int s_leg  = has_leg && (cur_y >= leg_y0) && (cur_y < leg_y1);
+                int s_pill = (cur_y >= pill_y0) && (cur_y < pill_y1);
+                int s_wf   = has_wf_box && (cur_y >= wby0) && (cur_y < wby1);
+                for (int32_t bi = 0; bi < nblk; bi++) {
+                    if ((s_leg && bi >= leg_b0 && bi < leg_b1)
+                        || (s_pill && bi >= pill_b0 && bi < pill_b1)
+                        || (s_wf && bi >= wf_b0 && bi < wf_b1)) {
+                        continue;
+                    }
+                    uint32_t col = pal[row_cidx[bi]];
+                    int32_t x = bi << 2;
+                    dst[x] = col; dst[x + 1] = col; dst[x + 2] = col; dst[x + 3] = col;
+                }
+                if (cur_y >= ret_y0 && cur_y < ret_y1) {
+                    if (cur_y < ret_y0 + 2 || cur_y >= ret_y1 - 2) {
+                        for (int32_t rx = ret_x0; rx < ret_x1; rx++) row_base[rx] = COL_WHITE;
+                    } else {
+                        row_base[ret_x0] = COL_WHITE;     row_base[ret_x0 + 1] = COL_WHITE;
+                        row_base[ret_x1 - 2] = COL_WHITE; row_base[ret_x1 - 1] = COL_WHITE;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Compact IRE scale legend on left edge (ARRI 6-swatch or Atomos 12-step vertical gradient) */
+    int32_t lx = 8, ly = y_top + 12;
+    if (ly + 164 <= y_bot) {
+        uint32_t lbg = RGBA(0x0A, 0x0B, 0x0E, 0xE4);
+        fill_rect(cv, lx, ly, 60, 164, lbg);
+        draw_box(cv, lx, ly, 60, 164, 1, COL_STEEL);
+        const char *hdr = is_spec ? (is_vlog ? "VL-SP" : "SPEC") : (is_vlog ? "V-LOG" : "R.709");
+        draw_text_mid(cv, &FONT_SM, lx + 30, ly + 13, hdr, COL_WHITE, lbg);
+        if (is_spec) {
+            static const char *const SLBL_VLOG[6] = { "78+", "70", "52", "42", "20", " 9" };
+            static const char *const SLBL_709[6]  = { "95+", "85", "68", "45", "18", " 4" };
+            const char *const *sl = is_vlog ? SLBL_VLOG : SLBL_709;
+            for (int i = 0; i < 12; i++) {
+                fill_rect(cv, lx + 6, ly + 26 + i * 11, 14, 11, FC_SPEC_PAL[11 - i] | 0xFFu);
+            }
+            for (int i = 0; i < 6; i++) {
+                draw_text(cv, &FONT_SM, lx + 24, ly + 31 + i * 22, sl[i], COL_TEXT, lbg);
             }
         } else {
-            for (int32_t ox = vx0; ox < vx0 + vw; ox += 4) {
-                uint32_t px = sx_fp >> 16;
-                if (px >= pl->w) px = pl->w - 1u;
-                sx_fp += (step_sx_fp << 2);
-                uint32_t col = false_color_for_ire(y_to_ire(yrow[px * pl->step_x], full_scale), is_vlog);
-                int32_t bw = (ox + 4 <= vx0 + vw) ? 4 : ((vx0 + vw) - ox);
-                fill_rect(cv, ox, oy, bw, bh, col);
+            static const uint32_t FC_SWATCH[6] = {
+                COL_FC_RED, COL_FC_YELLOW, COL_FC_PINK, COL_FC_GREEN, COL_FC_BLUE, COL_FC_PURPLE
+            };
+            static const char *const LBL_VLOG[6] = { "78+", "74", "52", "42", "15", " 9" };
+            static const char *const LBL_709[6]  = { "95+", "90", "68", "45", "10", " 4" };
+            const char *const *lbls = is_vlog ? LBL_VLOG : LBL_709;
+            for (int i = 0; i < 6; i++) {
+                int32_t sy = ly + 26 + i * 22;
+                fill_rect(cv, lx + 6, sy, 14, 18, FC_SWATCH[i] | 0xFFu);
+                draw_text(cv, &FONT_SM, lx + 24, sy + 9, lbls[i], COL_TEXT, lbg);
             }
         }
     }
 
-    /* Compact 6-zone IRE scale legend on left edge + live center Spot IRE % */
-    static const uint32_t FC_SWATCH[6] = {
-        COL_FC_RED, COL_FC_YELLOW, COL_FC_PINK, COL_FC_GREEN, COL_FC_BLUE, COL_FC_PURPLE
-    };
-    static const char *const LBL_VLOG[6] = { "80+", "75", "52", "42", "18", "13" };
-    static const char *const LBL_709[6]  = { "95+", "90", "68", "45", "10", " 4" };
-    const char *const *lbls = is_vlog ? LBL_VLOG : LBL_709;
-    int32_t lx = 10, ly = y_top + 14;
-    if (ly + 166 <= y_bot) {
-        uint32_t lbg = RGBA(0x0A, 0x0B, 0x0E, 0xE4);
-        fill_rect(cv, lx, ly, 58, 164, lbg);
-        draw_box(cv, lx, ly, 58, 164, 1, COL_STEEL);
-        draw_text_mid(cv, &FONT_SM, lx + 29, ly + 13, is_vlog ? "V-LOG" : "R.709", COL_WHITE, lbg);
-        for (int i = 0; i < 6; i++) {
-            int32_t sy = ly + 26 + i * 22;
-            fill_rect(cv, lx + 5, sy, 14, 18, FC_SWATCH[i] | 0xFFu);
-            draw_text(cv, &FONT_SM, lx + 23, sy + 9, lbls[i], COL_TEXT, lbg);
-        }
-    }
-
-    uint32_t sire = sample_center_spot_ire(pl, full_scale);
+    uint32_t sire = sample_center_spot_ire(pl, hd, full_scale);
     c->spot_ire = (uint8_t)sire;
-    draw_spot_ire_pill(cv, sire, is_vlog, y_top);
+    draw_spot_ire_pill(cv, sire, is_vlog, is_spec, y_top);
 }
 
 static void draw_waveform_overlay(const Canvas *cv, volatile OsdCtrl *c, const LiveYPlane *pl,
-                                  int32_t y_top, int32_t y_bot) {
+                                  const LiveHd10Plane *hd, int32_t y_top, int32_t y_bot) {
     uint8_t wf = c->waveform_mode;
     if (wf == WF_OFF || wf >= WF_COUNT) return;
-    int is_vlog = (*(volatile uint8_t *)ADDR_PHOTO_STYLE_CUR == 14u) || (c->false_color_mode == FC_VLOG_L);
-    int full_scale = is_vlog || (*(volatile uint8_t *)ADDR_EEP_LUMINANCE != 1u);
-    uint32_t sire = sample_center_spot_ire(pl, full_scale);
+    int raw_vlog = is_raw_vlog_plane();
+    int is_vlog = raw_vlog || (c->false_color_mode == FC_VLOG_L && *(volatile uint8_t *)ADDR_EEP_VLOG_ASSIST == 0u);
+    int full_scale = (!is_vlog) && (*(volatile uint8_t *)ADDR_EEP_LUMINANCE == 0u);
+    uint32_t sire = sample_center_spot_ire(pl, hd, full_scale);
     c->spot_ire = (uint8_t)sire;
 
     if (wf == WF_SPOT) {
-        if (c->false_color_mode != FC_VLOG_L && c->false_color_mode != FC_REC709) {
-            draw_spot_ire_pill(cv, sire, is_vlog, y_top);
+        if (!is_fc_overlay_mode(c->false_color_mode)) {
+            draw_spot_ire_pill(cv, sire, is_vlog, 0, y_top);
         }
         return;
     }
@@ -2812,10 +3612,15 @@ static void draw_waveform_overlay(const Canvas *cv, volatile OsdCtrl *c, const L
     uint32_t sbg = RGBA(0x0A, 0x0B, 0x0E, 0xE4);
     uint32_t pbg = RGBA(0x07, 0x08, 0x0A, 0xEE);
 
-    fill_rect(cv, bx, by, bw, bh, sbg);
+    /* Paint ONLY outer header/margins (never erase the 192x100 plot first -> zero front-buffer flash!) */
+    int32_t px0 = bx + 28, py0 = by + 21;
+    fill_rect(cv, bx, by, bw, 21, sbg);
+    fill_rect(cv, bx, py0, 28, bh - 21, sbg);
+    fill_rect(cv, px0 + 192, py0, bw - (28 + 192), bh - 21, sbg);
+    fill_rect(cv, px0, py0 + 100, 192, bh - (21 + 100), sbg);
     draw_box(cv, bx, by, bw, bh, 1, COL_STEEL);
 
-    /* Header strip (20px): "V-LOG WF" / "LUMA WF" + live "SPOT XX%" */
+    /* Header strip (20px): "V-LOG WF" / "LUMA WF" + live "IRE XX%" */
     draw_text(cv, &FONT_SM, bx + 8, by + 11, is_vlog ? "V-LOG WF" : "LUMA WF", COL_CYAN, sbg);
     char sbuf[16];
     int sp = 0;
@@ -2826,56 +3631,146 @@ static void draw_waveform_overlay(const Canvas *cv, volatile OsdCtrl *c, const L
     sbuf[sp++] = '%'; sbuf[sp] = '\0';
     draw_text_right(cv, &FONT_SM, bx + bw - 8, by + 11, sbuf, COL_AMBER, sbg);
 
-    /* 192x100 Luma Waveform plot (96 columns x 2px, 50 vertical 2-IRE buckets x 2px) */
-    int32_t px0 = bx + 28, py0 = by + 21;
-    fill_rect(cv, px0, py0, 192, 100, pbg);
-    /* Reference IRE graticules: 80% (clip/shoulder) and 42% (V-Log mid-grey) or 50% */
+    /* Reference IRE axis labels */
+    uint32_t mid_bin = is_vlog ? 21u : 25u;
     int32_t gy80  = py0 + 100 - 80;
     int32_t gymid = py0 + 100 - (is_vlog ? 42 : 50);
-    fill_rect(cv, px0, gy80,  192, 1, RGBA(0xF5, 0xA6, 0x23, 0x68));
-    fill_rect(cv, px0, gymid, 192, 1, RGBA(0x2E, 0xCC, 0x71, 0x68));
     draw_text(cv, &FONT_SM, bx + 4, gy80,  "80", COL_AMBER, sbg);
     draw_text(cv, &FONT_SM, bx + 4, gymid, is_vlog ? "42" : "50", COL_GREEN, sbg);
     draw_text(cv, &FONT_SM, bx + 8, py0 + 93, "0", COL_DIM, sbg);
 
-    uint32_t step_x_fp = div_u32(pl->w << 16, 96u);
-    uint32_t step_y_fp = div_u32(pl->h << 16, 32u);
-    uint8_t bins[50];
+    uint32_t clip_bin = is_vlog ? 40u : 47u;
+    uint32_t col_g80  = RGBA(0x52, 0x39, 0x12, 0xEE);
+    uint32_t col_gmid = RGBA(0x16, 0x48, 0x2A, 0xEE);
 
-    for (uint32_t col = 0u; col < 96u; col++) {
-        for (int b = 0; b < 50; b++) bins[b] = 0u;
-        uint32_t sx = (((col * step_x_fp) + (step_x_fp >> 1)) >> 16);
-        if (sx >= pl->w) sx = pl->w - 1u;
-        uint32_t xbyte = pl->y_off + sx * pl->step_x;
+    if (pl->is_memocon != 0u && hd != (const LiveHd10Plane *)0 && hd->valid) {
+        /* HD 96-column (2px) Waveform: 64-row scan over crop-aligned 10-bit PA_B + PAVA lut10 */
+        for (uint32_t col = 0u; col < 96u; col++) {
+            for (uint32_t b = 0u; b < 50u; b++) g_scope_tmp.u.wf_bins[col][b] = 0u;
+        }
+        uint32_t hdw = hd->w, hdh = hd->h;
+        uint32_t step_qx_fp = div_u32(hd->crop_w << 16, 96u);
+        uint32_t step_by_fp = div_u32(hd->crop_h << 16, 64u);
+        uint16_t *prow10 = g_scope_tmp.prow10;
+        const uint8_t *lut10 = g_scope_tmp.lut10;
 
-        uint32_t sy_fp = step_y_fp >> 1;
-        for (uint32_t r = 0u; r < 32u; r++) {
-            uint32_t sy = sy_fp >> 16;
-            if (sy >= pl->h) sy = pl->h - 1u;
-            sy_fp += step_y_fp;
-            uint8_t yv = pl->y_base[sy * pl->byte_stride + xbyte];
-            uint32_t bin = y_to_ire(yv, full_scale) >> 1;
-            if (bin >= 50u) bin = 49u;
-            bins[bin]++;
+        uint32_t by_fp = (hd->crop_y0 << 16) + (step_by_fp >> 1);
+        for (uint32_t r = 0u; r < 64u; r++) {
+            uint32_t ry = by_fp >> 16;
+            if (ry >= hdh) ry = hdh - 1u;
+            by_fp += step_by_fp;
+            unpack_hd10_row(hd->base + ry * hd->stride, hdw, prow10);
+
+            uint32_t qx_fp = (hd->crop_x0 << 16) + (step_qx_fp >> 1);
+            for (uint32_t col = 0u; col < 96u; col++) {
+                uint32_t qx = qx_fp >> 16;
+                if (qx >= hdw) qx = hdw - 1u;
+                qx_fp += step_qx_fp;
+                uint32_t bin = y_to_ire(lut10[prow10[qx]], full_scale) >> 1;
+                if (bin >= 50u) bin = 49u;
+                g_scope_tmp.u.wf_bins[col][bin]++;
+            }
         }
 
-        int32_t ox = px0 + (int32_t)(col << 1);
-        uint32_t clip_bin = is_vlog ? 40u : 47u;
-        for (uint32_t b = 0u; b < 50u; b++) {
-            uint8_t cnt = bins[b];
-            if (cnt == 0u) continue;
-            uint32_t ccol;
-            if (b >= clip_bin) {
-                ccol = (cnt >= 3u) ? COL_RED : COL_AMBER;
-            } else if (cnt >= 5u) {
-                ccol = COL_WHITE;
-            } else if (cnt >= 2u) {
-                ccol = COL_GREEN;
-            } else {
-                ccol = RGBA(0x1E, 0x8E, 0x68, 0xEE);
+        for (uint32_t col = 0u; col < 96u; col++) {
+            int32_t ox = px0 + (int32_t)(col << 1);
+            for (uint32_t b = 0u; b < 50u; b++) {
+                uint8_t cnt = g_scope_tmp.u.wf_bins[col][b];
+                uint32_t ccol;
+                if (cnt == 0u) {
+                    ccol = (b == 40u) ? col_g80 : ((b == mid_bin) ? col_gmid : pbg);
+                } else if (b >= clip_bin) {
+                    ccol = (cnt >= 5u) ? COL_RED : COL_AMBER;
+                } else if (cnt >= 8u) {
+                    ccol = COL_WHITE;
+                } else if (cnt >= 3u) {
+                    ccol = COL_GREEN;
+                } else {
+                    ccol = RGBA(0x1E, 0x8E, 0x68, 0xEE);
+                }
+                int32_t oy = py0 + 98 - (int32_t)(b << 1);
+                fill_rect(cv, ox, oy, 2, 2, ccol);
             }
-            int32_t oy = py0 + 98 - (int32_t)(b << 1);
-            fill_rect(cv, ox, oy, 2, 2, ccol);
+        }
+    } else if (pl->is_memocon != 0u) {
+        /* Fallback MEMOCON tile anchors with q_Y decoding (Playback / Zoom / Selfie) */
+        uint8_t bins[50];
+        uint32_t nt = pl->ntiles;
+        uint32_t tb = pl->tile_bytes;
+        uint32_t step_s_fp = div_u32(pl->nstripes << 16, 64u);
+        for (uint32_t t = 0u; t < nt; t++) {
+            for (int b = 0; b < 50; b++) bins[b] = 0u;
+            uint32_t toff = t * tb;
+            uint32_t s_fp = step_s_fp >> 1;
+            for (uint32_t r = 0u; r < 64u; r++) {
+                uint32_t sy = s_fp >> 16;
+                if (sy >= pl->nstripes) sy = pl->nstripes - 1u;
+                s_fp += step_s_fp;
+                uint8_t yv = memocon_tile_y_ptr(pl->y_base + sy * pl->byte_stride + toff, tb, (uint32_t *)0);
+                uint32_t bin = y_to_ire(yv, full_scale) >> 1;
+                if (bin >= 50u) bin = 49u;
+                bins[bin]++;
+            }
+            int32_t x0 = px0 + (int32_t)div_u32(t * 192u, nt);
+            int32_t x1 = px0 + (int32_t)div_u32((t + 1u) * 192u, nt);
+            int32_t cw = (x1 > x0) ? (x1 - x0) : 1;
+            for (uint32_t b = 0u; b < 50u; b++) {
+                uint8_t cnt = bins[b];
+                uint32_t ccol;
+                if (cnt == 0u) {
+                    ccol = (b == 40u) ? col_g80 : ((b == mid_bin) ? col_gmid : pbg);
+                } else if (b >= clip_bin) {
+                    ccol = (cnt >= 5u) ? COL_RED : COL_AMBER;
+                } else if (cnt >= 8u) {
+                    ccol = COL_WHITE;
+                } else if (cnt >= 3u) {
+                    ccol = COL_GREEN;
+                } else {
+                    ccol = RGBA(0x1E, 0x8E, 0x68, 0xEE);
+                }
+                int32_t oy = py0 + 98 - (int32_t)(b << 1);
+                fill_rect(cv, x0, oy, cw, 2, ccol);
+            }
+        }
+    } else {
+        uint8_t bins[50];
+        uint32_t step_x_fp = div_u32(pl->w << 16, 96u);
+        uint32_t step_y_fp = div_u32(pl->h << 16, 32u);
+        for (uint32_t col = 0u; col < 96u; col++) {
+            for (int b = 0; b < 50; b++) bins[b] = 0u;
+            uint32_t sx = (((col * step_x_fp) + (step_x_fp >> 1)) >> 16);
+            if (sx >= pl->w) sx = pl->w - 1u;
+            uint32_t xbyte = pl->y_off + sx * pl->step_x;
+
+            uint32_t sy_fp = step_y_fp >> 1;
+            for (uint32_t r = 0u; r < 32u; r++) {
+                uint32_t sy = sy_fp >> 16;
+                if (sy >= pl->h) sy = pl->h - 1u;
+                sy_fp += step_y_fp;
+                uint8_t yv = pl->y_base[sy * pl->byte_stride + xbyte];
+                uint32_t bin = y_to_ire(yv, full_scale) >> 1;
+                if (bin >= 50u) bin = 49u;
+                bins[bin]++;
+            }
+
+            int32_t ox = px0 + (int32_t)(col << 1);
+            for (uint32_t b = 0u; b < 50u; b++) {
+                uint8_t cnt = bins[b];
+                uint32_t ccol;
+                if (cnt == 0u) {
+                    ccol = (b == 40u) ? col_g80 : ((b == mid_bin) ? col_gmid : pbg);
+                } else if (b >= clip_bin) {
+                    ccol = (cnt >= 3u) ? COL_RED : COL_AMBER;
+                } else if (cnt >= 5u) {
+                    ccol = COL_WHITE;
+                } else if (cnt >= 2u) {
+                    ccol = COL_GREEN;
+                } else {
+                    ccol = RGBA(0x1E, 0x8E, 0x68, 0xEE);
+                }
+                int32_t oy = py0 + 98 - (int32_t)(b << 1);
+                fill_rect(cv, ox, oy, 2, 2, ccol);
+            }
         }
     }
     draw_box(cv, px0 - 1, py0 - 1, 194, 102, 1, COL_BORDER);
@@ -3317,28 +4212,31 @@ static int draw_liveview_overlays(const Canvas *cv, volatile OsdCtrl *c, const U
         wrote = 1;
     }
 
-    int fc_active = (c->false_color_mode == FC_VLOG_L || c->false_color_mode == FC_REC709);
+    int fc_active = is_fc_overlay_mode(c->false_color_mode);
     int wf_active = (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT);
     int32_t scope_y_top = (prof == HUD_PROF_TOP || prof == HUD_PROF_FULL) ? 46
                         : ((prof == HUD_PROF_MINIMAL) ? 34 : 0);
+    /* Preserve Panasonic's 56px bottom exposure bar (F/SS/ISO) in TOP, MINIMAL, and OFF! */
     int32_t scope_y_bot = (prof == HUD_PROF_FULL || prof == HUD_PROF_AUDIO) ? (cv->h - 46)
-                        : ((prof == HUD_PROF_TOP) ? (cv->h - 56) : cv->h);
+                        : (cv->h - 56);
 
     if (fc_active || wf_active) {
         LiveYPlane ypl;
         if (get_live_pic_plane(&ypl)) {
+            LiveHd10Plane hd;
+            (void)prepare_hd10_luma(&ypl, &hd);
             if (fc_active) {
-                draw_false_color_overlay(cv, c, &ypl, scope_y_top, scope_y_bot);
+                draw_false_color_overlay(cv, c, &ypl, &hd, scope_y_top, scope_y_bot);
                 wrote = 1;
             }
             if (wf_active) {
-                draw_waveform_overlay(cv, c, &ypl, scope_y_top, scope_y_bot);
+                draw_waveform_overlay(cv, c, &ypl, &hd, scope_y_top, scope_y_bot);
                 wrote = 1;
             }
             c->fc_dirty = 2u;
         }
     } else if (c->fc_dirty > 0u) {
-        fill_rect(cv, 0, scope_y_top, cv->w, scope_y_bot - scope_y_top, 0x00000000u);
+        fill_rect(cv, 0, 0, cv->w, cv->h, 0x00000000u);
         c->fc_dirty--;
         redraw_chrome = 1;
         wrote = 1;
@@ -4092,18 +4990,20 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
                 : (fr ? "Affiche le V-Log L brut plat (sans LUT de pr" G_e_ac "visualisation)."
                       : "Shows raw flat V-Log L image without preview LUT.");
         case ITEM_FALSE_COLOR: {
-            static const char *const T[4][2] = {
+            static const char *const T[5][2] = {
                 { "False Color off: normal full-color LiveView.",
                   "False Color coup" G_e_ac " : LiveView couleur normal." },
-                { "V-Log L: Pink=skin (42-55%), Green=18%, Red=clip >80%.",
-                  "V-Log L : Rose=peau (42-55%), Vert=18%, Rouge=clip >80%." },
-                { "Rec.709: Pink=skin (60-70%), Green=42%, Red=clip >95%.",
-                  "Rec.709 : Rose=peau (60-70%), Vert=42%, Rouge=clip >95%." },
+                { "V-Log L: Pink=skin (50-56%), Green=18%, Red=clip >78%.",
+                  "V-Log L : Rose=peau (50-56%), Vert=18%, Rouge=clip >78%." },
+                { "Rec.709: Pink=skin (64-72%), Green=42%, Red=clip >95%.",
+                  "Rec.709 : Rose=peau (64-72%), Vert=42%, Rouge=clip >95%." },
                 { "Pure B&W viewfinder (records color) to judge contrast.",
-                  "Viseur N&B pur (enregistre en couleur) pour le contraste." }
+                  "Viseur N&B pur (enregistre en couleur) pour le contraste." },
+                { "12-zone thermal exposure map (Atomos/SmallHD, auto VLog/709).",
+                  "Carte thermique 12 zones (Atomos/SmallHD, auto VLog/709)." }
             };
             uint32_t fc = c->false_color_mode;
-            return T[fc < 4u ? fc : 0u][fr];
+            return T[fc < FC_COUNT ? fc : 0u][fr];
         }
         case ITEM_WAVEFORM: {
             static const char *const T[4][2] = {
@@ -4155,8 +5055,8 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
                                     : "AFF: locks focus then tracks if subject moves.";
             if (af == 8u) return fr ? "AFC : suivi autofocus continu en mouvement."
                                     : "AFC: continuous autofocus tracking for motion.";
-            return fr ? "Mise au point manuelle pure (MF) — id" G_e_ac "al avec Peaking."
-                      : "Pure Manual Focus (MF) — pair with Focus Peaking.";
+            return fr ? "Mise au point manuelle pure (MF) - id" G_e_ac "al avec Peaking."
+                      : "Pure Manual Focus (MF) - pair with Focus Peaking.";
         }
         case ITEM_PEAKING: {
             static const char *const T[3][2] = {
@@ -4622,7 +5522,7 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
         c->last_hud_fb = 0u; /* Force fresh HUD chrome when returning to LiveView */
 
         if (is_prev) {
-            int fc_on = (c->false_color_mode == FC_VLOG_L || c->false_color_mode == FC_REC709);
+            int fc_on = is_fc_overlay_mode(c->false_color_mode);
             int wf_on = (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT);
             volatile uint32_t *sent_tl = (volatile uint32_t *)(cv->base + 16 * cv->stride) + 4;
             volatile uint32_t *sent_tr = (volatile uint32_t *)(cv->base + 16 * cv->stride) + (cv->w - 20);
@@ -4630,15 +5530,21 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
                                && c->cropmask != MASK_185_FLAT)
                            && (*sent_tl != PREV_CLEAR_SENTINEL || *sent_tr != PREV_CLEAR_SENTINEL);
 
-            if (from_flip || force_full || fb != c->last_menu_fb || mode_key != c->last_menu_tab
-                || st_hash != c->last_menu_state || stock_bleed || fc_on || wf_on) {
-                /* 100% wipe of stock Panasonic LiveView icons across entire 86% preview viewport! */
-                fill_rect(cv, 0, 0, cv->w, cv->h - PREV_STRIP_H, 0x00000000u);
+            int need_base = from_flip || force_full || fb != c->last_menu_fb || mode_key != c->last_menu_tab
+                         || st_hash != c->last_menu_state || stock_bleed;
+            if (need_base || fc_on || wf_on) {
+                /* Only wipe preview viewport when False Color is NOT overwriting it in-place AND
+                 * base state changed (never wipe before FC/WF ticks on live front-buffer -> ZERO strobe!) */
+                if (!fc_on && need_base) {
+                    fill_rect(cv, 0, 0, cv->w, cv->h - PREV_STRIP_H, 0x00000000u);
+                }
                 if (fc_on || wf_on) {
                     LiveYPlane ypl;
                     if (get_live_pic_plane(&ypl)) {
-                        if (fc_on) draw_false_color_overlay(cv, c, &ypl, 0, cv->h - PREV_STRIP_H);
-                        if (wf_on) draw_waveform_overlay(cv, c, &ypl, 0, cv->h - PREV_STRIP_H);
+                        LiveHd10Plane hd;
+                        (void)prepare_hd10_luma(&ypl, &hd);
+                        if (fc_on) draw_false_color_overlay(cv, c, &ypl, &hd, 0, cv->h - PREV_STRIP_H);
+                        if (wf_on) draw_waveform_overlay(cv, c, &ypl, &hd, 0, cv->h - PREV_STRIP_H);
                         c->fc_dirty = 2u;
                     }
                 }
@@ -4650,7 +5556,9 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
                     *sent_tl = PREV_CLEAR_SENTINEL;
                     *sent_tr = PREV_CLEAR_SENTINEL;
                 }
-                draw_live_preview_strip(cv, c, tab, iid, s);
+                if (need_base) {
+                    draw_live_preview_strip(cv, c, tab, iid, s);
+                }
                 c->last_menu_fb = fb;
                 c->last_menu_tab = mode_key;
                 c->last_menu_state = st_hash;
@@ -4819,7 +5727,7 @@ static void render_osd_to(volatile OsdCtrl *c, uint32_t fb, uint32_t w, uint32_t
 
     /* Zero-touch fast path: when menu/HUD/cropmask/scopes/stealth are all OFF and no clear is pending,
      * touch ZERO framebuffer bytes and execute ZERO cache instructions! */
-    int scopes_on = (c->false_color_mode == FC_VLOG_L || c->false_color_mode == FC_REC709
+    int scopes_on = (is_fc_overlay_mode(c->false_color_mode)
                      || (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT));
     int raw_hud_on = (c->raw_video_mode != RAW_MODE_OFF) || is_raw_rec_active()
                   || (RAW_REC_PTR->magic == RAW_REC_MAGIC && RAW_REC_PTR->toast_timer > 0u);
@@ -4890,15 +5798,18 @@ void osd_flip_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPlan
         if (w < 640u || w > 1920u) w = c->last_w ? c->last_w : 900u;
         if (h < 400u || h > 1200u) h = c->last_h ? c->last_h : 600u;
         c->frame_cnt++;
-        c->last_flip_tick = c->tick_cnt;
         c->last_output    = output;
         c->last_selPlane  = selPlane;
         c->last_fb_addr   = clean_fb;
         c->last_stride    = st;
 
         if (try_lock_flip_ctx(c)) {
+            c->last_flip_tick = c->tick_cnt;
             render_osd_to(c, clean_fb, w, h, st, 1, 1);
             unlock_flip_ctx(c);
+        } else {
+            /* Missed off-screen flip due to Task 240 contention: 1-shot idle recovery! */
+            c->last_flip_tick = c->tick_cnt - 45u;
         }
     }
 
@@ -4927,9 +5838,12 @@ void osd_param_hook_impl(uint32_t *fb_addr_ptr) {
         c->last_lcdevf    = p[10];
         c->last_hud_fb    = 0u;
         c->last_menu_fb   = 0u;
-        if ((c->flags & FLAG_MENU_OPEN) != 0u && try_lock_flip_ctx(c)) {
+        if (try_lock_flip_ctx(c)) {
+            c->last_flip_tick = c->tick_cnt;
             render_osd_to(c, clean_fb, p[6], p[7], p[3], 1, 1);
             unlock_flip_ctx(c);
+        } else {
+            c->last_flip_tick = c->tick_cnt - 45u;
         }
     }
 
@@ -4957,15 +5871,18 @@ void osd_flip2_hook_impl(uint32_t *fb_addr_ptr, uint32_t output, uint32_t selPla
         if (w < 640u || w > 1920u) w = c->last_w ? c->last_w : 900u;
         if (h < 400u || h > 1200u) h = c->last_h ? c->last_h : 600u;
         c->frame_cnt++;
-        c->last_flip_tick = c->tick_cnt;
         c->last_output    = output;
         c->last_selPlane  = selPlane;
         c->last_fb_addr   = clean_fb;
         c->last_stride    = st;
 
         if (try_lock_flip_ctx(c)) {
+            c->last_flip_tick = c->tick_cnt;
             render_osd_to(c, clean_fb, w, h, st, 1, 1);
             unlock_flip_ctx(c);
+        } else {
+            /* Missed off-screen flip due to Task 240 contention: 1-shot idle recovery! */
+            c->last_flip_tick = c->tick_cnt - 45u;
         }
     }
 
@@ -5433,7 +6350,8 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
         case ITEM_FALSE_COLOR: {
             uint8_t cur = (c->false_color_mode < FC_COUNT) ? c->false_color_mode : FC_OFF;
             if (cur == FC_OFF && *(volatile uint8_t *)ADDR_EEP_MONO_LV != 0u) cur = FC_MONO_BW;
-            uint8_t nxt = (uint8_t)wrap_ring((int)cur, delta, (int)FC_COUNT);
+            int step = wrap_ring(fc_mode_to_step(cur), delta, (int)FC_COUNT);
+            uint8_t nxt = FC_RING_ORDER[step];
             c->false_color_mode = nxt;
             ((void (*)(uint32_t))FN_SET_MONO_LV)((nxt == FC_MONO_BW) ? 1u : 0u);
             notify_ui_refresh();
@@ -5781,9 +6699,15 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
 }
 
 static inline int is_vou0_idle(volatile OsdCtrl *c) {
-    /* 450 ms idle threshold: Panasonic's LiveView GUI flips every 33..100 ms,
-     * so Task 240 NEVER writes to the active front-buffer during LiveView! */
-    return ((uint32_t)(c->tick_cnt - c->last_flip_tick) >= 45u)
+    /* Live GH5S tick_cnt runs at ~52 Hz (~19 ms/tick):
+     *  - 10 ticks (~190 ms) when live scopes (False Color / Waveform) are active
+     *    (prevents an 865 ms freeze after a single Panasonic icon update while staying
+     *     clear of active 30-60 Hz GUI animations!)
+     *  - 24 ticks (~460 ms) for static HUD/cropmask fallback. */
+    int scopes_on = (is_fc_overlay_mode(c->false_color_mode)
+                     || (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT));
+    uint32_t idle_ticks = scopes_on ? 10u : 24u;
+    return ((uint32_t)(c->tick_cnt - c->last_flip_tick) >= idle_ticks)
         && (*(volatile uint32_t *)ADDR_VOU0_GFX_DIRTY == 0u);
 }
 
@@ -6135,47 +7059,51 @@ int osd_key_hook_impl(UiMsg *msg) {
             }
         }
 
-        if (c->ui_settle == 0u && (c->tick_cnt & 3u) == 0u) {
-            int is_lv = is_any_shooting_screen(scr);
-            if ((c->flags & FLAG_MENU_OPEN) && is_lv) {
-                uint32_t cur_vid_bit = is_creative_video_mode() ? 1u : 0u;
-                if (((c->last_menu_tab >> 30) & 1u) != cur_vid_bit) {
-                    c->last_menu_tab = 0xFFFFFFFFu;
-                    wake_ui_frame(c, 1);
-                } else if (compute_menu_state(c) != c->last_menu_state) {
-                    wake_ui_frame(c, 0);
+        if (c->ui_settle == 0u && (c->tick_cnt & 1u) == 0u) {
+            if ((c->tick_cnt & 3u) == 0u) {
+                int is_lv = is_any_shooting_screen(scr);
+                if ((c->flags & FLAG_MENU_OPEN) && is_lv) {
+                    uint32_t cur_vid_bit = is_creative_video_mode() ? 1u : 0u;
+                    if (((c->last_menu_tab >> 30) & 1u) != cur_vid_bit) {
+                        c->last_menu_tab = 0xFFFFFFFFu;
+                        wake_ui_frame(c, 1);
+                    } else if (compute_menu_state(c) != c->last_menu_state) {
+                        wake_ui_frame(c, 0);
+                    }
                 }
-            }
-            sync_menu_gfx1_visibility(c);
-            uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
-            uint32_t vr = *(volatile uint32_t *)ADDR_VU_LEVEL_R;
-            if (vl > 16u) vl = 0u;
-            if (vr > 16u) vr = 0u;
-            hh->hist_l[hh->head] = (uint8_t)vl;
-            hh->hist_r[hh->head] = (uint8_t)vr;
-            hh->head = (uint16_t)((hh->head + 1u >= VU_HIST_COLS) ? 0u : (hh->head + 1u));
-            if ((c->flags & FLAG_NEED_LUT_SYNC) && is_lv) {
-                c->flags &= ~FLAG_NEED_LUT_SYNC;
-                commit_isp_style();
-            }
-            if (c->wifi_cmd != 0u && is_lv) {
-                uint32_t wcmd = c->wifi_cmd;
-                c->wifi_cmd = 0u;
-                if (wcmd == 2u) {
-                    volatile const uint32_t *src_u = (volatile const uint32_t *)(ADDR_CUSTOM_LUT_BASE | 0x80000000u);
-                    volatile uint32_t *dst_c = (volatile uint32_t *)ADDR_CUSTOM_LUT_BASE;
-                    for (uint32_t i = 0; i < (0x8ECu >> 2); i++) dst_c[i] = src_u[i];
-                    clean_dcache_range(ADDR_CUSTOM_LUT_BASE, 0x8ECu);
-                    c->active_film_bank = 8u;
+                sync_menu_gfx1_visibility(c);
+                uint32_t vl = *(volatile uint32_t *)ADDR_VU_LEVEL_L;
+                uint32_t vr = *(volatile uint32_t *)ADDR_VU_LEVEL_R;
+                if (vl > 16u) vl = 0u;
+                if (vr > 16u) vr = 0u;
+                hh->hist_l[hh->head] = (uint8_t)vl;
+                hh->hist_r[hh->head] = (uint8_t)vr;
+                hh->head = (uint16_t)((hh->head + 1u >= VU_HIST_COLS) ? 0u : (hh->head + 1u));
+                if ((c->flags & FLAG_NEED_LUT_SYNC) && is_lv) {
+                    c->flags &= ~FLAG_NEED_LUT_SYNC;
+                    commit_isp_style();
                 }
-                route_slot27_bank(c, c->active_film_bank);
-                ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
-                commit_isp_style();
+                if (c->wifi_cmd != 0u && is_lv) {
+                    uint32_t wcmd = c->wifi_cmd;
+                    c->wifi_cmd = 0u;
+                    if (wcmd == 2u) {
+                        volatile const uint32_t *src_u = (volatile const uint32_t *)(ADDR_CUSTOM_LUT_BASE | 0x80000000u);
+                        volatile uint32_t *dst_c = (volatile uint32_t *)ADDR_CUSTOM_LUT_BASE;
+                        for (uint32_t i = 0; i < (0x8ECu >> 2); i++) dst_c[i] = src_u[i];
+                        clean_dcache_range(ADDR_CUSTOM_LUT_BASE, 0x8ECu);
+                        c->active_film_bank = 8u;
+                    }
+                    route_slot27_bank(c, c->active_film_bank);
+                    ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
+                    commit_isp_style();
+                }
+                c->last_tick_frame_cnt = c->frame_cnt;
+                draw_front_if_vou0_idle(c, 0);
+            } else if (is_fc_overlay_mode(c->false_color_mode)
+                       || (c->waveform_mode != WF_OFF && c->waveform_mode < WF_COUNT)) {
+                /* High-speed ~26 Hz idle scope refresh when False Color or Waveform is active */
+                draw_front_if_vou0_idle(c, 0);
             }
-            /* Only draw on front buffer when VOU0 has paused flipping (>=450ms idle & dirty==0);
-               when VOU0 flips at 10-60Hz, osd_flip2_hook_impl renders tear-free off-screen! */
-            c->last_tick_frame_cnt = c->frame_cnt;
-            draw_front_if_vou0_idle(c, 0);
         }
         return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
     }

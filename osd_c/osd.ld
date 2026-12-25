@@ -2,7 +2,8 @@ ENTRY(osd_entry_table)
 
 MEMORY
 {
-    CAVE (rwx) : ORIGIN = 0x06AA6000, LENGTH = 0x22000 /* 136 KiB inside 767.8 KiB 0xFF cave */
+    CAVE    (rwx) : ORIGIN = 0x06AA6000, LENGTH = 0x1FFE0 /* 131,040 B postboot3 Always-On ceiling */
+    PB4DATA (rwx) : ORIGIN = 0x06ACA800, LENGTH = 0x0D800 /* 55,296 B postboot4 cave above G_FILM_SIM_EXT */
 }
 
 SECTIONS
@@ -24,6 +25,10 @@ SECTIONS
         *(.bss*)
         *(COMMON)
     } > CAVE
+
+    .pb4_rodata 0x06ACA800 : ALIGN(4) {
+        KEEP(*(.pb4_rodata*))
+    } > PB4DATA
 
     /DISCARD/ : {
         *(.ARM.exidx*)

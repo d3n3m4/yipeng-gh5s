@@ -62,7 +62,12 @@ OSD_RAW_REC_CTRL_VA = 0x06AC6200                            # 256B RawRecCtrl (u
 OSD_RAW_REC_CODE_VA = 0x06AC6300                            # <= 6,400B μITRON4 SD consumer task
 OSD_RAW_REC_MAX_SIZE = 0x1900
 
+# Offloaded static Noto Sans AA font bitmaps in postboot4 cave above G_FILM_SIM_EXT (0x06AC8000..0x06ACA3B0)
+OSD_FONTS_VA = 0x06ACA800
+OSD_FONTS_MAX_SIZE = 0xD800
+
 OSD_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_cinema.bin"
+OSD_FONTS_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_fonts.bin"
 OSD_RAW_REC_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_raw_rec.bin"
 
 
@@ -150,6 +155,18 @@ def load_osd_raw_rec_binary() -> bytes:
     return raw
 
 
+def load_osd_fonts_binary() -> bytes:
+    if not OSD_FONTS_BIN_PATH.exists():
+        raise FileNotFoundError(
+            f"Compiled OSD fonts binary not found at {OSD_FONTS_BIN_PATH}. "
+            "Run `python3 osd_c/build_osd.py` first."
+        )
+    raw = OSD_FONTS_BIN_PATH.read_bytes()
+    assert len(raw) >= 16 and len(raw) % 2 == 0, f"Invalid osd_fonts.bin size: {len(raw)}"
+    assert len(raw) <= OSD_FONTS_MAX_SIZE, f"osd_fonts.bin exceeds {OSD_FONTS_MAX_SIZE} B ({len(raw)} B)"
+    return raw
+
+
 def load_osd_binary() -> bytes:
     if not OSD_BIN_PATH.exists():
         raise FileNotFoundError(
@@ -182,6 +199,15 @@ def apply_osd_cinema(ps: PatchSet, enable_key_hook: bool = True, lang: str = "en
         G_OSD_CODE_BASE,
         payload,
         f"Yi Peng Cinema OS Thumb-2 engine ({len(payload)}B @ 0x{G_OSD_CODE_BASE:08x})",
+        mod,
+    )
+
+    # 1a. Place offloaded Noto Sans AA font bitmaps in postboot4 cave @ 0x06ACA800
+    fonts_bin = load_osd_fonts_binary()
+    ps.add_cave_bytes(
+        OSD_FONTS_VA,
+        fonts_bin,
+        f"Yi Peng OS Noto Sans AA fonts ({len(fonts_bin)}B @ 0x{OSD_FONTS_VA:08x})",
         mod,
     )
 

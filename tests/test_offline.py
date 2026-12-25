@@ -226,6 +226,8 @@ def test_caves_disasm() -> None:
 
     # 6. Yi Peng Cinema OS freestanding binary entry vector & 5-language patchset check
     from patches.osd_cinema import (
+        OSD_FONTS_MAX_SIZE,
+        OSD_FONTS_VA,
         OSD_LANG_CODES,
         OSD_RAW_REC_CODE_VA,
         OSD_RAW_REC_MAX_SIZE,
@@ -235,10 +237,14 @@ def test_caves_disasm() -> None:
         OSD_VSYNC_STOCK_BL,
         build_osd_vsync_ring_cave,
         load_osd_binary,
+        load_osd_fonts_binary,
         load_osd_raw_rec_binary,
     )
     osd_raw = load_osd_binary()
     assert len(osd_raw) <= PB3_SIZE - 0x20, f"osd_cinema.bin ({len(osd_raw)} B) exceeds single-partition postboot3 limit ({PB3_SIZE - 0x20} B)!"
+    osd_fonts = load_osd_fonts_binary()
+    assert 16 <= len(osd_fonts) <= OSD_FONTS_MAX_SIZE
+    assert OSD_FONTS_VA >= 0x06ACA400 and OSD_FONTS_VA + len(osd_fonts) <= 0x06AD8000, "osd_fonts.bin outside PB4DATA cave!"
     osd_entry_lines = disasm_bytes(osd_raw[:20], "thumbv7a")
     assert len(osd_entry_lines) == 5 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
 
@@ -265,8 +271,9 @@ def test_caves_disasm() -> None:
         ps_l = PatchSet()
         apply_osd_cinema(ps_l, lang=lc)
     print(
-        f"[PASS] osd_cinema.bin ({len(osd_raw)} B) + RAW engine ({len(osd_vsync_cave)} B VSync cave + "
-        f"{len(osd_raw_rec)} B @ 0x{OSD_RAW_REC_CODE_VA:08x}) + all {len(OSD_LANG_CODES)} languages verified"
+        f"[PASS] osd_cinema.bin ({len(osd_raw)} B) + osd_fonts.bin ({len(osd_fonts)} B @ 0x{OSD_FONTS_VA:08x}) + "
+        f"RAW engine ({len(osd_vsync_cave)} B VSync cave + {len(osd_raw_rec)} B @ 0x{OSD_RAW_REC_CODE_VA:08x}) + "
+        f"all {len(OSD_LANG_CODES)} languages verified"
     )
 
     # 7. Atomic IRQ-disabled RAM hook installer + op80 trampoline

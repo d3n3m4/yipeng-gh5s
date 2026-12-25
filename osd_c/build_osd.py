@@ -19,6 +19,7 @@ LD = HERE / "osd.ld"
 OBJ = HERE / "osd_cinema.o"
 ELF = HERE / "osd_cinema.elf"
 BIN = HERE / "osd_cinema.bin"
+FONTS_BIN = HERE / "osd_fonts.bin"
 
 RAW_SRC = HERE / "osd_raw_rec.c"
 RAW_LD = HERE / "osd_raw_rec.ld"
@@ -70,8 +71,17 @@ def build() -> Path:
     run([
         "llvm-objcopy",
         "-O", "binary",
+        "--remove-section=.pb4_rodata",
         str(ELF),
         str(BIN),
+    ])
+
+    run([
+        "llvm-objcopy",
+        "-O", "binary",
+        "--only-section=.pb4_rodata",
+        str(ELF),
+        str(FONTS_BIN),
     ])
 
     raw = BIN.read_bytes()
@@ -79,6 +89,11 @@ def build() -> Path:
     if len(raw) % 4 != 0:
         raw += b"\x00" * (4 - (len(raw) % 4))
         BIN.write_bytes(raw)
+
+    fonts_raw = FONTS_BIN.read_bytes()
+    if len(fonts_raw) % 4 != 0:
+        fonts_raw += b"\x00" * (4 - (len(fonts_raw) % 4))
+        FONTS_BIN.write_bytes(fonts_raw)
 
     # Verify 5-entry vector disassembly
     dis = run([
@@ -88,8 +103,10 @@ def build() -> Path:
     for sym in ("osd_gfx_entry", "osd_key_hook_impl", "osd_flip_entry", "osd_param_entry", "osd_flip2_entry"):
         assert sym in dis, f"Missing {sym} in entry table:\n{dis}"
     assert len(raw) <= 0x1FFE0, f"Binary too large: {len(raw)} bytes > 0x1FFE0 (131,040 B postboot3 Always-On ceiling)"
+    assert 16 <= len(fonts_raw) <= 0xD800, f"osd_fonts.bin size out of bounds: {len(fonts_raw)} B (max 0xD800)"
 
-    print(f"[OK] Built {BIN.name}: {len(raw)} bytes (0x06AA6000..0x{0x06AA6000 + len(raw):08x})")
+    print(f"[OK] Built {BIN.name}: {len(raw)} bytes (0x06AA6000..0x{0x06AA6000 + len(raw):08x}, {0x1FFE0 - len(raw)} B free in PB3)")
+    print(f"[OK] Built {FONTS_BIN.name}: {len(fonts_raw)} bytes (0x06ACA800..0x{0x06ACA800 + len(fonts_raw):08x}, {0xD800 - len(fonts_raw)} B free in PB4DATA)")
     for line in dis.splitlines():
         if "6aa600" in line.lower() or "6aa6010:" in line.lower():
             print("  ", line.strip())
