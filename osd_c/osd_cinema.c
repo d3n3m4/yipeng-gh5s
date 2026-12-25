@@ -1,7 +1,7 @@
 /*
- * Yi Peng Cinema OS v4.4 — Flagship Cinema OS for Lumix DC-GH5S (V2.5)
+ * Yi Peng Cinema OS v6.0 — ARRI/Leica Clean List, Cockpit 2x4 & Native Touch for Lumix DC-GH5S (V2.5)
  *
- * Linked at 0x06AA6000 (135 KiB cave inside verified 767.8 KiB 0xFF trailing padding of `program`).
+ * Linked at 0x06AA6000 (postboot3 128 KiB) with Noto Sans AA fonts offloaded to 0x06ACA800 (postboot4).
  * Fixed 20-byte entry vector table at 0x06AA6000:
  *   +0x00 (0x06AA6000): b.w osd_gfx_hook_impl   (hooked at 0x062DE8C8, AVIO_PLANE_SetGfxDisplaySource)
  *   +0x04 (0x06AA6004): b.w osd_key_hook_impl   (hooked at 0x0608B904, Task 240 UI msg dispatcher)
@@ -9,13 +9,12 @@
  *   +0x0C (0x06AA600C): b.w osd_param_hook_impl (hooked at 0x062DE63C, AVIO_PLANE_SetGfxDisplayParam)
  *   +0x10 (0x06AA6010): b.w osd_flip2_entry     (hooked at 0x062DEBFE, AVIO_PLANE_ChangeGfxDisplayAddress2)
  *
- * v4.4 Architecture (Option 1 "A+" v3.0 Reborn Ultime):
- *   - Smooth 2-Bit Anti-Aliased Proportional Noto Sans (24px SemiBold, 20px Regular, 15px Bold)
- *   - Full-Width 876px Matte Hardware Carbon Cards + Directional Option 1 Bars + 296px Filled Value Box
- *   - Large-Type 20px Auto-Wrapped [DISP] Technical Help Sheet across all 5 languages (EN/FR/ES/DE/IT)
- *   - Configurable Hardware Menu Trigger: Q.MENU (default), Fn4 (Delete), or Both (saved in YIPENG.CFG)
- *   - Zero-Overdraw Card Pipeline + Immediate VSync Wake (FN_UI_REFRESH_2) + Optional L1/L2 Cached Path
- *   - Unified Noto Sans LiveView HUD with Live White Balance (AWB / Preset / 2500K..10000K)
+ * v6.0 Architecture ("ARRI / Leica Clean List + Cockpit 2x4 + Capacitive Touch"):
+ *   - 95% Achromatic Matte Carbon canvas (#0A0B0D) + single warm Leica/ARRI amber accent (#E5A93B)
+ *   - 8-row full-width Clean List (56px rows, sliding window on >8 items -> zero P1/2 on 4/5 tabs)
+ *   - Integrated 58px Live Contextual Help Strip at bottom (updates live on every dial/touch step)
+ *   - Dedicated ★ Favorites Cockpit 2x4 tile dashboard (432x101px high-legibility tiles)
+ *   - Native Capacitive Touchscreen navigation via ROM TPL driver state (0x0862252C, EVF-guarded)
  *   - HDMI output (output != 0) NEVER touched (100% clean HDMI); Photo Mode (0x1001) kept 100% clean
  */
 
@@ -345,6 +344,32 @@ static inline int is_fc_overlay_mode(uint8_t m) {
 #define COL_PHI                 RGBA(0xF5, 0xA6, 0x23, 0xB8)
 #define COL_MASK_BLACK          RGBA(0x00, 0x00, 0x00, 0xEC)
 
+/* Verified ROM Capacitive Touch Panel Driver State (program 0x063E1C74..0x063E1DDE -> 0x0862252C)
+ * Auto-calibrated & auto-mirrored on LCD flip: X in 0..639 (scale *45>>5 -> 900), Y in 0..479 (*5>>2 -> 600) */
+#define ADDR_TPL_X              0x08622536u  /* u16: primary finger X (0..639) */
+#define ADDR_TPL_Y              0x08622538u  /* u16: primary finger Y (0..479) */
+#define ADDR_TPL_PHASE          0x0862253Eu  /* u16: 0=idle, 1=down, 2=up, 3=hold/move */
+
+/* v6.0 "ARRI / Leica Clean List" 95% Achromatic Matte Carbon + Unified Warm Amber Palette */
+#define COL_V6_BG               RGBA(0x0A, 0x0B, 0x0D, 0xFF)
+#define COL_V6_HDR              RGBA(0x0E, 0x0F, 0x12, 0xFF)
+#define COL_V6_FOOT             RGBA(0x0C, 0x0D, 0x10, 0xFF)
+#define COL_V6_HELP_BG          RGBA(0x10, 0x12, 0x17, 0xFF)
+#define COL_V6_ROW_SEL          RGBA(0x16, 0x18, 0x1F, 0xFF)
+#define COL_V6_VAL_SEL          RGBA(0x1F, 0x22, 0x2C, 0xFF)
+#define COL_V6_TILE_BG          RGBA(0x11, 0x13, 0x18, 0xFF)
+#define COL_V6_TILE_SEL         RGBA(0x18, 0x1B, 0x23, 0xFF)
+#define COL_V6_STEP_BG          RGBA(0x23, 0x27, 0x33, 0xFF)
+#define COL_V6_HAIRLINE         RGBA(0x17, 0x19, 0x1F, 0xFF)
+#define COL_V6_BORDER           RGBA(0x1E, 0x21, 0x2A, 0xFF)
+#define COL_V6_STEP_BD          RGBA(0x35, 0x3B, 0x4D, 0xFF)
+#define COL_V6_ACC              RGBA(0xE5, 0xA9, 0x3B, 0xFF)
+#define COL_V6_ACC_DIM          RGBA(0xC9, 0xA6, 0x46, 0xFF)
+#define COL_V6_TITLE_IDLE       RGBA(0x9E, 0xA3, 0xAE, 0xFF)
+#define COL_V6_TITLE_MOD        RGBA(0xD4, 0xD8, 0xE0, 0xFF)
+#define COL_V6_VAL_IDLE         RGBA(0xE6, 0xE8, 0xEC, 0xFF)
+#define COL_V6_OFF              RGBA(0x55, 0x59, 0x65, 0xFF)
+
 /* Verified ROM touch panel RTOS handlers (Task 240 src_id == 0x3006 @ 0x0608B9DA) */
 #define SRC_ID_TOUCH_PANEL      0x00003006u
 #define FN_FREE_TOUCH_POOL      0x063BF159u  /* void free_touch_pool(void *payload) */
@@ -496,6 +521,10 @@ typedef struct {
     uint8_t  fav_init_magic;         /* 0xFA once Favorites + hold state initialized (hotswap-safe!) */
     uint8_t  hist_l[VU_HIST_COLS];   /* 0..16 quantized L history */
     uint8_t  hist_r[VU_HIST_COLS];   /* 0..16 quantized R history */
+    uint8_t  menu_scroll;            /* v6.0 sliding window offset (or Cockpit page 0..1) */
+    uint8_t  touch_was_down;         /* 1 while capacitive finger is pressed */
+    uint8_t  touch_cooldown;         /* 100Hz debounce ticks between touch taps */
+    uint8_t  touch_pad0;
 } OsdHist;
 
 _Static_assert(sizeof(OsdHist) <= 0x200u, "OsdHist fits inside 512B 0x06AC7C00 block");
@@ -803,8 +832,9 @@ static inline volatile OsdHist *get_hist(void) {
         h->magic = OSD_MAGIC;
     }
     if (h->fav_init_magic != 0xFAu) {
-        h->fav_lo = (1u << ITEM_SENSOR_FMT) | (1u << ITEM_FILM_STYLE)
-                  | (1u << ITEM_CROPMASK)   | (1u << ITEM_FALSE_COLOR);
+        h->fav_lo = (1u << ITEM_SENSOR_FMT) | (1u << ITEM_DUAL_ISO)
+                  | (1u << ITEM_FILM_STYLE) | (1u << ITEM_WB_MODE)
+                  | (1u << ITEM_CROPMASK)   | (1u << ITEM_MIC_GAIN);
         h->fav_hi = (1u << (ITEM_ISP_ORGANIC - 32u)) | (1u << (ITEM_REC_CODEC - 32u));
         h->set_hold_start  = 0u;
         h->set_holding     = 0u;
@@ -812,6 +842,9 @@ static inline volatile OsdHist *get_hist(void) {
         h->set_hold_item   = 0u;
         h->fav_toast_timer = 0u;
         h->fav_toast_added = 0u;
+        h->menu_scroll     = 0u;
+        h->touch_was_down  = 0u;
+        h->touch_cooldown  = 0u;
         h->fav_init_magic  = 0xFAu;
     }
     return h;
@@ -1152,12 +1185,12 @@ static void fmt_signed(int32_t v, const char *suffix, char *buf) {
  * Tab & Item Topology (5 Uniform 6-Row Full-Width 900px Tabs = 30 Controls)
  * ------------------------------------------------------------------------- */
 static const uint32_t TAB_ACCENTS[NUM_TABS] = {
-    COL_TEAL,    /* 1. SENSOR */
-    COL_ROSE,    /* 2. COLOR  */
-    COL_AZURE,   /* 3. ASSIST */
-    COL_GREEN,   /* 4. AUDIO  */
-    COL_VIOLET,  /* 5. OSD    */
-    COL_FAV      /* 6. FAV ★  */
+    COL_V6_ACC,  /* 1. SENSOR — unified ARRI/Leica warm amber (zero retinal bias!) */
+    COL_V6_ACC,  /* 2. COLOR  */
+    COL_V6_ACC,  /* 3. ASSIST */
+    COL_V6_ACC,  /* 4. AUDIO  */
+    COL_V6_ACC,  /* 5. OSD    */
+    COL_V6_ACC   /* 6. FAV ★  */
 };
 
 /*
@@ -1255,6 +1288,35 @@ static uint32_t flat_item_id(uint32_t tab, uint32_t row) {
     uint32_t rcnt = (uint32_t)TAB_COUNTS[tab];
     if (row >= rcnt) row = 0u;
     return (uint32_t)TAB_ITEMS[tab][row];
+}
+
+static uint32_t item_native_tab(uint32_t iid) {
+    for (uint32_t t = 0u; t < NUM_NATIVE_TABS; t++) {
+        for (uint32_t r = 0u; r < TAB_COUNTS[t]; r++) {
+            if (TAB_ITEMS[t][r] == iid) return t;
+        }
+    }
+    return 0u;
+}
+
+static uint32_t sync_menu_scroll(volatile OsdHist *hh, uint32_t tab, uint32_t row, uint32_t rcnt) {
+    if (tab == TAB_FAV) {
+        uint32_t pg = (row >= 8u) ? 1u : 0u;
+        hh->menu_scroll = (uint8_t)pg;
+        return pg;
+    }
+    uint32_t max_vis = (tab == 3u) ? 6u : 8u;
+    if (rcnt <= max_vis) {
+        hh->menu_scroll = 0u;
+        return 0u;
+    }
+    uint32_t sc = (uint32_t)hh->menu_scroll;
+    uint32_t max_sc = rcnt - max_vis;
+    if (sc > max_sc) sc = max_sc;
+    if (row < sc) sc = row;
+    else if (row >= sc + max_vis) sc = row - max_vis + 1u;
+    hh->menu_scroll = (uint8_t)sc;
+    return sc;
 }
 
 static void toggle_item_fav(volatile OsdCtrl *c, uint32_t iid) {
@@ -4406,11 +4468,14 @@ static void draw_star_icon(const Canvas *cv, int32_t cx, int32_t cy, int large, 
     }
 }
 
+static int32_t menu_tab_width(const UiStrings *s, uint32_t t) {
+    return (t == TAB_FAV) ? 46 : (text_w(&FONT_SM, s->tabs[t]) + 22);
+}
+
 static int32_t measure_tabs_end_x(const UiStrings *s) {
-    int32_t x = 8;
+    int32_t x = 10;
     for (uint32_t t = 0u; t < NUM_TABS; t++) {
-        int32_t tw = (t == TAB_FAV) ? 40 : (text_w(&FONT_MD, s->tabs[t]) + 12);
-        x += tw + 2;
+        x += menu_tab_width(s, t) + 4;
     }
     return x;
 }
@@ -4427,7 +4492,7 @@ static void draw_menu_hdr_right(const Canvas *cv, volatile OsdCtrl *c, uint32_t 
     if (clear_bg) {
         int32_t cx0 = measure_tabs_end_x(s) + 4;
         if (cx0 < cv->w - 2) {
-            fill_rect(cv, cx0, 4, cv->w - 2 - cx0, 49, COL_HDR_BG);
+            fill_rect(cv, cx0, 2, cv->w - 2 - cx0, 48, COL_V6_HDR);
         }
     }
 
@@ -4438,52 +4503,61 @@ static void draw_menu_hdr_right(const Canvas *cv, volatile OsdCtrl *c, uint32_t 
             tlbl = (hh->fav_toast_added == 2u) ? "FAV MAX 12"
                  : ((hh->fav_toast_added == 1u) ? "+ FAVORITE" : "- FAVORITE");
         }
-        uint32_t tbg = (hh->fav_toast_added == 1u) ? COL_FAV
+        uint32_t tbg = (hh->fav_toast_added == 1u) ? COL_V6_ACC
                      : ((hh->fav_toast_added == 2u) ? COL_RED : COL_STEEL);
         uint32_t tfg = (hh->fav_toast_added == 1u) ? COL_BG_PURE : COL_WHITE;
         int32_t bw = text_w(&FONT_SM, tlbl) + 22;
         int32_t bx = cv->w - 14 - bw;
-        fill_rect(cv, bx, 13, bw, 32, tbg);
-        draw_text_mid(cv, &FONT_SM, bx + (bw >> 1), 29, tlbl, tfg, tbg);
+        fill_rect(cv, bx, 10, bw, 31, tbg);
+        draw_text_mid(cv, &FONT_SM, bx + (bw >> 1), 25, tlbl, tfg, tbg);
         return;
     }
 
     int32_t rx = cv->w - 14;
-    int multi_page = (!info_open && rcnt_hdr > 6u);
     char tbuf[10];
     uint32_t t_col = COL_TEXT;
     const char *t_s = fmt_temp_badge(tbuf, &t_col, COL_TEXT);
 
-    if (multi_page) {
-        /* Compact "P1/2 ▼ · 38°C" (~114px) — guaranteed zero overlap with FR/IT FAV star tab (x <= 683) */
-        draw_text_right(cv, &FONT_SM, rx, 29, t_s, t_col, COL_HDR_BG);
-        rx -= text_w(&FONT_SM, t_s);
-        draw_text_right(cv, &FONT_SM, rx, 29, " \x8B ", COL_DIM, COL_HDR_BG);
+    char br[20], n1[12], n2[12];
+    int p = 0;
+    fmt_uint(get_alli_mbps(), n1);
+    fmt_uint(get_longg_mbps(), n2);
+    for (int i = 0; n1[i]; i++) br[p++] = n1[i];
+    br[p++] = 'A'; br[p++] = '/';
+    for (int i = 0; n2[i]; i++) br[p++] = n2[i];
+    br[p++] = 'L'; br[p] = '\0';
+
+    draw_text_right(cv, &FONT_SM, rx, 25, br, COL_DIM, COL_V6_HDR);
+    rx -= text_w(&FONT_SM, br);
+    draw_text_right(cv, &FONT_SM, rx, 25, " \x8B ", COL_BORDER, COL_V6_HDR);
+    rx -= text_w(&FONT_SM, " \x8B ");
+    draw_text_right(cv, &FONT_SM, rx, 25, t_s, t_col, COL_V6_HDR);
+    rx -= text_w(&FONT_SM, t_s);
+
+    if (!info_open && (active_tab == TAB_FAV || (active_tab != 3u && rcnt_hdr > 8u))) {
+        char pg[16];
+        int k = 0;
+        if (active_tab == TAB_FAV) {
+            const char *pfx = (rcnt_hdr > 8u && cur_row_hdr >= 8u) ? "P2 " : "";
+            for (int i = 0; pfx[i]; i++) pg[k++] = pfx[i];
+            char c1[6], c2[6];
+            fmt_uint((rcnt_hdr > 0u) ? (cur_row_hdr + 1u) : 0u, c1);
+            fmt_uint(rcnt_hdr, c2);
+            for (int i = 0; c1[i]; i++) pg[k++] = c1[i];
+            pg[k++] = '/';
+            for (int i = 0; c2[i]; i++) pg[k++] = c2[i];
+        } else {
+            char c1[6], c2[6];
+            fmt_uint(cur_row_hdr + 1u, c1);
+            fmt_uint(rcnt_hdr, c2);
+            for (int i = 0; c1[i]; i++) pg[k++] = c1[i];
+            pg[k++] = '/';
+            for (int i = 0; c2[i]; i++) pg[k++] = c2[i];
+        }
+        pg[k] = '\0';
+        draw_text_right(cv, &FONT_SM, rx, 25, " \x8B ", COL_BORDER, COL_V6_HDR);
         rx -= text_w(&FONT_SM, " \x8B ");
-        char pg[10];
-        pg[0] = 'P';
-        pg[1] = (cur_row_hdr >= 6u) ? '2' : '1';
-        pg[2] = '/';
-        pg[3] = '2';
-        pg[4] = ' ';
-        pg[5] = (cur_row_hdr >= 6u) ? '\x8F' : '\x90';
-        pg[6] = '\0';
-        draw_text_right(cv, &FONT_SM, rx, 29, pg, acc, COL_HDR_BG);
-    } else {
-        /* 1-page tabs & [DISP] card: "38°C · 200A/150L" (160px -> starts at x=726, 40px+ clear of FAV) */
-        char br[20], n1[12], n2[12];
-        int p = 0;
-        fmt_uint(get_alli_mbps(), n1);
-        fmt_uint(get_longg_mbps(), n2);
-        for (int i = 0; n1[i]; i++) br[p++] = n1[i];
-        br[p++] = 'A'; br[p++] = '/';
-        for (int i = 0; n2[i]; i++) br[p++] = n2[i];
-        br[p++] = 'L'; br[p] = '\0';
-        draw_text_right(cv, &FONT_SM, rx, 29, br, COL_MUTED, COL_HDR_BG);
-        rx -= text_w(&FONT_SM, br);
-        draw_text_right(cv, &FONT_SM, rx, 29, " \x8B ", COL_DIM, COL_HDR_BG);
-        rx -= text_w(&FONT_SM, " \x8B ");
-        draw_text_right(cv, &FONT_SM, rx, 29, t_s, t_col, COL_HDR_BG);
+        draw_text_right(cv, &FONT_SM, rx, 25, pg, acc, COL_V6_HDR);
     }
 }
 
@@ -4493,103 +4567,110 @@ static void draw_menu_chrome(const Canvas *cv, volatile OsdCtrl *c, uint32_t act
     uint32_t acc = TAB_ACCENTS[active_tab];
     int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
 
-    /* 58px XL Single-Row Header with 5 Cinema Tabs + Compact FAV Star Pill */
-    fill_rect(cv, 0, 0, cv->w, 57, COL_HDR_BG);
-    fill_rect(cv, 0, 57, cv->w, 1, COL_BORDER);
+    /* 52px ARRI/Leica Single-Row Tab Bar (y = 0..52) */
+    fill_rect(cv, 0, 0, cv->w, 51, COL_V6_HDR);
+    fill_rect(cv, 0, 51, cv->w, 1, COL_V6_BORDER);
 
-    int32_t x = 8;
+    int32_t x = 10;
     for (uint32_t t = 0u; t < NUM_TABS; t++) {
         int is_fav_tab = (t == TAB_FAV);
         const char *lab = s->tabs[t];
-        int32_t tw = is_fav_tab ? 40 : (text_w(&FONT_MD, lab) + 12);
+        int32_t tw = menu_tab_width(s, t);
         int is_act = (t == active_tab);
         if (is_act) {
-            fill_rect(cv, x + 1, 5, tw - 2, 48, COL_CARD_SEL);
-            draw_box(cv, x, 4, tw, 53, 1, COL_STEEL);
-            fill_rect(cv, x, 53, tw, 5, tab_focused ? COL_WHITE : acc);
+            fill_rect(cv, x + 6, 48, tw - 12, 3, tab_focused ? COL_WHITE : acc);
             if (is_fav_tab) {
-                draw_star_icon(cv, x + (tw >> 1), 29, 1, COL_FAV, COL_CARD_SEL);
+                draw_star_icon(cv, x + (tw >> 1), 25, 1, acc, COL_V6_HDR);
             } else {
-                draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_WHITE, COL_CARD_SEL);
+                draw_text_mid(cv, &FONT_SM, x + (tw >> 1), 25, lab, COL_WHITE, COL_V6_HDR);
             }
         } else {
             if (is_fav_tab) {
-                draw_star_icon(cv, x + (tw >> 1), 29, 1,
-                               (tab_row_count(TAB_FAV) > 0u) ? COL_FAV : COL_MUTED, COL_HDR_BG);
+                draw_star_icon(cv, x + (tw >> 1), 25, 1,
+                               (tab_row_count(TAB_FAV) > 0u) ? COL_V6_ACC_DIM : COL_DIM, COL_V6_HDR);
             } else {
-                draw_text_mid(cv, &FONT_MD, x + (tw >> 1), 29, lab, COL_MUTED, COL_HDR_BG);
+                draw_text_mid(cv, &FONT_SM, x + (tw >> 1), 25, lab, COL_DIM, COL_V6_HDR);
             }
         }
-        x += tw + 2;
+        x += tw + 4;
     }
-
-    uint32_t rcnt_hdr = tab_row_count(active_tab);
-    uint32_t cur_row_hdr = (c->menu_cursor & 0xFFFFu);
-    if (cur_row_hdr == TAB_BAR_ROW || cur_row_hdr >= rcnt_hdr) cur_row_hdr = 0u;
 
     draw_menu_hdr_right(cv, c, active_tab, info_open, s, 0);
 
-    /* Zero-Overdraw Gutters ONLY (y = 58..556) + Multi-Page Scroll Rail in Right Gutter */
-    fill_rect(cv, 0,   58, 12,          498, COL_BG_DARK);
-    fill_rect(cv, 888, 58, cv->w - 888, 498, COL_BG_DARK);
-    if (!info_open && rcnt_hdr > 6u) {
-        int on_p2 = (cur_row_hdr >= 6u);
-        fill_rect(cv, 892, 66,  4, 236, on_p2 ? COL_VU_OFF : acc);
-        fill_rect(cv, 892, 308, 4, 236, on_p2 ? acc : COL_VU_OFF);
-    }
     if (info_open) {
-        fill_rect(cv, 12, 58,  876, 6, COL_BG_DARK);
-        fill_rect(cv, 12, 550, 876, 6, COL_BG_DARK);
-        draw_centered_footer(cv, 556, 44, s->info_keys, s->info_labs, 3);
+        fill_rect(cv, 0, 52, cv->w, 506, COL_V6_BG);
+        draw_centered_footer_bg(cv, 558, 42, s->info_keys, s->info_labs, 3, COL_V6_FOOT, 0);
         return;
     }
 
-    if (active_tab == 3u) {
-        fill_rect(cv, 12, 58, 876, 4, COL_BG_DARK);
-        for (int32_t r = 0; r < 5; r++) {
-            fill_rect(cv, 12, 62 + r * 58 + 54, 876, 4, COL_BG_DARK);
+    /* Clean Matte Carbon body backdrop (y = 52..500, 448px exact) */
+    uint32_t rcnt_hdr = tab_row_count(active_tab);
+    uint32_t cur_row_hdr = (c->menu_cursor & 0xFFFFu);
+    if (cur_row_hdr == TAB_BAR_ROW || cur_row_hdr >= rcnt_hdr) cur_row_hdr = 0u;
+    volatile OsdHist *hh = get_hist();
+    uint32_t sc = sync_menu_scroll(hh, active_tab, cur_row_hdr, rcnt_hdr);
+
+    if (active_tab == TAB_FAV) {
+        /* 2x4 Cockpit margins & gaps */
+        fill_rect(cv, 0, 52, cv->w, 8, COL_V6_BG);
+        fill_rect(cv, 0, 488, cv->w, 12, COL_V6_BG);
+        fill_rect(cv, 0, 60, 12, 428, COL_V6_BG);
+        fill_rect(cv, 444, 60, 12, 428, COL_V6_BG);
+        fill_rect(cv, 888, 60, 12, 428, COL_V6_BG);
+        for (int32_t gr = 0; gr < 3; gr++) {
+            fill_rect(cv, 12, 60 + gr * 109 + 101, 876, 8, COL_V6_BG);
         }
-        fill_rect(cv, 12, 406, 876, 4, COL_BG_DARK);
-        fill_rect(cv, 12, 552, 876, 4, COL_BG_DARK);
-    } else {
-        fill_rect(cv, 12, 58, 876, 6, COL_BG_DARK);
-        for (int32_t r = 0; r < 5; r++) {
-            fill_rect(cv, 12, 64 + r * 82 + 77, 876, 5, COL_BG_DARK);
+        if (rcnt_hdr > 8u) {
+            int on_p2 = (sc != 0u);
+            fill_rect(cv, 894, 64,  3, 206, on_p2 ? COL_VU_OFF : acc);
+            fill_rect(cv, 894, 276, 3, 206, on_p2 ? acc : COL_VU_OFF);
         }
-        fill_rect(cv, 12, 551, 876, 5, COL_BG_DARK);
+    } else if (active_tab == 3u) {
+        /* Audio Tab: 6 x 50px rows (y=52..352) + 4px gap + 140px VU (y=356..496) + 4px gap */
+        fill_rect(cv, 0, 352, cv->w, 4, COL_V6_BG);
+        fill_rect(cv, 0, 356, 12, 140, COL_V6_BG);
+        fill_rect(cv, 888, 356, 12, 140, COL_V6_BG);
+        fill_rect(cv, 0, 496, cv->w, 4, COL_V6_BG);
+    } else if (rcnt_hdr > 8u) {
+        /* Sliding 8-row Clean List with crisp 3px scrollbar on far right (x=894) */
+        fill_rect(cv, 891, 52, 9, 448, COL_V6_BG);
+        fill_rect(cv, 894, 60, 3, 432, COL_V6_ROW_SEL);
+        uint32_t th = div_u32(432u * 8u, rcnt_hdr);
+        if (th < 32u) th = 32u;
+        uint32_t ty = 60u + div_u32((432u - th) * sc, (rcnt_hdr > 8u) ? (rcnt_hdr - 8u) : 1u);
+        fill_rect(cv, 894, (int32_t)ty, 3, (int32_t)th, acc);
     }
 
-    /* 44px Symmetrically Centered Hardware Keycap Footer (y = 556..600) */
+    /* 42px Compact Hardware Keycap Footer (y = 558..600) */
     const char *fkeys[6];
     for (int i = 0; i < 5; i++) fkeys[i] = s->nav_keys[i];
     fkeys[5] = get_exit_keycap(c);
-    draw_centered_footer(cv, 556, 44, fkeys, s->nav_labs, 6);
+    draw_centered_footer_bg(cv, 558, 42, fkeys, s->nav_labs, 6, COL_V6_FOOT, 0);
 }
 
-/* Shared XL Option 1 Value Box (348px wide, 32px SemiBold / 26px Medium auto-fit!) */
+/* v6.0 Recessed Matte Value Box (used for active row, [DISP] header & Live Preview — zero neon fill!) */
 static void draw_value_box(const Canvas *cv, int32_t vx, int32_t vy, int32_t vw, int32_t vh,
                            const char *val_str, int selected, int locked, int is_mod, uint32_t acc) {
+    (void)is_mod;
     int is_off = (val_str[0] == 'O' && val_str[1] == 'F' && val_str[2] == 'F' && val_str[3] == '\0');
-    int filled = selected && !locked;
-    int show_arr = filled && (val_str[0] != '\x88');
-    uint32_t vbg = filled ? acc : COL_VAL_BOX;
-    uint32_t vfg = filled ? COL_BG_PURE : ((locked || is_off) ? COL_DIM : (is_mod ? acc : COL_MUTED));
+    int active = selected && !locked;
+    int show_arr = active && (val_str[0] != '\x88');
+    uint32_t vbg = active ? COL_V6_VAL_SEL : COL_VAL_BOX;
+    uint32_t vfg = active ? COL_WHITE : ((locked || is_off) ? COL_V6_OFF : COL_V6_VAL_IDLE);
 
     fill_rect(cv, vx, vy, vw, vh, vbg);
-    if (!filled) {
-        draw_box(cv, vx, vy, vw, vh, 1, COL_BORDER);
-    }
+    draw_box(cv, vx, vy, vw, vh, 1, active ? acc : COL_V6_BORDER);
 
-    int32_t w_lg = text_w(&FONT_LG, val_str);
-    int32_t lim_lg = show_arr ? (vw - 44) : (vw - 20);
-    const AaFont *vf = (vh >= 38 && w_lg <= lim_lg) ? &FONT_LG : &FONT_MD;
+    int32_t w_md = text_w(&FONT_MD, val_str);
+    int32_t lim_md = show_arr ? (vw - 44) : (vw - 18);
+    const AaFont *vf = (vh >= 36 && w_md <= lim_md) ? &FONT_MD : &FONT_SM;
     int32_t cy = vy + (vh >> 1);
     draw_text_mid(cv, vf, vx + (vw >> 1), cy, val_str, vfg, vbg);
 
     if (show_arr) {
-        int32_t asz = (vh >= 38) ? 7 : 5;
-        draw_tri_left(cv, vx + 13, cy, asz, COL_BG_PURE);
-        draw_tri_right(cv, vx + vw - 14, cy, asz, COL_BG_PURE);
+        int32_t asz = (vh >= 44) ? 6 : 5;
+        draw_tri_left(cv, vx + 13, cy, asz, acc);
+        draw_tri_right(cv, vx + vw - 14, cy, asz, acc);
     }
 }
 
@@ -4674,87 +4755,139 @@ static int is_item_modified(uint32_t item_id, const ItemView *iv) {
     return (iv->step_idx != 0);
 }
 
-/* Zero-Overdraw XL Option 1 ("A+") Full-Width 876px Card Row (32px SemiBold + 348px Value Box!) */
-static void draw_card_row(const Canvas *cv, int32_t y, int32_t ch,
+/* v6.0 "ARRI / Leica Clean List" Full-Width Row (56px / 50px Audio — zero nested boxes!) */
+static void draw_card_row(const Canvas *cv, int32_t y, int32_t ch, int32_t rw,
                           uint32_t item_id, const char *title, const ItemView *iv,
                           int selected, uint32_t accent) {
-    int32_t rx = 12, rw = 876;
-    int32_t vx = 528, vw = 348;
-    int32_t vp = (ch >= 68) ? 9 : 6;
-    int32_t vy = y + vp;
-    int32_t vh = ch - (vp << 1);
+    int32_t vx = 576, vw = 308;
+    int32_t vh = (ch >= 54) ? 38 : 34;
+    int32_t vy = y + ((ch - vh) >> 1);
     int32_t cy = y + (ch >> 1);
 
-    uint32_t card_bg = selected ? COL_CARD_SEL : COL_CARD_BG;
+    uint32_t row_bg = selected ? COL_V6_ROW_SEL : COL_V6_BG;
     int locked = (iv->widget == WIDGET_LOCKED);
     int is_mod = is_item_modified(item_id, iv);
+    int is_off = (iv->val_str[0] == 'O' && iv->val_str[1] == 'F' && iv->val_str[2] == 'F' && iv->val_str[3] == '\0');
 
-    /* Disjoint fill around the 348px Value Box: zero pixel overdraw! */
-    fill_rect(cv, rx + 1, y + 1, vx - (rx + 1), ch - 2, card_bg);
-    fill_rect(cv, vx, y + 1, (rx + rw - 1) - vx, vp - 1, card_bg);
-    fill_rect(cv, vx, vy + vh, (rx + rw - 1) - vx, (y + ch - 1) - (vy + vh), card_bg);
-    fill_rect(cv, vx + vw, vy, (rx + rw - 1) - (vx + vw), vh, card_bg);
-
-    /* Option 1 Directional Borders & Status / Favorite Star Indicator */
-    int is_fav = is_item_fav(item_id);
+    /* Clean flat background + 1px bottom hairline */
     if (selected) {
-        draw_box(cv, rx, y, rw, ch, 1, COL_STEEL);
-        fill_rect(cv, rx, y, 6, ch, accent);
-        if (is_fav) {
-            draw_star_icon(cv, rx + 18, cy, 0, COL_FAV, card_bg);
-        }
+        fill_rect(cv, 0, y, 4, ch - 1, accent);
+        fill_rect(cv, 4, y, vx - 4, ch - 1, row_bg);
+        fill_rect(cv, vx, y, rw - vx, vy - y, row_bg);
+        fill_rect(cv, vx, vy + vh, rw - vx, (y + ch - 1) - (vy + vh), row_bg);
+        if (vx + vw < rw) fill_rect(cv, vx + vw, vy, rw - (vx + vw), vh, row_bg);
     } else {
-        draw_box(cv, rx, y, rw, ch, 1, COL_BORDER);
-        if (is_fav) {
-            draw_star_icon(cv, rx + 18, cy, 0, COL_FAV, card_bg);
-        } else {
-            fill_rect(cv, rx + 15, cy - 3, 6, 6, (is_mod && !locked) ? accent : COL_VU_OFF);
-        }
+        fill_rect(cv, 0, y, rw, ch - 1, row_bg);
+    }
+    fill_rect(cv, 0, y + ch - 1, rw, 1, selected ? COL_V6_BORDER : COL_V6_HAIRLINE);
+
+    /* Left gutter: ★ star if pinned (tap x<40 to toggle), else subtle 4x4 state dot */
+    int is_fav = is_item_fav(item_id);
+    if (is_fav) {
+        draw_star_icon(cv, 18, cy, 0, accent, row_bg);
+    } else {
+        fill_rect(cv, 16, cy - 2, 4, 4, (is_mod && !locked) ? accent : COL_VU_OFF);
     }
 
-    /* XL 32px SemiBold Title */
-    uint32_t tcol = locked ? COL_DIM : (selected ? COL_WHITE : (is_mod ? COL_TEXT : COL_MUTED));
-    const AaFont *tf = (text_w(&FONT_LG, title) <= 320) ? &FONT_LG : &FONT_MD;
-    draw_text_clip(cv, tf, rx + 30, cy, 368, title, tcol, card_bg);
+    /* Crisp Noto Sans title */
+    uint32_t tcol = locked ? COL_V6_OFF : (selected ? COL_WHITE : (is_mod ? COL_V6_TITLE_MOD : COL_V6_TITLE_IDLE));
+    const AaFont *tf = (text_w(&FONT_MD, title) <= 324) ? &FONT_MD : &FONT_SM;
+    draw_text_clip(cv, tf, 34, cy, 360, title, tcol, row_bg);
 
-    /* Center Semantic Hardware Widget */
+    /* Center Semantic Hardware Widget (crans / ring / switch / linear / bipolar) */
     if (!locked) {
-        draw_center_widget(cv, vx - 14, cy, iv, selected, accent, card_bg);
+        draw_center_widget(cv, vx - 16, cy, iv, selected, accent, row_bg);
     }
 
-    /* Option 1 Filled Accent (active) / Dark Recessed (inactive) 348px Value Box */
-    draw_value_box(cv, vx, vy, vw, vh, iv->val_str, selected, locked, is_mod, accent);
+    /* Right Value Zone: recessed amber-framed box ONLY when active; clean achromatic text when idle */
+    if (selected) {
+        draw_value_box(cv, vx, vy, vw, vh, iv->val_str, 1, locked, is_mod, accent);
+    } else {
+        uint32_t vfg = (locked || is_off) ? COL_V6_OFF : COL_V6_VAL_IDLE;
+        const AaFont *vf = (text_w(&FONT_MD, iv->val_str) <= vw - 6) ? &FONT_MD : &FONT_SM;
+        draw_text_right(cv, vf, vx + vw - 4, cy, iv->val_str, vfg, row_bg);
+    }
+}
+
+/* v6.0 Cockpit 2x4 Tile (432x101px — ARRI HOME style high-legibility favorite control!) */
+static void draw_cockpit_tile(const Canvas *cv, int32_t tx, int32_t ty,
+                              uint32_t item_id, const UiStrings *s, const ItemView *iv,
+                              int selected, uint32_t accent) {
+    int32_t tw = 432, th = 101;
+    uint32_t bg = selected ? COL_V6_TILE_SEL : COL_V6_TILE_BG;
+    int locked = (iv->widget == WIDGET_LOCKED);
+    int is_mod = is_item_modified(item_id, iv);
+    int is_off = (iv->val_str[0] == 'O' && iv->val_str[1] == 'F' && iv->val_str[2] == 'F' && iv->val_str[3] == '\0');
+
+    fill_rect(cv, tx + 1, ty + 1, tw - 2, th - 2, bg);
+    draw_box(cv, tx, ty, tw, th, 1, selected ? accent : COL_V6_BORDER);
+    fill_rect(cv, tx, ty, selected ? 5 : 3, th, (selected || (is_mod && !locked)) ? accent : COL_VU_OFF);
+
+    /* Top row: subtle category dot + native tab name + top-right ★ star */
+    uint32_t src_t = item_native_tab(item_id);
+    const char *cat = s->tabs[src_t];
+    if (cat[0] >= '1' && cat[0] <= '5' && cat[1] == ' ') cat += 2;
+    fill_rect(cv, tx + 16, ty + 16, 5, 5, accent);
+    draw_text_clip(cv, &FONT_SM, tx + 27, ty + 18, tx + tw - 40, cat, COL_DIM, bg);
+    draw_star_icon(cv, tx + tw - 18, ty + 18, 0, accent, bg);
+
+    /* Middle row: Item title */
+    draw_text_clip(cv, &FONT_SM, tx + 16, ty + 43, tx + tw - 16, s->items[item_id].title,
+                   selected ? COL_WHITE : COL_V6_TITLE_MOD, bg);
+
+    /* Bottom row: Big crisp value on left + touch ‹ › step boxes (when selected) or widget (when idle) */
+    uint32_t vfg = (locked || is_off) ? COL_V6_OFF : COL_WHITE;
+    int32_t val_lim = (selected && !locked) ? (tx + tw - 90) : (tx + tw - 18);
+    int32_t w_lg = text_w(&FONT_LG, iv->val_str);
+    const AaFont *vf = (w_lg <= (val_lim - (tx + 16))) ? &FONT_LG
+                     : ((text_w(&FONT_MD, iv->val_str) <= (val_lim - (tx + 16))) ? &FONT_MD : &FONT_SM);
+    int32_t vw_drawn = draw_text_clip(cv, vf, tx + 16, ty + 76, val_lim, iv->val_str, vfg, bg);
+
+    if (selected && !locked && iv->val_str[0] != '\x88') {
+        /* Crisp 32x32 touch ‹ / › buttons on right */
+        int32_t bx1 = tx + tw - 80, bx2 = tx + tw - 44, by = ty + 60;
+        fill_rect(cv, bx1, by, 32, 32, COL_V6_STEP_BG);
+        draw_box(cv, bx1, by, 32, 32, 1, COL_V6_STEP_BD);
+        draw_tri_left(cv, bx1 + 12, by + 16, 5, accent);
+        fill_rect(cv, bx2, by, 32, 32, COL_V6_STEP_BG);
+        draw_box(cv, bx2, by, 32, 32, 1, COL_V6_STEP_BD);
+        draw_tri_right(cv, bx2 + 19, by + 16, 5, accent);
+    } else if (!locked && iv->widget == WIDGET_CRANS && (tx + 16 + vw_drawn + iv->step_cnt * 22 + 18) < (tx + tw - 12)) {
+        draw_center_widget(cv, tx + tw - 14, ty + 76, iv, 0, accent, bg);
+    } else if (!locked && iv->widget == WIDGET_SWITCH && (tx + 16 + vw_drawn + 68) < (tx + tw - 12)) {
+        draw_center_widget(cv, tx + tw - 14, ty + 76, iv, 0, accent, bg);
+    }
 }
 
 static void draw_audio_tab_vu(const Canvas *cv, volatile OsdCtrl *c, const UiStrings *s, int full_chrome) {
     static const int8_t VU_STEP_DB[17] = {
         -42, -38, -35, -31, -28, -24, -22, -20, -18, -15, -12, -10, -8, -6, -3, -1, 0
     };
-    int32_t px = 12, py = 410, pw = 876, ph = 142;
+    int32_t px = 12, py = 356, pw = 876, ph = 140;
 
     if (full_chrome) {
-        fill_rect(cv, px + 1, py + 33, pw - 2, ph - 34, COL_CARD_BG);
-        fill_rect(cv, px + 1, py + 1, pw - 2, 32, COL_HDR_BG);
-        draw_box(cv, px, py, pw, ph, 1, COL_BORDER);
-        fill_rect(cv, px, py, 5, 33, COL_GREEN);
-        fill_rect(cv, px + 1, py + 33, pw - 2, 1, COL_BORDER);
-        draw_text(cv, &FONT_SM, px + 16,  py + 17, s->vu_hdr, COL_TEXT, COL_HDR_BG);
-        draw_text(cv, &FONT_SM, px + 484, py + 17, "HIST 8s (L / R)", COL_MUTED, COL_HDR_BG);
-        draw_text(cv, &FONT_SM, px + 14,  py + 52, "L", COL_WHITE, COL_CARD_BG);
-        draw_text(cv, &FONT_SM, px + 14,  py + 78, "R", COL_WHITE, COL_CARD_BG);
+        fill_rect(cv, px + 1, py + 31, pw - 2, ph - 32, COL_V6_TILE_BG);
+        fill_rect(cv, px + 1, py + 1, pw - 2, 30, COL_V6_HDR);
+        draw_box(cv, px, py, pw, ph, 1, COL_V6_BORDER);
+        fill_rect(cv, px, py, 4, 31, COL_GREEN);
+        fill_rect(cv, px + 1, py + 31, pw - 2, 1, COL_V6_BORDER);
+        draw_text(cv, &FONT_SM, px + 14,  py + 16, s->vu_hdr, COL_TEXT, COL_V6_HDR);
+        draw_text(cv, &FONT_SM, px + 484, py + 16, "HIST 8s (L / R)", COL_MUTED, COL_V6_HDR);
+        draw_text(cv, &FONT_SM, px + 14,  py + 50, "L", COL_WHITE, COL_V6_TILE_BG);
+        draw_text(cv, &FONT_SM, px + 14,  py + 75, "R", COL_WHITE, COL_V6_TILE_BG);
     }
 
     uint32_t vl = 0u, vr = 0u;
     update_vu_peaks(c, &vl, &vr);
 
-    draw_vu_bar16(cv, px + 36, py + 43, vl, c->vu_peak_l, 24, 18, 3);
-    draw_vu_bar16(cv, px + 36, py + 69, vr, c->vu_peak_r, 24, 18, 3);
-    fill_rect(cv, px + 36 + 10 * 27 - 1, py + 40, 2, 50, COL_YELLOW);
+    draw_vu_bar16(cv, px + 36, py + 41, vl, c->vu_peak_l, 24, 17, 3);
+    draw_vu_bar16(cv, px + 36, py + 66, vr, c->vu_peak_r, 24, 17, 3);
+    fill_rect(cv, px + 36 + 10 * 27 - 1, py + 38, 2, 48, COL_YELLOW);
 
-    int32_t hx = px + 482, hy = py + 40, hw = 380, hh = 94;
+    int32_t hx = px + 482, hy = py + 38, hw = 380, hh = 92;
     int32_t mid_y = hy + (hh >> 1);
     fill_rect(cv, hx, hy, hw, hh, COL_BG_PURE);
-    draw_box(cv, hx, hy, hw, hh, 1, COL_BORDER);
+    draw_box(cv, hx, hy, hw, hh, 1, COL_V6_BORDER);
 
     volatile OsdHist *hhst = get_hist();
     uint32_t head = hhst->head;
@@ -4780,21 +4913,21 @@ static void draw_audio_tab_vu(const Canvas *cv, volatile OsdCtrl *c, const UiStr
         fill_rect(cv, px_c, mid_y + 1,  3, br, cr);
         idx = (idx + 2u >= VU_HIST_COLS) ? (idx + 2u - VU_HIST_COLS) : (idx + 2u);
     }
-    fill_rect(cv, hx + 1, mid_y, hw - 2, 1, COL_BORDER);
+    fill_rect(cv, hx + 1, mid_y, hw - 2, 1, COL_V6_BORDER);
 
     char pk_s[16];
     fmt_signed((int32_t)VU_STEP_DB[max_8s], " dB", pk_s);
-    fill_rect(cv, px + 36, py + 96, 330, 38, COL_CARD_BG);
-    int32_t pkw = draw_text(cv, &FONT_SM, px + 36, py + 116, s->vu_peak_lbl, COL_MUTED, COL_CARD_BG);
-    draw_text(cv, &FONT_LG, px + 36 + pkw + 6, py + 115, pk_s, (max_8s >= 15u) ? COL_RED : COL_WHITE, COL_CARD_BG);
+    fill_rect(cv, px + 36, py + 93, 330, 38, COL_V6_TILE_BG);
+    int32_t pkw = draw_text(cv, &FONT_SM, px + 36, py + 113, s->vu_peak_lbl, COL_MUTED, COL_V6_TILE_BG);
+    draw_text(cv, &FONT_MD, px + 36 + pkw + 6, py + 112, pk_s, (max_8s >= 15u) ? COL_RED : COL_WHITE, COL_V6_TILE_BG);
 
     if (c->vu_clip_timer > 0u) {
-        fill_rect(cv, px + 382, py + 100, 84, 32, COL_RED);
-        draw_text_mid(cv, &FONT_SM, px + 424, py + 116, "CLIP", COL_WHITE, COL_RED);
+        fill_rect(cv, px + 382, py + 97, 84, 30, COL_RED);
+        draw_text_mid(cv, &FONT_SM, px + 424, py + 112, "CLIP", COL_WHITE, COL_RED);
     } else {
-        fill_rect(cv, px + 382, py + 100, 84, 32, COL_VU_OFF);
-        draw_box(cv, px + 382, py + 100, 84, 32, 1, COL_BORDER);
-        draw_text_mid(cv, &FONT_SM, px + 424, py + 116, "CLIP", COL_DIM, COL_VU_OFF);
+        fill_rect(cv, px + 382, py + 97, 84, 30, COL_VU_OFF);
+        draw_box(cv, px + 382, py + 97, 84, 30, 1, COL_V6_BORDER);
+        draw_text_mid(cv, &FONT_SM, px + 424, py + 112, "CLIP", COL_DIM, COL_VU_OFF);
     }
 }
 
@@ -5206,11 +5339,51 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
     return 0;
 }
 
-/* Full-Body XL [DISP] Spotlight Help Card (876x486px @ y=64..550):
- *   1. Header + Live-adjustable value selector (y=64..155)
- *   2. Active-Option Spotlight Hero Card (y=168..304) — updates LIVE on every LEFT/RIGHT click!
- *   3. Overview / Context Card (y=316..428)
- *   4. Tip & Shortcut Bar (y=440..536)
+/* Integrated 58px Live Contextual Help Strip (y = 500..558) — updates live on every dial/touch step! */
+static void draw_menu_help_strip(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab,
+                                 uint32_t row, const UiStrings *s) {
+    uint32_t acc = TAB_ACCENTS[tab];
+    fill_rect(cv, 0, 500, cv->w, 1, COL_V6_BORDER);
+    fill_rect(cv, 0, 501, 3, 57, acc);
+    fill_rect(cv, 3, 501, cv->w - 3, 57, COL_V6_HELP_BG);
+
+    /* Left "INFO" pill */
+    fill_rect(cv, 14, 515, 56, 28, COL_V6_ROW_SEL);
+    draw_box(cv, 14, 515, 56, 28, 1, COL_V6_STEP_BD);
+    draw_text_mid(cv, &FONT_SM, 42, 529, "INFO", acc, COL_V6_ROW_SEL);
+
+    /* Right touchable "DISP +" button */
+    fill_rect(cv, 804, 514, 82, 30, COL_V6_ROW_SEL);
+    draw_box(cv, 804, 514, 82, 30, 1, COL_V6_STEP_BD);
+    draw_text_mid(cv, &FONT_SM, 845, 529, "DISP +", COL_MUTED, COL_V6_ROW_SEL);
+
+    uint32_t rcnt = tab_row_count(tab);
+    int is_fr = (get_lang_idx(c) == LANG_FR);
+    if (rcnt == 0u) {
+        const char *empty_h = is_fr
+            ? "Touchez l'" G_e_ac "toile d'une ligne ou maintenez SET (0,5s) pour l'" G_e_ac "pingler."
+            : "Tap any row star gutter or hold SET (0.5s) to pin here.";
+        draw_text_wrap2(cv, &FONT_SM, 82, 529, 710, 24, empty_h, str_len(empty_h), COL_MUTED, COL_V6_HELP_BG);
+        return;
+    }
+
+    uint32_t eff_row = (row < rcnt) ? row : 0u;
+    uint32_t iid = flat_item_id(tab, eff_row);
+    char vtmp[28];
+    ItemView iv;
+    query_item_view(iid, c, s, vtmp, &iv);
+    const char *dyn = get_active_option_help(iid, c, &iv, is_fr);
+    const char *txt = dyn ? dyn : s->items[iid].info;
+    int32_t len = 0;
+    while (txt[len] && txt[len] != '\n') len++;
+    draw_text_wrap2(cv, &FONT_SM, 82, 529, 710, 24, txt, len, COL_TEXT, COL_V6_HELP_BG);
+}
+
+/* Full-Body XL [DISP] Spotlight Help Card (876x490px @ y=60..550):
+ *   1. Header + Live-adjustable value selector (y=60..151)
+ *   2. Active-Option Spotlight Hero Card (y=164..300) — updates LIVE on every LEFT/RIGHT click!
+ *   3. Overview / Context Card (y=312..424)
+ *   4. Tip & Shortcut Bar (y=436..536)
  */
 static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, volatile OsdCtrl *c, uint32_t tab, uint32_t row, const UiStrings *s) {
     uint32_t acc     = TAB_ACCENTS[tab];
@@ -5224,12 +5397,12 @@ static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, vola
     int locked = (iv.widget == WIDGET_LOCKED);
     int is_mod = is_item_modified(item_id, &iv);
 
-    int32_t cx = 12, cy = 64, cw = 876, ch = 486;
-    fill_rect(cv, cx + 2, cy + 92, cw - 4, ch - 94, COL_CARD_BG);
-    fill_rect(cv, cx + 2, cy + 5,  cw - 4, 86,      COL_HDR_BG);
+    int32_t cx = 12, cy = 60, cw = 876, ch = 490;
+    fill_rect(cv, cx + 2, cy + 92, cw - 4, ch - 94, COL_V6_TILE_BG);
+    fill_rect(cv, cx + 2, cy + 5,  cw - 4, 86,      COL_V6_HDR);
     draw_box(cv, cx, cy, cw, ch, 2, acc);
     fill_rect(cv, cx, cy, cw, 5, acc);
-    fill_rect(cv, cx + 2, cy + 91, cw - 4, 1, COL_BORDER);
+    fill_rect(cv, cx + 2, cy + 91, cw - 4, 1, COL_V6_BORDER);
 
     char sub[56];
     int sp = 0;
@@ -5237,10 +5410,10 @@ static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, vola
     sub[sp++] = ' '; sub[sp++] = '\x8B'; sub[sp++] = ' ';
     for (int i = 0; s->help_sub[i] && sp < 54; i++) sub[sp++] = s->help_sub[i];
     sub[sp] = '\0';
-    draw_text(cv, &FONT_SM, cx + 22, cy + 25, sub, acc, COL_HDR_BG);
-    draw_text_clip(cv, &FONT_LG, cx + 22, cy + 61, cx + cw - 376, it->title, COL_WHITE, COL_HDR_BG);
+    draw_text(cv, &FONT_SM, cx + 22, cy + 25, sub, acc, COL_V6_HDR);
+    draw_text_clip(cv, &FONT_LG, cx + 22, cy + 61, cx + cw - 376, it->title, COL_WHITE, COL_V6_HDR);
 
-    /* Live-adjustable XL 348px Option 1 Value Box aligned to card grid (x = 528..876!) */
+    /* Live-adjustable 348px recessed Value Box aligned to top-right (x = 528..876!) */
     draw_value_box(cv, 528, cy + 19, 348, 56, iv.val_str, 1, locked, is_mod, acc);
 
     /* Split static it->info into up to 4 lines (line 0 = overview, line 1/2 = extra detail, last = tip) */
@@ -5257,15 +5430,14 @@ static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, vola
         p = (*eol == '\n') ? (eol + 1) : eol;
     }
 
-    /* --- HERO BLOCK 1: ACTIVE-OPTION SPOTLIGHT CARD (y = 168..304, 136px tall!) --- */
+    /* --- HERO BLOCK 1: ACTIVE-OPTION SPOTLIGHT CARD --- */
     const char *dyn = get_active_option_help(item_id, c, &iv, is_fr);
     int32_t sy = cy + 104;
     int32_t sh = 136;
-    uint32_t hero_bg = blend_u8(acc, COL_CARD_BG, 46u);
-    uint32_t hero_bd = blend_u8(acc, COL_WHITE, 195u);
+    uint32_t hero_bg = COL_V6_TILE_SEL;
     fill_rect(cv, cx + 18, sy, cw - 36, sh, hero_bg);
-    draw_box(cv, cx + 18, sy, cw - 36, sh, 2, hero_bd);
-    fill_rect(cv, cx + 18, sy, 6, sh, acc);
+    draw_box(cv, cx + 18, sy, cw - 36, sh, 1, acc);
+    fill_rect(cv, cx + 18, sy, 5, sh, acc);
 
     /* Active pill badge top-left: [ ACTIF : <VALUE> ] */
     char badge[44];
@@ -5283,32 +5455,30 @@ static __attribute__((noinline)) void draw_disp_info_card(const Canvas *cv, vola
     int32_t hero_len = dyn ? str_len(dyn) : (ln_cnt > 0 ? ln_len[0] : 0);
     draw_text_wrap2(cv, &FONT_MD, cx + 36, sy + 88, cw - 72, 34, hero_txt, hero_len, COL_WHITE, hero_bg);
 
-    /* --- BLOCK 2: OVERVIEW / PRINCIPLE CARD (y = 316..428, 112px tall) --- */
+    /* --- BLOCK 2: OVERVIEW / PRINCIPLE CARD --- */
     int32_t oy = sy + sh + 12;
     int32_t oh = 112;
-    fill_rect(cv, cx + 18, oy, cw - 36, oh, COL_VAL_BOX);
-    draw_box(cv, cx + 18, oy, cw - 36, oh, 1, COL_BORDER);
+    fill_rect(cv, cx + 18, oy, cw - 36, oh, COL_V6_BG);
+    draw_box(cv, cx + 18, oy, cw - 36, oh, 1, COL_V6_BORDER);
     fill_rect(cv, cx + 18, oy, 4, oh, COL_STEEL);
-    draw_text(cv, &FONT_SM, cx + 36, oy + 20, is_fr ? "PRINCIPE" : "OVERVIEW", COL_MUTED, COL_VAL_BOX);
+    draw_text(cv, &FONT_SM, cx + 36, oy + 20, is_fr ? "PRINCIPE" : "OVERVIEW", COL_MUTED, COL_V6_BG);
     int ov_idx = (dyn != 0 || ln_cnt <= 1) ? 0 : 1;
     if (ov_idx < ln_cnt) {
         draw_text_wrap2(cv, &FONT_MD, cx + 36, oy + 70, cw - 72, 32,
-                        ln_ptr[ov_idx], ln_len[ov_idx], COL_TEXT, COL_VAL_BOX);
+                        ln_ptr[ov_idx], ln_len[ov_idx], COL_TEXT, COL_V6_BG);
     }
 
-    /* --- BLOCK 3: TIP / SHORTCUT BAR (y = 440..536, 96px tall) --- */
+    /* --- BLOCK 3: TIP / SHORTCUT BAR --- */
     int32_t ty = oy + oh + 12;
-    int32_t th = 96;
-    uint32_t tip_bg = COL_HDR_BG;
-    uint32_t tip_bd = blend_u8(acc, COL_BORDER, 90u);
-    fill_rect(cv, cx + 18, ty, cw - 36, th, tip_bg);
-    draw_box(cv, cx + 18, ty, cw - 36, th, 1, tip_bd);
+    int32_t th = 98;
+    fill_rect(cv, cx + 18, ty, cw - 36, th, COL_V6_HDR);
+    draw_box(cv, cx + 18, ty, cw - 36, th, 1, COL_V6_BORDER);
     fill_rect(cv, cx + 18, ty, 5, th, acc);
-    draw_text(cv, &FONT_SM, cx + 36, ty + 18, is_fr ? "ASTUCE / RACCOURCI" : "TIP / SHORTCUT", acc, tip_bg);
+    draw_text(cv, &FONT_SM, cx + 36, ty + 18, is_fr ? "ASTUCE / RACCOURCI" : "TIP / SHORTCUT", acc, COL_V6_HDR);
     int tip_idx = (ln_cnt >= 2) ? (ln_cnt - 1) : 0;
     if (tip_idx < ln_cnt) {
         draw_text_wrap2(cv, &FONT_SM, cx + 36, ty + 62, cw - 72, 26,
-                        ln_ptr[tip_idx], ln_len[tip_idx], COL_TEXT, tip_bg);
+                        ln_ptr[tip_idx], ln_len[tip_idx], COL_TEXT, COL_V6_HDR);
     }
 }
 
@@ -5316,25 +5486,23 @@ static void draw_menu_content(const Canvas *cv, volatile OsdCtrl *c, uint32_t ta
                               const UiStrings *s, uint32_t prev_row, int force_all) {
     uint32_t acc  = TAB_ACCENTS[tab];
     uint32_t rcnt = tab_row_count(tab);
-    int32_t y0    = (tab == 3u) ? 62 : 64;
-    int32_t ch    = (tab == 3u) ? 54 : 77;
-    int32_t step  = (tab == 3u) ? 58 : 82;
-
     int info_open = (c->flags & FLAG_INFO_OPEN) != 0u;
+
     if (rcnt == 0u) {
-        fill_rect(cv, 12, 64, 876, 487, COL_BG_DARK);
-        fill_rect(cv, 100, 210, 700, 170, COL_CARD_BG);
-        draw_box(cv, 100, 210, 700, 170, 1, COL_BORDER);
-        fill_rect(cv, 100, 210, 700, 4, COL_FAV);
-        draw_star_icon(cv, 450, 250, 1, COL_FAV, COL_CARD_BG);
+        fill_rect(cv, 0, 52, cv->w, 448, COL_V6_BG);
+        fill_rect(cv, 100, 190, 700, 170, COL_V6_TILE_BG);
+        draw_box(cv, 100, 190, 700, 170, 1, COL_V6_BORDER);
+        fill_rect(cv, 100, 190, 700, 4, acc);
+        draw_star_icon(cv, 450, 230, 1, acc, COL_V6_TILE_BG);
         int is_fr = (get_lang_idx(c) == LANG_FR);
-        draw_text_mid(cv, &FONT_MD, 450, 296,
+        draw_text_mid(cv, &FONT_MD, 450, 276,
                       is_fr ? "Aucun favori " G_e_ac "pingl" G_e_ac : "No pinned favorites yet",
-                      COL_WHITE, COL_CARD_BG);
-        draw_text_mid(cv, &FONT_SM, 450, 338,
-                      is_fr ? "Maintenez MENU/SET (0,5s) sur un r" G_e_ac "glage pour l'ajouter ici."
-                            : "Hold MENU/SET (0.5s) on any item to pin it here.",
-                      COL_MUTED, COL_CARD_BG);
+                      COL_WHITE, COL_V6_TILE_BG);
+        draw_text_mid(cv, &FONT_SM, 450, 318,
+                      is_fr ? "Touchez l'" G_e_ac "toile ou maintenez SET (0,5s) pour " G_e_ac "pingler."
+                            : "Tap star gutter or hold SET (0.5s) to pin here.",
+                      COL_MUTED, COL_V6_TILE_BG);
+        draw_menu_help_strip(cv, c, tab, 0u, s);
         c->last_info_open = 0u;
         c->last_menu_row  = 0u;
         return;
@@ -5346,32 +5514,64 @@ static void draw_menu_content(const Canvas *cv, volatile OsdCtrl *c, uint32_t ta
         return;
     }
 
-    uint32_t eff_row  = (row < rcnt) ? row : 0u;
-    uint32_t page     = (eff_row >= 6u) ? 1u : 0u;
-    uint32_t p_start  = page * 6u;
-    uint32_t p_end    = (p_start + 6u < rcnt) ? (p_start + 6u) : rcnt;
-    int surgical      = (!force_all) && (c->last_info_open == 0u);
+    uint32_t eff_row = (row < rcnt) ? row : 0u;
+    volatile OsdHist *hh = get_hist();
+    uint32_t sc = sync_menu_scroll(hh, tab, eff_row, rcnt);
+    int surgical = (!force_all) && (c->last_info_open == 0u);
 
-    for (uint32_t r = p_start; r < p_end; r++) {
-        if (surgical && r != row && r != prev_row) continue;
-        uint32_t slot = r - p_start;
-        uint32_t iid = flat_item_id(tab, r);
-        char vtmp[28];
-        ItemView iv;
-        query_item_view(iid, c, s, vtmp, &iv);
-        draw_card_row(cv, y0 + (int32_t)(slot * (uint32_t)step), ch,
-                      iid, s->items[iid].title, &iv, (r == row), acc);
-    }
+    if (tab == TAB_FAV) {
+        /* 2x4 Cockpit Tile Grid (up to 8 tiles/page; 9..12 cleanly on page 2) */
+        uint32_t p_start = sc * 8u;
+        uint32_t p_end   = (p_start + 8u < rcnt) ? (p_start + 8u) : rcnt;
+        for (uint32_t r = p_start; r < p_end; r++) {
+            if (surgical && r != row && r != prev_row) continue;
+            uint32_t slot = r - p_start;
+            uint32_t col  = slot & 1u;
+            uint32_t rrow = slot >> 1;
+            int32_t tx = 12 + (int32_t)(col * 444u);
+            int32_t ty = 60 + (int32_t)(rrow * 109u);
+            uint32_t iid = flat_item_id(tab, r);
+            char vtmp[28];
+            ItemView iv;
+            query_item_view(iid, c, s, vtmp, &iv);
+            draw_cockpit_tile(cv, tx, ty, iid, s, &iv, (r == row), acc);
+        }
+        if (!surgical && (p_end - p_start) < 8u) {
+            for (uint32_t slot = (p_end - p_start); slot < 8u; slot++) {
+                uint32_t col  = slot & 1u;
+                uint32_t rrow = slot >> 1;
+                fill_rect(cv, 12 + (int32_t)(col * 444u), 60 + (int32_t)(rrow * 109u), 432, 101, COL_V6_BG);
+            }
+        }
+    } else {
+        /* Clean List: 8 x 56px rows (Tabs 0,1,2,4) or 6 x 50px rows + VU (Tab 3 Audio) */
+        int32_t rh      = (tab == 3u) ? 50 : 56;
+        uint32_t max_vis = (tab == 3u) ? 6u : 8u;
+        int32_t rw      = (tab != 3u && rcnt > 8u) ? 891 : cv->w;
+        uint32_t p_start = (tab == 3u) ? 0u : sc;
+        uint32_t p_end   = (p_start + max_vis < rcnt) ? (p_start + max_vis) : rcnt;
 
-    if (!surgical && (p_end - p_start) < 6u) {
-        for (uint32_t slot = (p_end - p_start); slot < 6u; slot++) {
-            fill_rect(cv, 12, y0 + (int32_t)(slot * (uint32_t)step), 876, ch, COL_BG_DARK);
+        for (uint32_t r = p_start; r < p_end; r++) {
+            if (surgical && r != row && r != prev_row) continue;
+            uint32_t slot = r - p_start;
+            uint32_t iid  = flat_item_id(tab, r);
+            char vtmp[28];
+            ItemView iv;
+            query_item_view(iid, c, s, vtmp, &iv);
+            draw_card_row(cv, 52 + (int32_t)(slot * (uint32_t)rh), rh, rw,
+                          iid, s->items[iid].title, &iv, (r == row), acc);
+        }
+        if (!surgical && (p_end - p_start) < max_vis) {
+            for (uint32_t slot = (p_end - p_start); slot < max_vis; slot++) {
+                fill_rect(cv, 0, 52 + (int32_t)(slot * (uint32_t)rh), rw, rh, COL_V6_BG);
+            }
+        }
+        if (tab == 3u) {
+            draw_audio_tab_vu(cv, c, s, force_all ? 1 : 0);
         }
     }
 
-    if (tab == 3u) {
-        draw_audio_tab_vu(cv, c, s, force_all ? 1 : 0);
-    }
+    draw_menu_help_strip(cv, c, tab, eff_row, s);
     c->last_info_open = 0u;
     c->last_menu_row  = row;
 }
@@ -5506,18 +5706,21 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
         uint32_t lang = get_lang_idx(c);
         const UiStrings *s = &UI_LANGS[lang];
         uint32_t st_hash = compute_menu_state(c);
-        uint32_t page = (eff_row >= 6u) ? 1u : 0u;
+        uint32_t sc = sync_menu_scroll(hh, tab, eff_row, rcnt);
         int info_open = (rcnt > 0u) && ((c->flags & FLAG_INFO_OPEN) != 0u);
         int is_prev = (rcnt > 0u) && (!tab_focused) && ((c->flags & FLAG_LIVE_PREVIEW) != 0u) && !info_open
                    && is_item_live_previewable(iid);
-        uint32_t toast_k = (hh->fav_toast_timer > 0u) ? (((uint32_t)hh->fav_toast_added + 1u) << 28) : 0u;
-        uint32_t mode_key = tab | (tab_focused ? 0x80u : 0u)
-                          | (is_prev ? (0x100u | (iid << 19)) : 0u)
-                          | (lang << 10) | ((uint32_t)c->trig_mode << 14)
-                          | (info_open ? 0x20000u : 0u)
-                          | (page << 18)
-                          | toast_k
-                          | (is_creative_video_mode() ? 0x40000000u : 0u);
+        uint32_t toast_k = (hh->fav_toast_timer > 0u) ? ((uint32_t)hh->fav_toast_added + 1u) : 0u;
+        uint32_t mode_key = (tab & 7u)
+                          | (tab_focused ? (1u << 3) : 0u)
+                          | (is_prev ? (1u << 4) : 0u)
+                          | (info_open ? (1u << 5) : 0u)
+                          | ((lang & 7u) << 6)
+                          | (((uint32_t)c->trig_mode & 3u) << 9)
+                          | ((sc & 0xFu) << 11)
+                          | (is_prev ? ((iid & 0x3Fu) << 15) : 0u)
+                          | ((toast_k & 3u) << 21)
+                          | (is_creative_video_mode() ? (1u << 30) : 0u);
 
         c->last_hud_fb = 0u; /* Force fresh HUD chrome when returning to LiveView */
 
@@ -6823,6 +7026,161 @@ static inline void raw_rec_tick_100hz(volatile OsdCtrl *c) {
     }
 }
 
+/* Native Capacitive Touchscreen Hit-Test & Navigation (900x600 OSD coordinates, EVF-guarded) */
+static void handle_menu_touch_tap(volatile OsdCtrl *c, int32_t px, int32_t py) {
+    volatile OsdHist *hh = get_hist();
+    uint32_t tab = (c->menu_cursor >> 16);
+    if (tab >= NUM_TABS) tab = 0u;
+    uint32_t rcnt = tab_row_count(tab);
+    uint32_t row = (c->menu_cursor & 0xFFFFu);
+    if (rcnt == 0u || row >= rcnt) row = 0u;
+    const UiStrings *s = &UI_LANGS[get_lang_idx(c)];
+
+    hh->set_holding = 0u;
+    hh->set_long_fired = 0u;
+
+    /* 1. 86% Live-Preview Strip active */
+    if (c->flags & FLAG_LIVE_PREVIEW) {
+        if (py < (600 - PREV_STRIP_H)) {
+            c->flags &= ~FLAG_LIVE_PREVIEW;
+            c->last_menu_fb = 0u;
+            ((void (*)(void))FN_UI_REFRESH_2)();
+        } else if (py < (600 - 36) && px >= 528) {
+            (void)apply_menu_delta(c, (px < 706) ? -1 : +1);
+        } else {
+            c->flags &= ~FLAG_LIVE_PREVIEW;
+            c->last_menu_fb = 0u;
+            ((void (*)(void))FN_UI_REFRESH_2)();
+        }
+        wake_ui_frame(c, 0);
+        return;
+    }
+
+    /* 2. Top Tab Bar (y < 52): switch tab directly from anywhere (closes [DISP] too) */
+    if (py < 52) {
+        int32_t tx = 10;
+        for (uint32_t t = 0u; t < NUM_TABS; t++) {
+            int32_t tw = menu_tab_width(s, t);
+            if (px >= tx - 2 && px < tx + tw + 4) {
+                c->flags &= ~(FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+                c->menu_cursor = (t << 16) | 0u;
+                hh->menu_scroll = 0u;
+                wake_ui_frame(c, 0);
+                return;
+            }
+            tx += tw + 4;
+        }
+        return;
+    }
+
+    /* 3. Full [DISP] Technical Sheet open */
+    if (c->flags & FLAG_INFO_OPEN) {
+        if (py >= 60 && py < 152 && px >= 528 && px < 876) {
+            (void)apply_menu_delta(c, (px < 702) ? -1 : +1);
+        } else {
+            c->flags &= ~FLAG_INFO_OPEN;
+        }
+        wake_ui_frame(c, 0);
+        return;
+    }
+
+    /* 4. Live Help Strip (y = 500..558): tap opens [DISP] full card */
+    if (py >= 500 && py < 558) {
+        if (rcnt > 0u) {
+            c->flags |= FLAG_INFO_OPEN;
+            wake_ui_frame(c, 0);
+        }
+        return;
+    }
+
+    /* 5. Footer (y >= 558): tap Exit zone on right closes menu */
+    if (py >= 558) {
+        if (px >= 730) {
+            c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+            wake_ui_frame(c, 1);
+        }
+        return;
+    }
+
+    /* 6. Main Content Area (y = 52..500) */
+    if (rcnt == 0u) return;
+
+    if (tab == TAB_FAV) {
+        if (px >= 886 && rcnt > 8u) {
+            row = (row >= 8u) ? 0u : 8u;
+            c->menu_cursor = (tab << 16) | row;
+            wake_ui_frame(c, 0);
+            return;
+        }
+        if (py < 60 || py >= 488 || px < 12 || px >= 888) return;
+        uint32_t col = (px >= 450) ? 1u : 0u;
+        uint32_t rrow = div_u32((uint32_t)(py - 60), 109u);
+        if (rrow > 3u) return;
+        uint32_t pg = (row >= 8u) ? 1u : 0u;
+        uint32_t target = pg * 8u + rrow * 2u + col;
+        if (target >= rcnt) return;
+
+        int32_t tile_x = 12 + (int32_t)(col * 444u);
+        int32_t tile_y = 60 + (int32_t)(rrow * 109u);
+        int32_t lx = px - tile_x;
+        int32_t ly = py - tile_y;
+        uint32_t iid = flat_item_id(tab, target);
+
+        /* Top-right star corner unpins immediately */
+        if (lx >= 384 && ly <= 36) {
+            toggle_item_fav(c, iid);
+            wake_ui_frame(c, 1);
+            return;
+        }
+        if (target == row) {
+            if (lx >= 342 && ly >= 52) {
+                (void)apply_menu_delta(c, (lx < 388) ? -1 : +1);
+            } else if (iid != ITEM_WIFI_AP) {
+                (void)apply_menu_ok_action(c);
+            }
+        } else {
+            c->menu_cursor = (tab << 16) | target;
+        }
+        wake_ui_frame(c, 0);
+        return;
+    }
+
+    /* Clean List hit-test (Tabs 0, 1, 2, 3 Audio, 4 OSD) */
+    uint32_t rh = (tab == 3u) ? 50u : 56u;
+    uint32_t max_vis = (tab == 3u) ? 6u : 8u;
+    if (tab != 3u && rcnt > 8u && px >= 884) {
+        /* Tap right scrollbar rail: jump to top or bottom of list */
+        uint32_t new_row = (py < 276) ? 0u : (rcnt - 1u);
+        c->menu_cursor = (tab << 16) | new_row;
+        wake_ui_frame(c, 0);
+        return;
+    }
+    uint32_t slot = div_u32((uint32_t)(py - 52), rh);
+    if (slot >= max_vis) return;
+    uint32_t sc = (tab == 3u) ? 0u : sync_menu_scroll(hh, tab, row, rcnt);
+    uint32_t target = sc + slot;
+    if (target >= rcnt) return;
+
+    uint32_t iid = flat_item_id(tab, target);
+    if (px < 42) {
+        /* Left star gutter: 1-tap pin/unpin ★ Favorite! */
+        toggle_item_fav(c, iid);
+        wake_ui_frame(c, 1);
+        return;
+    }
+    if (target == row) {
+        if (px >= 576) {
+            /* Active value box: left third = -1, middle/right = +1 */
+            (void)apply_menu_delta(c, (px < 650) ? -1 : +1);
+        } else if (iid != ITEM_WIFI_AP) {
+            (void)apply_menu_ok_action(c);
+        }
+    } else {
+        c->menu_cursor = (tab << 16) | target;
+    }
+    wake_ui_frame(c, 0);
+}
+
 /* -------------------------------------------------------------------------
  * Hook #2: Task 240 UI Input & 100Hz Tick Hook (0x0608B904)
  * ------------------------------------------------------------------------- */
@@ -6951,6 +7309,27 @@ int osd_key_hook_impl(UiMsg *msg) {
         } else if (!(c->flags & FLAG_MENU_OPEN)) {
             hh->set_holding    = 0u;
             hh->set_long_fired = 0u;
+        }
+        /* Native Capacitive Touchscreen polling (LCD only, EVF nose-tap guarded!) */
+        if (hh->touch_cooldown > 0u) hh->touch_cooldown--;
+        if ((c->flags & FLAG_MENU_OPEN) && c->last_lcdevf == 0u) {
+            uint16_t tph = *(volatile uint16_t *)ADDR_TPL_PHASE;
+            int touching = (tph == 1u || tph == 3u);
+            if (!touching) {
+                hh->touch_was_down = 0u;
+            } else if (!hh->touch_was_down && hh->touch_cooldown == 0u) {
+                hh->touch_was_down = 1u;
+                uint32_t rx = *(volatile uint16_t *)ADDR_TPL_X;
+                uint32_t ry = *(volatile uint16_t *)ADDR_TPL_Y;
+                if (rx < 640u && ry < 480u) {
+                    hh->touch_cooldown = 14u;
+                    int32_t px = (int32_t)((rx * 45u) >> 5);
+                    int32_t py = (int32_t)((ry * 5u) >> 2);
+                    handle_menu_touch_tap(c, px, py);
+                }
+            }
+        } else {
+            hh->touch_was_down = 0u;
         }
         if (!(c->flags & FLAG_MENU_OPEN) && hh->fn4_hold > 0u && hh->fn4_hold < 200u) {
             hh->fn4_hold++;
