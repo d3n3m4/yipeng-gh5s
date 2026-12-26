@@ -104,6 +104,8 @@ def _verify_roundtrip(
     stock_pb2: bytes,
     exp_prog_diffs: dict[int, int],
     exp_pb2_diffs: dict[int, int],
+    stock_pb5: bytes | None = None,
+    exp_pb5_diffs: dict[int, int] | None = None,
 ) -> None:
     assert len(pkg) == len(orig_fw)
     assert pkg[0x00C:0x02C] == pkg[0x2AC:0x2CC]
@@ -128,6 +130,9 @@ def _verify_roundtrip(
             elif name == "postboot2" and exp_pb2_diffs:
                 actual = {i: dec[i] for i in range(sz) if dec[i] != stock_pb2[i]}
                 assert actual == exp_pb2_diffs, f"postboot2 diff mismatch: {len(actual)} != {len(exp_pb2_diffs)}"
+            elif name == "postboot5" and exp_pb5_diffs and stock_pb5 is not None:
+                actual = {i: dec[i] for i in range(sz) if dec[i] != stock_pb5[i]}
+                assert actual == exp_pb5_diffs, f"postboot5 diff mismatch: {len(actual)} != {len(exp_pb5_diffs)}"
             else:
                 assert enc == orig_fw[cur : cur + sz], f"Untouched partition {name} modified!"
                 untouched += 1
@@ -135,7 +140,9 @@ def _verify_roundtrip(
             untouched += 1
         cur += sz
     assert cur == len(orig_fw)
-    expected_untouched = 47 - (1 if exp_prog_diffs else 0) - (1 if exp_pb2_diffs else 0)
+    expected_untouched = (
+        47 - (1 if exp_prog_diffs else 0) - (1 if exp_pb2_diffs else 0) - (1 if exp_pb5_diffs else 0)
+    )
     assert untouched == expected_untouched, f"Expected {expected_untouched} untouched partitions, got {untouched}"
 
 
@@ -157,25 +164,34 @@ def build_and_verify_upd(
         )
     aes5 = PanaAes5(lib_path, key_path)
     parts = extract_stock_partitions(orig_fw, aes5)
-    stock_prog, stock_pb2 = parts["program"], parts["postboot2"]
+    stock_prog, stock_pb2, stock_pb5 = parts["program"], parts["postboot2"], parts["postboot5"]
 
     mod_prog, mod_pb2, prog_diffs, pb2_diffs = ps.apply_to_images(
-        stock_prog, stock_pb2, unlock_sd_rollback=unlock_sd_rollback
+        stock_prog, stock_pb2, unlock_sd_rollback=unlock_sd_rollback, stock_pb5=stock_pb5
     )
+    mod_pb5, pb5_diffs = ps.apply_to_pb5(stock_pb5)
     repl: dict[str, bytes] = {}
     if prog_diffs:
         repl["program"] = mod_prog
     if pb2_diffs:
         repl["postboot2"] = mod_pb2
+    if pb5_diffs:
+        repl["postboot5"] = mod_pb5
 
     pkg = _repack_upd(orig_fw, aes5, version_u16, repl)
-    _verify_roundtrip(pkg, orig_fw, aes5, version_u16, stock_prog, stock_pb2, prog_diffs, pb2_diffs)
+    _verify_roundtrip(
+        pkg, orig_fw, aes5, version_u16, stock_prog, stock_pb2, prog_diffs, pb2_diffs,
+        stock_pb5=stock_pb5, exp_pb5_diffs=pb5_diffs,
+    )
     out_v26_path.parent.mkdir(parents=True, exist_ok=True)
     out_v26_path.write_bytes(pkg)
 
     print(f"[UPD VERIFIED] {out_v26_path}")
     print(f"  Version    : 0x{version_u16:04x} ({len(pkg):,} bytes)")
-    print(f"  Diffs      : program={len(prog_diffs)} B, postboot2={len(pb2_diffs)} B, untouched={47 - len(repl)}/47")
+    print(
+        f"  Diffs      : program={len(prog_diffs)} B, postboot2={len(pb2_diffs)} B, "
+        f"postboot5={len(pb5_diffs)} B, untouched={47 - len(repl)}/47"
+    )
     print(f"  CRC32      : 0x{struct.unpack_from('<I', pkg, 0x040)[0]:08x}")
     print(f"  SHA-256    : {hashlib.sha256(pkg).hexdigest()}")
 

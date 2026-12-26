@@ -64,11 +64,22 @@ OSD_RAW_REC_MAX_SIZE = 0x1900
 
 # Offloaded static Noto Sans AA font bitmaps in postboot4 cave above G_FILM_SIM_EXT (0x06AC8000..0x06ACA3B0)
 OSD_FONTS_VA = 0x06ACA800
-OSD_FONTS_MAX_SIZE = 0xD800
+OSD_FONTS_MAX_SIZE = 0xA800
+
+# Always-On Bidirectional Wi-Fi RTOS Bridge in postboot4 cave (0x06AD5000..0x06AD6FFF; 0 rootfs1 edits!)
+OSD_WIFI_CODE_VA = 0x06AD5000
+OSD_WIFI_MAX_SIZE = 0x1000
+OSD_WIFI_STATE_VA = 0x06AD6000
+OSD_WIFI_STATE_SIZE = 0x1000
+OSD_WIFI_SET_HOOK_VA = 0x07783D42                           # postboot5: bl netmw_set_target_name (0x07780DAA)
+OSD_WIFI_SET_STOCK_BL = thumb_bl(OSD_WIFI_SET_HOOK_VA, 0x07780DAA)
+OSD_WIFI_LENS_HOOK_VA = 0x07781CF0                          # postboot5: bl lens_info_fmt (0x0779D41E)
+OSD_WIFI_LENS_STOCK_BL = thumb_bl(OSD_WIFI_LENS_HOOK_VA, 0x0779D41E)
 
 OSD_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_cinema.bin"
 OSD_FONTS_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_fonts.bin"
 OSD_RAW_REC_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_raw_rec.bin"
+OSD_WIFI_BIN_PATH = Path(__file__).resolve().parent.parent / "osd_c" / "osd_wifi_bridge.bin"
 
 
 def build_osd_vsync_ring_cave() -> bytes:
@@ -167,6 +178,18 @@ def load_osd_fonts_binary() -> bytes:
     return raw
 
 
+def load_osd_wifi_binary() -> bytes:
+    if not OSD_WIFI_BIN_PATH.exists():
+        raise FileNotFoundError(
+            f"Compiled Wi-Fi bridge binary not found at {OSD_WIFI_BIN_PATH}. "
+            "Run `python3 osd_c/build_osd.py` first."
+        )
+    raw = OSD_WIFI_BIN_PATH.read_bytes()
+    assert len(raw) >= 8 and len(raw) % 2 == 0, f"Invalid osd_wifi_bridge.bin size: {len(raw)}"
+    assert len(raw) <= OSD_WIFI_MAX_SIZE, f"osd_wifi_bridge.bin exceeds {OSD_WIFI_MAX_SIZE} B ({len(raw)} B)"
+    return raw
+
+
 def load_osd_binary() -> bytes:
     if not OSD_BIN_PATH.exists():
         raise FileNotFoundError(
@@ -235,6 +258,36 @@ def apply_osd_cinema(ps: PatchSet, enable_key_hook: bool = True, lang: str = "en
         OSD_VSYNC_STOCK_BL,
         thumb_bl(OSD_VSYNC_HOOK_VA, OSD_VSYNC_CAVE_VA),
         "VSync VFE_COMMIT RAW ring hook (0x0623DC38 -> 0x06AC6000)",
+        mod,
+    )
+
+    # 1d. Place Always-On Bidirectional Wi-Fi RTOS Bridge in postboot4 cave (0x06AD5000..0x06AD6FFF)
+    #     and hook postboot5 `netmw_set_target_name` & `lens_info_fmt` call sites (0 rootfs1 writes!)
+    wifi_bin = load_osd_wifi_binary()
+    ps.add_cave_bytes(
+        OSD_WIFI_CODE_VA,
+        wifi_bin,
+        f"Yi Peng Always-On Wi-Fi RTOS bridge ({len(wifi_bin)}B @ 0x{OSD_WIFI_CODE_VA:08x})",
+        mod,
+    )
+    ps.add_cave_bytes(
+        OSD_WIFI_STATE_VA,
+        b"\x00" * OSD_WIFI_STATE_SIZE,
+        "Yi Peng Wi-Fi RTOS bridge state & .YP3 staging (4096B pre-zeroed)",
+        mod,
+    )
+    ps.add_bytes(
+        OSD_WIFI_SET_HOOK_VA,
+        OSD_WIFI_SET_STOCK_BL,
+        thumb_bl(OSD_WIFI_SET_HOOK_VA, OSD_WIFI_CODE_VA + 0x00),
+        "Wi-Fi Always-On control tunnel (postboot5 0x07783D42 -> 0x06AD5000)",
+        mod,
+    )
+    ps.add_bytes(
+        OSD_WIFI_LENS_HOOK_VA,
+        OSD_WIFI_LENS_STOCK_BL,
+        thumb_bl(OSD_WIFI_LENS_HOOK_VA, OSD_WIFI_CODE_VA + 0x04),
+        "Wi-Fi Always-On telemetry tunnel (postboot5 0x07781CF0 -> 0x06AD5004)",
         mod,
     )
 

@@ -235,18 +235,34 @@ def test_caves_disasm() -> None:
         OSD_VSYNC_CTRL_VA,
         OSD_VSYNC_HOOK_VA,
         OSD_VSYNC_STOCK_BL,
+        OSD_WIFI_CODE_VA,
+        OSD_WIFI_LENS_HOOK_VA,
+        OSD_WIFI_LENS_STOCK_BL,
+        OSD_WIFI_MAX_SIZE,
+        OSD_WIFI_SET_HOOK_VA,
+        OSD_WIFI_SET_STOCK_BL,
         build_osd_vsync_ring_cave,
         load_osd_binary,
         load_osd_fonts_binary,
         load_osd_raw_rec_binary,
+        load_osd_wifi_binary,
     )
     osd_raw = load_osd_binary()
     assert len(osd_raw) <= PB3_SIZE - 0x20, f"osd_cinema.bin ({len(osd_raw)} B) exceeds single-partition postboot3 limit ({PB3_SIZE - 0x20} B)!"
     osd_fonts = load_osd_fonts_binary()
     assert 16 <= len(osd_fonts) <= OSD_FONTS_MAX_SIZE
-    assert OSD_FONTS_VA >= 0x06ACA400 and OSD_FONTS_VA + len(osd_fonts) <= 0x06AD8000, "osd_fonts.bin outside PB4DATA cave!"
+    assert OSD_FONTS_VA >= 0x06ACA400 and OSD_FONTS_VA + len(osd_fonts) <= OSD_WIFI_CODE_VA, "osd_fonts.bin overlaps Wi-Fi bridge!"
     osd_entry_lines = disasm_bytes(osd_raw[:20], "thumbv7a")
     assert len(osd_entry_lines) == 5 and all(ln.startswith("b.w") for ln in osd_entry_lines), f"Bad OSD entry vector: {osd_entry_lines}"
+
+    # 6c. Always-On Bidirectional Wi-Fi RTOS Bridge (postboot4 @ 0x06AD5000..0x06AD5FFF)
+    osd_wifi = load_osd_wifi_binary()
+    assert len(osd_wifi) <= OSD_WIFI_MAX_SIZE
+    assert len(OSD_WIFI_SET_STOCK_BL) == 4 and len(OSD_WIFI_LENS_STOCK_BL) == 4
+    wifi_entry_lines = disasm_bytes(osd_wifi[:8], "thumbv7a")
+    assert len(wifi_entry_lines) == 2 and all(ln.startswith("b.w") for ln in wifi_entry_lines), (
+        f"Bad osd_wifi_bridge entry vector: {wifi_entry_lines}"
+    )
 
     # 6b. Autonomous FHD 12-bit RAW Video engine (postboot4 @ 0x06AC6000..0x06AC7BFF below OsdHist)
     osd_vsync_cave = build_osd_vsync_ring_cave()
@@ -273,7 +289,7 @@ def test_caves_disasm() -> None:
     print(
         f"[PASS] osd_cinema.bin ({len(osd_raw)} B) + osd_fonts.bin ({len(osd_fonts)} B @ 0x{OSD_FONTS_VA:08x}) + "
         f"RAW engine ({len(osd_vsync_cave)} B VSync cave + {len(osd_raw_rec)} B @ 0x{OSD_RAW_REC_CODE_VA:08x}) + "
-        f"all {len(OSD_LANG_CODES)} languages verified"
+        f"Wi-Fi RTOS bridge ({len(osd_wifi)} B @ 0x{OSD_WIFI_CODE_VA:08x}) + all {len(OSD_LANG_CODES)} languages verified"
     )
 
     # 7. Atomic IRQ-disabled RAM hook installer + op80 trampoline
@@ -570,7 +586,7 @@ def test_bitrates_against_v25(stock_prog: bytes) -> None:
     )
 
 
-def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
+def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes, stock_pb5: bytes | None = None) -> None:
     configs = [
         ("lpcm24_only", dict(lpcm=True, og=False, pb=False, gh7=False)),
         ("playback_fix_only", dict(lpcm=False, og=False, pb=True, gh7=False)),
@@ -635,8 +651,15 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
             apply_isp_organic(ps, mode=cfg["isp_organic"])
         if cfg.get("osd"):
             apply_osd_cinema(ps)
-        mod_prog, mod_pb2, pd, p2d = ps.apply_to_images(stock_prog, stock_pb2, unlock_sd_rollback=True)
+        mod_prog, mod_pb2, pd, p2d = ps.apply_to_images(
+            stock_prog, stock_pb2, unlock_sd_rollback=True, stock_pb5=stock_pb5
+        )
         assert len(mod_prog) == len(stock_prog) and len(mod_pb2) == len(stock_pb2)
+        p5d_len = 0
+        if stock_pb5 is not None:
+            mod_pb5, p5d = ps.apply_to_pb5(stock_pb5)
+            assert len(mod_pb5) == len(stock_pb5)
+            p5d_len = len(p5d)
         if cfg.get("photo") and not cfg.get("og") and not cfg.get("pb"):
             assert len(p2d) == 0, f"Standalone photo_full_raw must not touch postboot2 (got {len(p2d)} B)"
         if cfg.get("film_sim") and not cfg.get("og") and not cfg.get("pb"):
@@ -645,15 +668,15 @@ def test_all_feature_matrix(stock_prog: bytes, stock_pb2: bytes) -> None:
             assert len(p2d) == 0, f"Standalone isp_organic must not touch postboot2 (got {len(p2d)} B)"
         if cfg.get("osd") and not cfg.get("og") and not cfg.get("pb"):
             assert len(p2d) == 0, f"Standalone osd_cinema must not touch postboot2 (got {len(p2d)} B)"
-        print(f"[PASS] Config {name:24s}: {len(ps.patches):4d} hws -> prog={len(pd):4d} B, pb2={len(p2d):4d} B  {ps.summary_by_module()}")
+        print(f"[PASS] Config {name:24s}: {len(ps.patches):4d} hws -> prog={len(pd):4d} B, pb2={len(p2d):4d} B, pb5={p5d_len:2d} B  {ps.summary_by_module()}")
 
 
-def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: bytes) -> None:
+def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: bytes, stock_pb5: bytes | None = None) -> None:
     """
     Ensure NO stock branch (b, bcc, cbz/cbnz, b.w, tbb) jumps into va+2 (middle of a 32-bit Thumb-2 hook)
     whenever a hook overwrites two 16-bit stock instructions with a 32-bit Thumb-2 branch.
     """
-    from patches.common import PB2_BASE, PB2_CAVE_BASE, PB2_CAVE_END, PROG_CAVE_BASE, PROG_CAVE_END
+    from patches.common import PB2_BASE, PB2_CAVE_BASE, PB2_CAVE_END, PB5_BASE, PROG_CAVE_BASE, PROG_CAVE_END
 
     ps = PatchSet()
     apply_lpcm24_menu(ps)
@@ -678,6 +701,8 @@ def test_no_mid_instruction_branch_collisions(stock_prog: bytes, stock_pb2: byte
             buf, base = stock_prog, PROG_BASE
         elif PB2_BASE <= p.addr < PB2_BASE + len(stock_pb2):
             buf, base = stock_pb2, PB2_BASE
+        elif stock_pb5 is not None and PB5_BASE <= p.addr < PB5_BASE + len(stock_pb5):
+            buf, base = stock_pb5, PB5_BASE
         else:
             continue
         # Skip if stock instruction at p.addr was already a 32-bit Thumb-2 instruction
@@ -807,7 +832,7 @@ def test_modular_lut_and_wifi_suite() -> None:
     # 5. Verify Wireless Studio HTTP/UDP/XML/YP3 self-test + rejected command error handling
     assert run_self_test() == 0
     from tools.yipeng_wifi_studio import GH5SWirelessBridge
-    br = GH5SWirelessBridge("example.invalid", 49152)
+    br = GH5SWirelessBridge("example.invalid", udp_port=49152)
     br.connected = True
     br._cam_http = lambda *a, **k: (403, b"err_reject")  # type: ignore[method-assign]
     rep = br.execute_action({"action": "toggle_rec"})
@@ -1326,7 +1351,7 @@ def main() -> int:
         print("\nALL STANDALONE CAVE & MATH CHECKS PASSED 100%!")
         return 0
     fw_dir = _resolve_fw_dir()
-    stock_prog, stock_pb2, _ = load_decrypted_v25(fw_dir)
+    stock_prog, stock_pb2, stock_pb5 = load_decrypted_v25(fw_dir)
     actual_vsync_u32 = struct.unpack_from("<I", stock_prog, VSYNC_HOOK_VA - PROG_BASE)[0]
     assert actual_vsync_u32 == VSYNC_HOOK_STOCK_U32, (
         f"Stock V2.5 VSync hook mismatch @ 0x{VSYNC_HOOK_VA:08x}: "
@@ -1335,8 +1360,8 @@ def main() -> int:
     test_descriptors_against_v25(stock_prog)
     test_video_menu_relocation_against_v25(stock_prog)
     test_bitrates_against_v25(stock_prog)
-    test_no_mid_instruction_branch_collisions(stock_prog, stock_pb2)
-    test_all_feature_matrix(stock_prog, stock_pb2)
+    test_no_mid_instruction_branch_collisions(stock_prog, stock_pb2, stock_pb5)
+    test_all_feature_matrix(stock_prog, stock_pb2, stock_pb5)
     test_persistent_always_on_against_v25(fw_dir, stock_prog)
     print("\nALL OFFLINE VERIFICATION CHECKS PASSED 100%!")
     return 0

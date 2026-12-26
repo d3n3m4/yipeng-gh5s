@@ -27,6 +27,12 @@ RAW_OBJ = HERE / "osd_raw_rec.o"
 RAW_ELF = HERE / "osd_raw_rec.elf"
 RAW_BIN = HERE / "osd_raw_rec.bin"
 
+WIFI_SRC = HERE / "osd_wifi_bridge.c"
+WIFI_LD = HERE / "osd_wifi_bridge.ld"
+WIFI_OBJ = HERE / "osd_wifi_bridge.o"
+WIFI_ELF = HERE / "osd_wifi_bridge.elf"
+WIFI_BIN = HERE / "osd_wifi_bridge.bin"
+
 
 def run(cmd: list[str]) -> str:
     p = subprocess.run(cmd, capture_output=True, text=True)
@@ -103,10 +109,10 @@ def build() -> Path:
     for sym in ("osd_gfx_entry", "osd_key_hook_impl", "osd_flip_entry", "osd_param_entry", "osd_flip2_entry"):
         assert sym in dis, f"Missing {sym} in entry table:\n{dis}"
     assert len(raw) <= 0x1FFE0, f"Binary too large: {len(raw)} bytes > 0x1FFE0 (131,040 B postboot3 Always-On ceiling)"
-    assert 16 <= len(fonts_raw) <= 0xD800, f"osd_fonts.bin size out of bounds: {len(fonts_raw)} B (max 0xD800)"
+    assert 16 <= len(fonts_raw) <= 0xA800, f"osd_fonts.bin size out of bounds: {len(fonts_raw)} B (max 0xA800)"
 
     print(f"[OK] Built {BIN.name}: {len(raw)} bytes (0x06AA6000..0x{0x06AA6000 + len(raw):08x}, {0x1FFE0 - len(raw)} B free in PB3)")
-    print(f"[OK] Built {FONTS_BIN.name}: {len(fonts_raw)} bytes (0x06ACA800..0x{0x06ACA800 + len(fonts_raw):08x}, {0xD800 - len(fonts_raw)} B free in PB4DATA)")
+    print(f"[OK] Built {FONTS_BIN.name}: {len(fonts_raw)} bytes (0x06ACA800..0x{0x06ACA800 + len(fonts_raw):08x}, {0xA800 - len(fonts_raw)} B free in PB4DATA)")
     for line in dis.splitlines():
         if "6aa600" in line.lower() or "6aa6010:" in line.lower():
             print("  ", line.strip())
@@ -163,6 +169,58 @@ def build() -> Path:
         assert sym in raw_dis, f"Missing {sym} in osd_raw_rec entry table:\n{raw_dis}"
     assert len(raw_rec) <= 0x1900, f"osd_raw_rec.bin too large: {len(raw_rec)} B > 0x1900 (overlaps OsdHist 0x06AC7C00)"
     print(f"[OK] Built {RAW_BIN.name}: {len(raw_rec)} bytes (0x06AC6300..0x{0x06AC6300 + len(raw_rec):08x})")
+
+    # Build standalone Always-On Wi-Fi RTOS bridge (postboot4 @ 0x06AD5000..0x06AD5FFF)
+    run([
+        "clang",
+        "--target=thumbv7a-none-eabi",
+        "-mcpu=cortex-a7",
+        "-mfpu=none",
+        "-mthumb",
+        "-mfloat-abi=soft",
+        "-Os",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-pie",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Wall", "-Wextra",
+        "-c", str(WIFI_SRC),
+        "-o", str(WIFI_OBJ),
+    ])
+
+    run([
+        "ld.lld",
+        "-T", str(WIFI_LD),
+        "--gc-sections",
+        "-nostdlib",
+        str(WIFI_OBJ),
+        "-o", str(WIFI_ELF),
+    ])
+
+    run([
+        "llvm-objcopy",
+        "-O", "binary",
+        str(WIFI_ELF),
+        str(WIFI_BIN),
+    ])
+
+    wifi_bin = WIFI_BIN.read_bytes()
+    if len(wifi_bin) % 4 != 0:
+        wifi_bin += b"\x00" * (4 - (len(wifi_bin) % 4))
+        WIFI_BIN.write_bytes(wifi_bin)
+
+    wifi_dis = run([
+        "llvm-objdump", "-d", "--triple=thumbv7a-none-eabi",
+        "--start-address=0x06AD5000", "--stop-address=0x06AD5008", str(WIFI_ELF),
+    ])
+    for sym in ("wifi_set_target_hook", "wifi_lens_info_hook"):
+        assert sym in wifi_dis, f"Missing {sym} in osd_wifi_bridge entry table:\n{wifi_dis}"
+    assert len(wifi_bin) <= 0x1000, f"osd_wifi_bridge.bin too large: {len(wifi_bin)} B > 0x1000"
+    print(f"[OK] Built {WIFI_BIN.name}: {len(wifi_bin)} bytes (0x06AD5000..0x{0x06AD5000 + len(wifi_bin):08x})")
     return BIN
 
 

@@ -332,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stock_prog, stock_pb2, stock_pb5 = load_decrypted_v25(args.fw_dir)
-    ps.verify_against_stock(stock_prog, stock_pb2)
+    ps.verify_against_stock(stock_prog, stock_pb2, stock_pb5)
     print("[OFFLINE VERIFIED] 100% of stock V2.5 halfwords matched; zero address collisions.")
 
     if args.ram_verify or args.ram_status or args.ram_apply or args.ram_hotswap or args.ram_restore:

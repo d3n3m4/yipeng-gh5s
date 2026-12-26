@@ -364,6 +364,22 @@ uint32_t raw_rec_try_start_impl(uint32_t mode) {
     rc->rec_sec         = 0u;
     rc->rec_sub100      = 0u;
 
+    /* Read ROM-verified live AE ISO (0x0626AC80) & live ISP WB R/G/B gains (0x062034E6+0x200) */
+    uint32_t live_iso = (uint32_t)(*(volatile uint16_t *)ADDR_LIVE_ISO_DIV5) * 5u;
+    if (live_iso < 80u || live_iso > 204800u) live_iso = 400u;
+    uint32_t wb_r = 256u, wb_g = 256u, wb_b = 256u;
+    uint32_t raw_r = *(volatile uint16_t *)(ADDR_LIVE_WB_RGB + 0u);
+    uint32_t raw_g = *(volatile uint16_t *)(ADDR_LIVE_WB_RGB + 2u);
+    uint32_t raw_b = *(volatile uint16_t *)(ADDR_LIVE_WB_RGB + 4u);
+    if (raw_g >= 64u && raw_g <= 16384u && raw_r >= 64u && raw_r <= 16384u && raw_b >= 64u && raw_b <= 16384u) {
+        uint32_t nr = (raw_r * 256u + (raw_g >> 1)) / raw_g;
+        uint32_t nb = (raw_b * 256u + (raw_g >> 1)) / raw_g;
+        if (nr >= 64u && nr <= 2048u && nb >= 64u && nb <= 2048u) {
+            wb_r = nr;
+            wb_b = nb;
+        }
+    }
+
     /* Pack 64-byte YPRW v2 header directly as 16 x u32 words (strict-aliasing safe @ -Os!) */
     volatile uint32_t *hd = (volatile uint32_t *)(volatile void *)&rc->ypr_hdr;
     hd[0]  = 0x57525059u;                       /* "YPRW" */
@@ -375,9 +391,9 @@ uint32_t raw_rec_try_start_impl(uint32_t mode) {
     hd[6]  = 0u;                                /* crop_top=0, crop_left=0 */
     hd[7]  = cap_h | (cap_w << 16);             /* crop_bottom=cap_h, crop_right=1920 */
     hd[8]  = 12u | (1u << 16);                  /* bpp=12, cfa_id=1 (RGGB) */
-    hd[9]  = 256u | (256u << 16);               /* wb_r=256, wb_g=256 */
-    hd[10] = 400u;                              /* iso=400 */
-    hd[11] = 256u | (128u << 16);               /* wb_b=256, black_r=128 */
+    hd[9]  = (wb_r & 0xFFFFu) | ((wb_g & 0xFFFFu) << 16);
+    hd[10] = live_iso;                          /* live AE ISO (80..204800) */
+    hd[11] = (wb_b & 0xFFFFu) | (128u << 16);   /* wb_b, black_r=128 */
     hd[12] = 128u | (128u << 16);               /* black_g=128, black_b=128 */
     hd[13] = 4095u;                             /* white_level=4095, pad_tail=0 */
     hd[14] = RAW_YPR_DATA_OFFSET;               /* data_offset=0x00080000 (512 KiB) */

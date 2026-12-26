@@ -3,6 +3,7 @@
 !osd_c/osd_cinema.bin
 !osd_c/osd_fonts.bin
 !osd_c/osd_raw_rec.bin
+!osd_c/osd_wifi_bridge.bin
 *.o
 *.so
 *.dylib

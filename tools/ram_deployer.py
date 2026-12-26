@@ -687,11 +687,18 @@ def run_ram_action(
                     f"cached=0x{gc:04x}, uncached=0x{gu:04x}, exp=0x{target_val:04x}"
                 )
         # Verify 100% of ALL passive caves/data landed identically in uncached DRAM via fast 1 KiB block reads!
-        # Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7, OsdHist 0x06AC7C00..0x06AC7DFF)
-        # which Yi Peng Cinema OS initializes on the very first 60Hz VSync flip after hooks are enabled.
+        # Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7,
+        # OsdHist 0x06AC7C00..0x06AC7DFF, Wi-Fi bridge state 0x06AD6000..0x06AD6FFF)
         verify_passive = [
             p for p in passive
-            if not (apply_mode and ((0x06AA5F00 <= p.addr < 0x06AA5FF8) or (0x06AC7C00 <= p.addr < 0x06AC7E00)))
+            if not (
+                apply_mode
+                and (
+                    (0x06AA5F00 <= p.addr < 0x06AA5FF8)
+                    or (0x06AC7C00 <= p.addr < 0x06AC7E00)
+                    or (0x06AD6000 <= p.addr < 0x06AD7000)
+                )
+            )
         ]
         live_uncached = read_many_u16(r, [p.addr | 0x80000000 for p in verify_passive])
         for p in verify_passive:

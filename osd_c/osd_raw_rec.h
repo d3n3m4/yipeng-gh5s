@@ -66,7 +66,9 @@
 #define VFE_CTRL_CMP12_ON       0x20000009u /* 12-bit HW CMP (panasonicC6, 14px/16B) */
 #define VFE_CTRL_OFF            0x20000000u
 
-/* Verified GH5S V2.5 LiveView Sensor Geometry & Mounted CFS Volume FS-Type (ROM 0x062E43F8 + 0x06102EF4) */
+/* Verified GH5S V2.5 LiveView Sensor Geometry, Live AE ISO/WB & Mounted CFS Volume FS-Type */
+#define ADDR_LIVE_ISO_DIV5      0x0848092Eu /* u16: live ISO / 5 (ROM 0x0626AC80: [0x08480928+6] * 5) */
+#define ADDR_LIVE_WB_RGB        0x0823B9A4u /* u16[3]: live ISP WB gains {R, G, B} (ROM 0x062034E6+0x200) */
 #define ADDR_LV_SENS_W          0x099C2B58u /* u32: active LiveView sensor readout W (1920 when FHD+ETC ON) */
 #define ADDR_LV_SENS_H          0x099C2B5Cu /* u32: active LiveView sensor readout H (1080 when FHD+ETC ON) */
 #define ADDR_FS_VOL_A_TYPE      0x8B39454Cu /* u16: Slot 1 (A:\) mounted fs_type: 0x10=exFAT, 7=FAT32, 0=empty */

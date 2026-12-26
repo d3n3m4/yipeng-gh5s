@@ -1856,13 +1856,14 @@
         throw new Error(`Post-apply hook mismatch @ ${hex(p.addr)}: cached=${hex(gc, 4)} uncached=${hex(gu, 4)} exp=${hex(target, 4)}`);
       }
     }
-    // Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7, OsdHist 0x06AC7C00..0x06AC7DFF)
-    // which Yi Peng Cinema OS initializes on the very first 60Hz VSync flip after hooks are enabled.
+    // Exclude live mutable runtime state blocks (OsdCtrl 0x06AA5F00..0x06AA5FF7,
+    // OsdHist 0x06AC7C00..0x06AC7DFF, Wi-Fi bridge state 0x06AD6000..0x06AD6FFF)
     const verifyPassive = isRestore
       ? passive
       : passive.filter((p) => !(
           (p.addr >= 0x06AA5F00 && p.addr < 0x06AA5FF8) ||
-          (p.addr >= 0x06AC7C00 && p.addr < 0x06AC7E00)
+          (p.addr >= 0x06AC7C00 && p.addr < 0x06AC7E00) ||
+          (p.addr >= 0x06AD6000 && p.addr < 0x06AD7000)
         ));
     const uncAddrs = verifyPassive.map((p) => (p.addr | 0x80000000) >>> 0);
     const liveUnc = await cam.readManyU16(uncAddrs, (done, total) => {

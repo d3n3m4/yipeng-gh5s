@@ -18,6 +18,7 @@ PB1_BASE = 0x06B60000
 PB2_BASE = 0x06FE0000
 PB2_SIZE = 0x00740000  # 0x06FE0000..0x07720000
 PB5_BASE = 0x07760000
+PB5_SIZE = 0x000C0000  # 0x07760000..0x07820000 (768 KiB, loaded at cold boot by 0x0695382C[4])
 
 # Verified 100%-0xFF trailing flash padding caves (zero references in stock V2.5; within single b.w/bl range)
 PROG_CAVE_BASE = 0x06AA1000
@@ -96,7 +97,12 @@ class PatchSet:
         assert in_prog or in_pb2, f"Cave write 0x{addr:08x}..0x{addr+len(payload):08x} outside reserved cave!"
         self.add_bytes(addr, b"\xFF" * len(payload), payload, desc, module, keep_noop=True)
 
-    def verify_against_stock(self, stock_prog: bytes, stock_pb2: bytes) -> None:
+    def verify_against_stock(
+        self,
+        stock_prog: bytes,
+        stock_pb2: bytes,
+        stock_pb5: bytes | None = None,
+    ) -> None:
         """Verify EVERY patch matches the exact expected stock V2.5 bytes before touching RAM or flash."""
         for p in self.patches:
             if PROG_BASE <= p.addr < PROG_BASE + len(stock_prog):
@@ -106,8 +112,13 @@ class PatchSet:
                 actual = struct.unpack_from("<H", stock_prog, rom_va - PROG_BASE)[0]
             elif PB2_BASE <= p.addr < PB2_BASE + len(stock_pb2):
                 actual = struct.unpack_from("<H", stock_pb2, p.addr - PB2_BASE)[0]
+            elif PB5_BASE <= p.addr < PB5_BASE + PB5_SIZE:
+                assert stock_pb5 is not None and len(stock_pb5) == PB5_SIZE, (
+                    f"Patch @ 0x{p.addr:08x} ({p.desc}) targets postboot5; pass stock_pb5 to verify_against_stock()"
+                )
+                actual = struct.unpack_from("<H", stock_pb5, p.addr - PB5_BASE)[0]
             else:
-                raise AssertionError(f"Address 0x{p.addr:08x} ({p.desc}) outside program/postboot2")
+                raise AssertionError(f"Address 0x{p.addr:08x} ({p.desc}) outside program/postboot2/postboot5")
             assert actual == p.old_u16, (
                 f"Stock V2.5 mismatch @ 0x{p.addr:08x} [{p.module}: {p.desc}]: "
                 f"stock=0x{actual:04x} != expected=0x{p.old_u16:04x}"
@@ -118,9 +129,10 @@ class PatchSet:
         stock_prog: bytes,
         stock_pb2: bytes,
         unlock_sd_rollback: bool = False,
+        stock_pb5: bytes | None = None,
     ) -> tuple[bytes, bytes, dict[int, int], dict[int, int]]:
-        """Apply all patches to stock plaintext `program` and `postboot2` images."""
-        self.verify_against_stock(stock_prog, stock_pb2)
+        """Apply program & postboot2 patches (verifying postboot5 hooks too when stock_pb5 is supplied)."""
+        self.verify_against_stock(stock_prog, stock_pb2, stock_pb5)
         prog = bytearray(stock_prog)
         pb2 = bytearray(stock_pb2)
         prog_diffs: dict[int, int] = {}
@@ -143,8 +155,10 @@ class PatchSet:
                 _put(prog, prog_diffs, rom_va - PROG_BASE, p.old_u16, p.new_u16)
             elif PB2_BASE <= p.addr < PB2_BASE + len(pb2):
                 _put(pb2, pb2_diffs, p.addr - PB2_BASE, p.old_u16, p.new_u16)
+            elif PB5_BASE <= p.addr < PB5_BASE + PB5_SIZE:
+                continue
             else:
-                raise AssertionError(f"Address 0x{p.addr:08x} outside program/postboot2")
+                raise AssertionError(f"Address 0x{p.addr:08x} outside program/postboot2/postboot5")
 
         if unlock_sd_rollback:
             off = SD_ROLLBACK_FLAG_VA - PROG_BASE
@@ -153,6 +167,28 @@ class PatchSet:
             _put(prog, prog_diffs, off, 0x0000, 0x0001)
 
         return bytes(prog), bytes(pb2), prog_diffs, pb2_diffs
+
+    def apply_to_pb5(self, stock_pb5: bytes) -> tuple[bytes, dict[int, int]]:
+        """Apply any postboot5 patches (e.g. Always-On Wi-Fi RTOS tunnel hooks) to stock postboot5."""
+        assert len(stock_pb5) == PB5_SIZE
+        pb5 = bytearray(stock_pb5)
+        diffs: dict[int, int] = {}
+        for p in self.patches:
+            if PB5_BASE <= p.addr < PB5_BASE + PB5_SIZE:
+                off = p.addr - PB5_BASE
+                actual = struct.unpack_from("<H", pb5, off)[0]
+                assert actual == p.old_u16, (
+                    f"Stock V2.5 postboot5 mismatch @ 0x{p.addr:08x} [{p.module}: {p.desc}]: "
+                    f"stock=0x{actual:04x} != expected=0x{p.old_u16:04x}"
+                )
+                ob = struct.pack("<H", p.old_u16)
+                nb = struct.pack("<H", p.new_u16)
+                for i in range(2):
+                    if ob[i] != nb[i]:
+                        assert (off + i) not in diffs, f"Duplicate pb5 byte write @ off 0x{off+i:x}"
+                        pb5[off + i] = nb[i]
+                        diffs[off + i] = nb[i]
+        return bytes(pb5), diffs
 
     def summary_by_module(self) -> dict[str, int]:
         counts: dict[str, int] = {}

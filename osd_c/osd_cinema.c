@@ -22,6 +22,7 @@
 #include "fonts_noto.h"
 #include "osd_lang.h"
 #include "osd_raw_rec.h"
+#include "osd_wifi_bridge.h"
 
 /* -------------------------------------------------------------------------
  * Verified GH5S V2.5 EEPROM / RAM State Addresses
@@ -46,7 +47,9 @@
 #define ADDR_CCD_TEMP_K         0x05FC9222u  /* u16: [0x05FC9000+546] smoothed IMX294 thermistor (Kelvin) */
 #define ADDR_BODY_TEMP_K        0x05FC9226u  /* u16: [0x05FC9000+550] smoothed body/overheat thermistor (Kelvin) */
 
-#define ADDR_WIFI_STATE         0x0819907Cu  /* u32: [0x08199074 + 0x08] live net/Wi-Fi state (0=OFF) */
+#define ADDR_WIFI_INIT_GUARD    0x0819FE68u  /* u32: mode_struct+0x18 (0 before postboot5 net init, 1 after) */
+#define ADDR_NETMW_INIT_FLAG    0x0B1544F8u  /* u32: postboot5 0x07775A1E (app_net_is_init) */
+#define ADDR_WIFI_STATE         0x0B154C74u  /* u32: postboot5 0x0777BE78 (app_net_is_wifi_active, 1=ON) */
 #define ADDR_UI_SCREEN_ID       0x08196D68u  /* u16: 0x1001=LiveView, 0x2xxx=MovieLV, 0x3xxx=Play */
 #define ADDR_VU_LEVEL_L         0x0819949Cu  /* u32: live smoothed VU bar L (0..16) */
 #define ADDR_VU_LEVEL_R         0x081994A0u  /* u32: live smoothed VU bar R (0..16) */
@@ -139,6 +142,7 @@
 #define FN_LV_NOTIFY            0x061B2DFFu  /* WakeLiveViewIspPipeline() (ROM 0x06444ECC / 0x06445DAA) */
 #define FN_QMENU_QUAL_NOTIFY    0x061B2F61u  /* NotifyMovieQualChanged(1) (ROM 0x064402D2 -> 0x061B2F60) */
 #define FN_UI_REFRESH_1         0x06274B25u  /* NotifyUiStateChanged() */
+#define FN_EXEC_FN_FUNC         0x06276927u  /* ExecuteFnFunction(u32 fn_func_id) — 0x35 = native Wi-Fi -> OpenScreen(0x36,0) */
 #define FN_SIM_DRIVE_DIAL       0x0627BA65u  /* SimDriveDial(u32 drive_code, u32 sub_idx) */
 #define FN_INJECT_KEY_W0        0x0627BD2Du  /* InjectKeyW0(u32 key_mask, u32 kind: 0=press,2=rel,3=rep) */
 #define FN_REMOTE_SHTR_START    0x06283449u  /* StartContinuousShutterHold() (timer 282 + 0x200) */
@@ -501,6 +505,8 @@ typedef struct {
     uint8_t  fast_cache;             /* +0xF3: 0=uncached 0x80000000 (safe), 1=cached+DCacheClean */
     uint8_t  hires_burst_mode;       /* +0xF4: 0=OFF, 1=6 RAW (25MP), 2=8 RAW (45MP), 3=12 RAW (MAX) */
     uint8_t  raw_video_mode;         /* +0xF5: 0=OFF, 1=1080p 12b, 2=800p 2.40 Scope (always OFF at cold boot) */
+    uint8_t  vid_aspect_code;        /* +0xF6: independent Video ratio (1=4:3, 2=3:2, 3=OG, 4=1:1) */
+    uint8_t  pho_aspect_code;        /* +0xF7: independent Photo ratio (1=4:3/OG, 2=3:2/OG, 3=16:9, 4=1:1) */
 } OsdCtrl;
 
 _Static_assert(sizeof(OsdCtrl) <= 0xF8u, "OsdCtrl must not overlap OSD_INIT_LANG_VA (0x06AA5FF8)");
@@ -546,7 +552,13 @@ typedef struct {
     uint8_t  touch_dragged;          /* 1 if press already triggered tap or vertical drag scroll */
     int16_t  touch_down_x;           /* 900x600 X captured at touch down */
     int16_t  touch_down_y;           /* 900x600 Y captured/anchored for vertical drag */
+    uint8_t  wifi_launch_req;        /* 1 -> rewrite next injected HW_KEY into native KEY_WIFI_W1 */
+    uint8_t  sr_burst_mode;          /* 1 -> physical Drive Dial on Burst [H] (~300ms/shot hold) */
+    uint8_t  sr_toast_timer;         /* 100Hz countdown for HI-RES OK / STOP HUD pill */
+    uint8_t  sr_toast_ok;            /* 1=completed, 0=aborted */
 } OsdHist;
+
+_Static_assert(sizeof(OsdHist) <= 0x200u, "OsdHist must fit inside 512B @ 0x06AC7C00");
 
 _Static_assert(sizeof(OsdHist) <= 0x200u, "OsdHist fits inside 512B 0x06AC7C00 block");
 
@@ -807,6 +819,8 @@ static inline volatile OsdCtrl *get_ctrl(void) {
         c->fast_cache = 0u; /* Uncached 0x80000000 DRAM alias: 100% immune to L1/PL310 L2 glyph scratches */
         c->hires_burst_mode = HIRES_OFF;
         c->raw_video_mode = RAW_MODE_OFF;
+        c->vid_aspect_code = 0u;
+        c->pho_aspect_code = 0u;
         for (int i = 0; i < 4; i++) {
             c->key_log[i][0] = 0u;
             c->key_log[i][1] = 0u;
@@ -869,6 +883,10 @@ static inline volatile OsdHist *get_hist(void) {
         h->touch_dragged   = 0u;
         h->touch_down_x    = 0;
         h->touch_down_y    = 0;
+        h->wifi_launch_req = 0u;
+        h->sr_burst_mode   = 0u;
+        h->sr_toast_timer  = 0u;
+        h->sr_toast_ok     = 0u;
         h->fav_init_magic  = 0xFAu;
     }
     return h;
@@ -1493,19 +1511,26 @@ static uint32_t hires_shots_taken(volatile OsdHist *hh) {
          : (uint32_t)(255u + (uint32_t)cur_seq - (uint32_t)hh->sr_start_seq);
 }
 
-static void stop_hires_burst_now(volatile OsdHist *hh) {
+static void stop_hires_burst_now(volatile OsdHist *hh, int completed) {
     uint32_t shtr_mask = (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
-    if (hh->sr_state == 2u || (*(volatile uint32_t *)ADDR_HELD_KEYS_W0 & shtr_mask) != 0u) {
+    if (hh->sr_state == 2u || hh->sr_state == 4u || (*(volatile uint32_t *)ADDR_HELD_KEYS_W0 & shtr_mask) != 0u) {
         ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(shtr_mask, 2u);
     }
-    if (hh->sr_state == 1u || hh->sr_state == 2u) {
+    if (hh->sr_state == 1u || hh->sr_state == 2u || hh->sr_state == 4u) {
+        uint32_t taken = hires_shots_taken(hh);
+        if (taken > (uint32_t)hh->sr_target) taken = (uint32_t)hh->sr_target;
+        hh->sr_saved_rate       = (uint8_t)taken;
+        hh->sr_toast_ok         = completed ? 1u : 0u;
+        hh->sr_toast_timer      = (taken > 0u || completed) ? 150u : 0u;
         hh->sr_state            = 3u;
+        hh->sr_burst_mode       = 0u;
         hh->sr_release_sent     = 0u;
         hh->sr_drive_overridden = 0u;
         hh->sr_phys_held        = 0u;
         hh->sr_timer            = 50u; /* 500ms cooldown */
     } else if (hh->sr_state != 3u) {
         hh->sr_state            = 0u;
+        hh->sr_burst_mode       = 0u;
         hh->sr_release_sent     = 0u;
         hh->sr_drive_overridden = 0u;
         hh->sr_phys_held        = 0u;
@@ -1514,8 +1539,9 @@ static void stop_hires_burst_now(volatile OsdHist *hh) {
 }
 
 static int is_wifi_active(void) {
-    uint32_t ws = *(volatile uint32_t *)ADDR_WIFI_STATE;
-    return (ws != 0u && ws < 16u) ? 1 : 0;
+    if (*(volatile uint32_t *)ADDR_WIFI_INIT_GUARD == 0u) return 0;
+    if (*(volatile uint32_t *)ADDR_NETMW_INIT_FLAG != 1u) return 0;
+    return (*(volatile uint32_t *)ADDR_WIFI_STATE != 0u) ? 1 : 0;
 }
 
 static inline int is_photo_wide_3x2(void) {
@@ -3945,6 +3971,74 @@ static uint32_t compute_hud_hash(volatile OsdCtrl *c, int is_rec, uint8_t prof) 
     return h;
 }
 
+static void draw_hires_photo_pill(const Canvas *cv, volatile OsdCtrl *c, volatile OsdHist *hh, int from_flip) {
+    /* Clear full 196x36 pill zone on static front-buffer so shrinking labels leave 0 ghost pixels.
+     * Positioned at y=52 (strictly below Panasonic's top Photo icon bar y=0..48 [M]/[AFS]/[RAW]). */
+    if (!from_flip) {
+        fill_rect(cv, 12, 52, 196, 36, 0x00000000u);
+    }
+    int32_t py = 52;
+    int32_t cy = py + 14;
+    char hbuf[24];
+    uint32_t pbg = COL_HUD_PILL_BG;
+    uint32_t pfg = COL_CYAN;
+    uint32_t bdr = COL_STEEL;
+    int32_t prog_num = 0, prog_den = 0;
+    int sr_active = (hh->sr_state == 1u || hh->sr_state == 2u || hh->sr_state == 4u);
+
+    if (sr_active) {
+        uint32_t taken = hires_shots_taken(hh);
+        uint32_t tgt   = (hh->sr_target > 0u) ? (uint32_t)hh->sr_target : 6u;
+        if (taken > tgt) taken = tgt;
+        char *p = hbuf;
+        *p++ = 'H'; *p++ = 'I'; *p++ = '-'; *p++ = 'R'; *p++ = 'E'; *p++ = 'S'; *p++ = ' ';
+        fmt_uint(taken, p); p += str_len(p);
+        *p++ = '/';
+        fmt_uint(tgt, p); p += str_len(p);
+        if (hh->sr_burst_mode) { *p++ = ' '; *p++ = 'H'; }
+        *p = '\0';
+        pbg = COL_AMBER;
+        pfg = COL_BG_PURE;
+        bdr = COL_AMBER;
+        prog_num = (int32_t)taken;
+        prog_den = (int32_t)tgt;
+    } else if (hh->sr_toast_timer > 0u) {
+        uint32_t taken = (uint32_t)hh->sr_saved_rate;
+        uint32_t tgt   = (hh->sr_target > 0u) ? (uint32_t)hh->sr_target : 6u;
+        char *p = hbuf;
+        *p++ = 'H'; *p++ = 'I'; *p++ = '-'; *p++ = 'R'; *p++ = 'E'; *p++ = 'S'; *p++ = ' ';
+        fmt_uint(taken, p); p += str_len(p);
+        *p++ = '/';
+        fmt_uint(tgt, p); p += str_len(p);
+        *p++ = ' ';
+        if (hh->sr_toast_ok) { *p++ = 'O'; *p++ = 'K'; pbg = COL_GREEN; pfg = COL_BG_PURE; bdr = COL_GREEN; }
+        else { *p++ = 'S'; *p++ = 'T'; *p++ = 'O'; *p++ = 'P'; pbg = COL_RED; pfg = COL_WHITE; bdr = COL_RED; }
+        *p = '\0';
+    } else {
+        uint32_t tgt = (uint32_t)hires_target_frames(c->hires_burst_mode);
+        int fast_h = (((*(volatile uint32_t *)ADDR_DRIVE_STATE_W) >> 4) & 0xFu) == 0u;
+        char *p = hbuf;
+        *p++ = 'H'; *p++ = 'R'; *p++ = ' ';
+        fmt_uint(tgt, p); p += str_len(p);
+        *p++ = ' '; *p++ = '['; *p++ = fast_h ? 'H' : 'S'; *p++ = ']'; *p = '\0';
+        pbg = COL_HUD_PILL_BG;
+        pfg = fast_h ? COL_CYAN : COL_TEXT;
+        bdr = fast_h ? COL_CYAN : COL_STEEL;
+    }
+
+    int32_t bw = text_w(&FONT_SM, hbuf) + 18;
+    if (bw > 194) bw = 194;
+    fill_rect(cv, 12, py, bw, 28, pbg);
+    draw_box(cv, 12, py, bw, 28, 1, bdr);
+    draw_text_mid(cv, &FONT_SM, 12 + (bw >> 1), cy, hbuf, pfg, pbg);
+    if (prog_den > 0) {
+        fill_rect(cv, 12, py + 29, bw, 4, COL_VU_OFF);
+        int32_t fw = (int32_t)div_u32((uint32_t)prog_num * (uint32_t)bw, (uint32_t)prog_den);
+        if (fw > bw) fw = bw;
+        if (fw > 0) fill_rect(cv, 12, py + 29, fw, 4, COL_GREEN);
+    }
+}
+
 static const char *get_hud_iso_badge(int is_vlog, uint32_t *out_col) {
     uint8_t d = *(volatile uint8_t *)ADDR_EEP_DUAL_ISO;
     if (d == 2u) {
@@ -5096,12 +5190,12 @@ static const char *get_active_option_help(uint32_t item_id, volatile OsdCtrl *c,
             static const char *const T[4][2] = {
                 { "Off: normal single shutter capture.",
                   "D" G_e_ac "sactiv" G_e_ac " : d" G_e_ac "clenchement photo normal." },
-                { "1 tap in [S] = 6 RAWs (~1.5s) -> 25.6 MP handheld.",
-                  "1 clic [S] = 6 RAW (~1,5s) -> 25,6 MP main lev" G_e_ac "e." },
-                { "1 tap in [S] = 8 RAWs (~2s) -> 45.4 MP (2x) detail.",
-                  "1 clic [S] = 8 RAW (~2s) -> 45,4 MP (2x) d" G_e_ac "tail max." },
-                { "1 tap in [S] = 12 RAWs (~3s) -> -10 dB low-light NR.",
-                  "1 clic [S] = 12 RAW (~3s) -> -10 dB bruit de nuit." }
+                { "6 RAW -> 25.6 MP (~1.5s on [H] burst, ~3s on [S]).",
+                  "6 RAW -> 25,6 MP (~1,5s en rafale [H], ~3s en [S])." },
+                { "8 RAW -> 45.4 MP (2x) (~2.1s on [H], ~4s on [S]).",
+                  "8 RAW -> 45,4 MP (2x) (~2,1s sur [H], ~4s sur [S])." },
+                { "12 RAW -> -10 dB low-light (~3.3s [H], ~6s [S]).",
+                  "12 RAW -> -10 dB nuit (~3,3s sur [H], ~6s sur [S])." }
             };
             uint32_t m = c->hires_burst_mode;
             return T[m < 4u ? m : 0u][fr];
@@ -5789,6 +5883,15 @@ static uint32_t compute_menu_state(volatile OsdCtrl *c) {
     volatile OsdHist *hh = get_hist();
     h ^= hh->fav_lo ^ (hh->fav_hi * 2654435761u)
        ^ ((hh->fav_toast_timer > 0u) ? (0xA5000000u ^ ((uint32_t)hh->fav_toast_added << 20)) : 0u);
+    if (!is_creative_video_mode()) {
+        uint32_t drive_fast = (((*(volatile uint32_t *)ADDR_DRIVE_STATE_W) >> 4) & 0xFu) == 0u ? 1u : 0u;
+        h ^= ((uint32_t)c->hires_burst_mode * 2654435761u)
+           ^ ((uint32_t)hh->sr_state << 11)
+           ^ ((uint32_t)hh->sr_target << 15)
+           ^ ((hh->sr_state != 0u) ? (hires_shots_taken(hh) * 40503u) : 0u)
+           ^ ((hh->sr_toast_timer > 0u) ? (0x3C000000u ^ ((uint32_t)hh->sr_toast_ok << 8) ^ hh->sr_saved_rate) : 0u)
+           ^ (drive_fast << 29);
+    }
     return h;
 }
 
@@ -5957,15 +6060,40 @@ static int render_osd_inner(volatile OsdCtrl *c, const Canvas *cv, uint32_t fb, 
             if (draw_liveview_overlays(cv, c, s, fb, is_rec, force_full || just_closed, from_flip)) {
                 drew = 1;
             }
-        } else if (live_ok && c->cropmask != MASK_OFF) {
-            uint32_t phash = (c->cropmask << 16)
-                           ^ ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO))
-                           ^ 0x50484F54u;
-            if (from_flip || force_full || just_closed || fb != c->last_hud_fb || phash != c->last_hud_hash) {
-                draw_cropmasks(cv, c->cropmask);
-                c->last_hud_fb = fb;
-                c->last_hud_hash = phash;
-                drew = 1;
+        } else if (live_ok) {
+            volatile OsdHist *hh = get_hist();
+            int sr_active = (hh->sr_state == 1u || hh->sr_state == 2u || hh->sr_state == 4u);
+            int hr_need = sr_active || (hh->sr_toast_timer > 0u) || (c->hires_burst_mode != HIRES_OFF);
+            if (c->cropmask != MASK_OFF || hr_need) {
+                uint32_t drive_fast = (((*(volatile uint32_t *)ADDR_DRIVE_STATE_W) >> 4) & 0xFu) == 0u ? 1u : 0u;
+                uint32_t phash = (c->cropmask << 16)
+                               ^ ((uint32_t)(*(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO))
+                               ^ ((uint32_t)c->hires_burst_mode * 2654435761u)
+                               ^ ((uint32_t)hh->sr_state << 11)
+                               ^ ((uint32_t)hh->sr_target << 15)
+                               ^ ((hh->sr_state != 0u) ? (hires_shots_taken(hh) * 40503u) : 0u)
+                               ^ ((hh->sr_toast_timer > 0u) ? (0x3C000000u ^ ((uint32_t)hh->sr_toast_ok << 8) ^ hh->sr_saved_rate) : 0u)
+                               ^ (drive_fast << 29)
+                               ^ 0x50484F54u;
+                if (from_flip || force_full || just_closed || fb != c->last_hud_fb || phash != c->last_hud_hash) {
+                    if (c->cropmask != MASK_OFF) draw_cropmasks(cv, c->cropmask);
+                    if (hr_need) {
+                        draw_hires_photo_pill(cv, c, hh, from_flip);
+                    } else if (!from_flip) {
+                        fill_rect(cv, 12, 52, 196, 36, 0x00000000u);
+                    }
+                    c->last_hud_fb = fb;
+                    c->last_hud_hash = phash;
+                    drew = 1;
+                }
+            } else {
+                if (!from_flip && c->last_hud_fb == fb) {
+                    fill_rect(cv, 12, 52, 196, 36, 0x00000000u);
+                    drew = 1;
+                }
+                c->last_hud_fb   = 0u;
+                c->last_hud_hash = 0u;
+                c->fc_dirty      = 0u;
             }
         } else {
             /* Left LiveView or entered LUMIX shutdown/opaque screen: never paint overlays; if we
@@ -6237,6 +6365,23 @@ static void set_isp_organic_mode(uint32_t m) {
     commit_isp_style();
 }
 
+static inline uint8_t default_vid_aspect_code(void) {
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    /* 3:2 OG / Open Gate (0x0300 -> 3) when enabled, else 3:2 MFT (0x0200 -> 2) */
+    return ((cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u)) ? 3u : 2u;
+}
+
+static inline uint8_t default_pho_aspect_code(void) {
+    uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
+    uint32_t pwh = *(volatile uint32_t *)ADDR_G_PHOTO_RAW_WH;
+    int has_p_og = (pwh != 0u && pwh != 0xFFFFFFFFu && (pwh & 0xFFFFu) >= 4000u);
+    if (has_p_og) {
+        /* Wide 3:2 OG (4128x2752) uses 3:2 (0x0200 -> 2); 4080x2768 OG uses 4:3 (0x0100 -> 1) */
+        return ((cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u)) ? 2u : 1u;
+    }
+    return 2u;
+}
+
 /* Native Live Aspect Ratio setter (ROM 0x0638AC3E):
  * Updates BOTH RAM mirror (0x08373510) + EEPROM (0x05FCF0D0) + Live shooting ratio (0x0836FFE8),
  * Picture Size, remaining shots, and LiveView crop in both Video AND Still Photo modes! */
@@ -6411,6 +6556,7 @@ static void save_sd_cfg(volatile OsdCtrl *c) {
     volatile OsdHist *hh = get_hist();
     cfg.reserved[4]      = hh->fav_lo;
     cfg.reserved[5]      = (hh->fav_hi & 0x00FFFFFFu) | 0x80000000u;
+    cfg.reserved[6]      = ((uint32_t)c->vid_aspect_code) | ((uint32_t)c->pho_aspect_code << 8);
     cfg.crc32            = calc_crc32(raw, 60u);
 
     int ok = (sd_write_exact("A:\\YIPENG.CFG", &cfg, 64u) == 0)
@@ -6464,7 +6610,20 @@ static void load_sd_cfg(volatile OsdCtrl *c) {
         *(volatile uint8_t *)ADDR_RAM_HP_VOL_MIRROR = cfg.hp_vol;
         ((void (*)(uint32_t))FN_HEADPHONE_SET_VOL)(cfg.hp_vol);
     }
-    if (cfg.aspect_ratio >= 0x0100u && cfg.aspect_ratio <= 0x0400u) {
+    uint32_t saved_vid_ar = cfg.reserved[6] & 0xFFu;
+    uint32_t saved_pho_ar = (cfg.reserved[6] >> 8) & 0xFFu;
+    if (saved_vid_ar >= 1u && saved_vid_ar <= 4u) c->vid_aspect_code = (uint8_t)saved_vid_ar;
+    if (saved_pho_ar >= 1u && saved_pho_ar <= 4u) c->pho_aspect_code = (uint8_t)saved_pho_ar;
+    if (is_creative_video_mode() && saved_vid_ar >= 1u && saved_vid_ar <= 4u) {
+        set_sensor_aspect_ratio((uint16_t)(saved_vid_ar << 8));
+    } else if (!is_creative_video_mode() && saved_pho_ar >= 1u && saved_pho_ar <= 4u) {
+        set_sensor_aspect_ratio((uint16_t)(saved_pho_ar << 8));
+    } else if (cfg.aspect_ratio >= 0x0100u && cfg.aspect_ratio <= 0x0400u) {
+        uint8_t ac = (uint8_t)(cfg.aspect_ratio >> 8);
+        if (ac >= 1u && ac <= 4u) {
+            if (is_creative_video_mode()) c->vid_aspect_code = ac;
+            else                          c->pho_aspect_code = ac;
+        }
         set_sensor_aspect_ratio(cfg.aspect_ratio);
     }
     uint32_t saved_lcd = cfg.reserved_h & 0xFFu;
@@ -6515,12 +6674,15 @@ static int apply_menu_delta(volatile OsdCtrl *c, int delta) {
             static const uint16_t AR_VID[4]      = { 0x0300u, 0x0200u, 0x0100u, 0x0400u };
             static const uint16_t AR_PHO[4]      = { 0x0100u, 0x0200u, 0x0300u, 0x0400u };
             static const uint16_t AR_PHO_WIDE[3] = { 0x0200u, 0x0300u, 0x0400u };
-            int wide_pho = (!is_creative_video_mode() && is_photo_wide_3x2());
-            const uint16_t *ring = is_creative_video_mode() ? AR_VID : (wide_pho ? AR_PHO_WIDE : AR_PHO);
+            int is_vid   = is_creative_video_mode();
+            int wide_pho = (!is_vid && is_photo_wide_3x2());
+            const uint16_t *ring = is_vid ? AR_VID : (wide_pho ? AR_PHO_WIDE : AR_PHO);
             int cnt = wide_pho ? 3 : 4;
             int idx = wrap_ring(get_aspect_ring_idx(), delta, cnt);
-            set_sensor_aspect_ratio(ring[idx]);
-            get_hist()->og_pair_active = (idx == 0) ? 1u : 0u;
+            uint16_t nxt_ar = ring[idx];
+            if (is_vid) c->vid_aspect_code = (uint8_t)(nxt_ar >> 8);
+            else        c->pho_aspect_code = (uint8_t)(nxt_ar >> 8);
+            set_sensor_aspect_ratio(nxt_ar);
             break;
         }
         case ITEM_REC_CODEC: {
@@ -6868,10 +7030,11 @@ static void apply_menu_reset_default(volatile OsdCtrl *c) {
 
     switch (item_id) {
         case ITEM_SENSOR_FMT: {
-            uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
-            uint16_t photo_og = ((cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u)) ? 0x0200u : 0x0100u;
-            set_sensor_aspect_ratio(is_creative_video_mode() ? 0x0300u : photo_og);
-            get_hist()->og_pair_active = 1u;
+            int is_vid = is_creative_video_mode();
+            uint8_t def_code = is_vid ? default_vid_aspect_code() : default_pho_aspect_code();
+            if (is_vid) c->vid_aspect_code = def_code;
+            else        c->pho_aspect_code = def_code;
+            set_sensor_aspect_ratio((uint16_t)def_code << 8);
             break;
         }
         case ITEM_REC_CODEC:
@@ -7137,7 +7300,17 @@ static inline void raw_rec_tick_100hz(volatile OsdCtrl *c) {
     }
 }
 
-/* Native Capacitive Touchscreen Hit-Test & Navigation (v6.2 72px Unified Grid, Finger #0, EVF-guarded) */
+/* Direct Task 240 native Wi-Fi launcher via ROM ExecuteFnFunction(0x35) -> OpenScreen(0x36, 0):
+ * 100% independent of Fn1 assignment, with full stock recording/mode guards + active-Wi-Fi menu! */
+static void launch_wifi_native(volatile OsdCtrl *c) {
+    c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
+    c->last_menu_fb = 0u;
+    c->last_hud_fb  = 0u;
+    sync_menu_gfx1_visibility(c);
+    ((void (*)(void))FN_UI_REFRESH_2)();
+    (void)((uint32_t (*)(uint32_t))FN_EXEC_FN_FUNC)(0x35u);
+}
+
 static void handle_menu_touch_tap(volatile OsdCtrl *c, int32_t px, int32_t py) {
     volatile OsdHist *hh = get_hist();
     uint32_t tab = (c->menu_cursor >> 16);
@@ -7187,7 +7360,10 @@ static void handle_menu_touch_tap(volatile OsdCtrl *c, int32_t px, int32_t py) {
     /* 3. Full [DISP] Technical Sheet open (live 16.7mm control cell at x=444..888, y=68..160) */
     if (c->flags & FLAG_INFO_OPEN) {
         if (py >= 68 && py < 160 && px >= 444 && px < 888) {
-            (void)apply_menu_delta(c, (px < 666) ? -1 : +1);
+            if (apply_menu_delta(c, (px < 666) ? -1 : +1)) {
+                launch_wifi_native(c);
+                return;
+            }
         } else {
             c->flags &= ~FLAG_INFO_OPEN;
         }
@@ -7238,10 +7414,14 @@ static void handle_menu_touch_tap(volatile OsdCtrl *c, int32_t px, int32_t py) {
             return;
         }
         if (target == row) {
+            if (iid == ITEM_WIFI_AP) {
+                launch_wifi_native(c);
+                return;
+            }
             /* Wide thumb targets aligned with ‹ (318..366) and › (370..418) buttons (split lx=368) */
             if (lx >= 230 && ly >= 34) {
                 (void)apply_menu_delta(c, (lx < 368) ? -1 : +1);
-            } else if (iid != ITEM_WIFI_AP) {
+            } else {
                 (void)apply_menu_ok_action(c);
             }
         } else {
@@ -7277,10 +7457,14 @@ static void handle_menu_touch_tap(volatile OsdCtrl *c, int32_t px, int32_t py) {
         return;
     }
     if (target == row) {
+        if (iid == ITEM_WIFI_AP) {
+            launch_wifi_native(c);
+            return;
+        }
         if (px >= 444) {
             /* Huge 16.7mm thumb halves: left half (444..666) = -1, right half (666..888) = +1 */
             (void)apply_menu_delta(c, (px < 666) ? -1 : +1);
-        } else if (iid != ITEM_WIFI_AP) {
+        } else {
             (void)apply_menu_ok_action(c);
         }
     } else {
@@ -7317,81 +7501,125 @@ int osd_key_hook_impl(UiMsg *msg) {
         } else {
             hh->was_rec = 0u;
         }
+        if (hh->sr_toast_timer > 0u) {
+            hh->sr_toast_timer--;
+            if (hh->sr_toast_timer == 0u) {
+                c->last_hud_fb = 0u;
+                wake_ui_frame(c, 0);
+            }
+        }
         if (hh->sr_state != 0u) {
+            uint32_t taken = hires_shots_taken(hh);
+            int bad_mode = is_creative_video_mode() || is_movie_recording()
+                        || (*(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u);
             if (hh->sr_state == 1u) {
-                /* SR_WAIT_READY: wait until physical finger is released AND ROM still pipeline is
-                 * genuinely idle (3 consecutive 10ms ticks = 30ms), then fire next shot. */
-                uint32_t taken = hires_shots_taken(hh);
-                if (taken >= (uint32_t)hh->sr_target || is_creative_video_mode() || is_movie_recording()
-                    || *(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u) {
-                    stop_hires_burst_now(hh);
+                /* SR_WAIT_READY: supports both fast native [H] burst (~300ms/shot) and [S] single! */
+                if (bad_mode) {
+                    stop_hires_burst_now(hh, 0);
+                } else if (taken >= (uint32_t)hh->sr_target) {
+                    stop_hires_burst_now(hh, 1);
+                    wake_ui_frame(c, 0);
                 } else {
                     if (hh->sr_phys_held > 0u) hh->sr_phys_held--;
-                    if (hh->sr_timer > 0u) hh->sr_timer--;
                     uint32_t phys_shtr = *(volatile uint32_t *)ADDR_PHYS_HELD_W0
                                        & (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
-                    if (hh->sr_phys_held == 0u && phys_shtr == 0u && !is_still_capture_busy()) {
-                        if (taken == 0u) {
-                            /* Shot #1 never fired before user released finger (e.g. AF fail / SD full):
-                             * abort cleanly instead of firing unsolicited synthetic shots! */
-                            stop_hires_burst_now(hh);
-                        } else if (++hh->sr_drive_overridden >= 3u) {
+                    if (phys_shtr != 0u) {
+                        /* Never time out while user holds physical shutter (long AF-S / long exposure) */
+                        if (hh->sr_timer < 250u) hh->sr_timer = 250u;
+                        hh->sr_drive_overridden = 0u;
+                    } else {
+                        if (hh->sr_timer > 0u) hh->sr_timer--;
+                        if (hh->sr_burst_mode != 0u && hh->sr_phys_held == 0u && taken >= 1u && !is_still_capture_busy()) {
+                            /* Fallback if physical release bypassed HW_KEY hook: re-latch Burst [H] */
                             hh->sr_saved_drive      = (uint8_t)(*(volatile uint16_t *)ADDR_STILL_SHOT_SEQ);
                             hh->sr_drive_overridden = 0u;
-                            hh->sr_phys_held        = 5u;   /* 50ms min S1+S2 hold */
-                            hh->sr_timer            = 150u; /* 1.50s max hold for AF + shutter start */
-                            hh->sr_state            = 2u;   /* SR_HOLD_UNTIL_FIRED */
+                            hh->sr_phys_held        = 5u;
+                            hh->sr_timer            = 200u; /* 2.00s per-frame stall watchdog */
+                            hh->sr_state            = 4u;   /* SR_BURST_HOLD */
                             ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL, 0u);
-                        }
-                    } else {
-                        hh->sr_drive_overridden = 0u;
-                        if (hh->sr_timer == 0u) {
-                            stop_hires_burst_now(hh);
+                            wake_ui_frame(c, 0);
+                        } else if (hh->sr_phys_held == 0u && !is_still_capture_busy()) {
+                            if (taken == 0u) {
+                                /* Give slow AF-S / release lag 250ms (25 idle ticks) before aborting */
+                                if (++hh->sr_drive_overridden >= 25u) {
+                                    stop_hires_burst_now(hh, 0);
+                                    wake_ui_frame(c, 0);
+                                }
+                            } else if (++hh->sr_drive_overridden >= 2u) {
+                                hh->sr_saved_drive      = (uint8_t)(*(volatile uint16_t *)ADDR_STILL_SHOT_SEQ);
+                                hh->sr_drive_overridden = 0u;
+                                hh->sr_phys_held        = 3u;   /* 30ms min S1+S2 hold */
+                                hh->sr_timer            = 150u; /* 1.50s max hold for AF + shutter start */
+                                hh->sr_state            = 2u;   /* SR_HOLD_UNTIL_FIRED */
+                                ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL, 0u);
+                                wake_ui_frame(c, 0);
+                            }
+                        } else {
+                            hh->sr_drive_overridden = 0u;
+                            if (hh->sr_timer == 0u) {
+                                stop_hires_burst_now(hh, 0);
+                                wake_ui_frame(c, 0);
+                            }
                         }
                     }
                 }
             } else if (hh->sr_state == 2u) {
-                /* SR_HOLD_UNTIL_FIRED: hold S1+S2 like ROM 0x0628348A until ADDR_STILL_SHOT_SEQ
-                 * confirms the exposure started (min 50ms hold), then cleanly release S1+S2! */
+                /* SR_HOLD_UNTIL_FIRED ([S] Single): hold S1+S2 until ADDR_STILL_SHOT_SEQ advances */
                 if (hh->sr_phys_held > 0u) hh->sr_phys_held--;
                 if (hh->sr_timer > 0u) hh->sr_timer--;
                 uint16_t cur_seq = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
                 int shot_fired = ((uint8_t)cur_seq != hh->sr_saved_drive);
-                if (is_creative_video_mode() || is_movie_recording()
-                    || *(volatile uint8_t *)ADDR_PLAYBACK_SUBSTATE == 2u) {
-                    stop_hires_burst_now(hh);
+                if (bad_mode) {
+                    stop_hires_burst_now(hh, 0);
                 } else if ((shot_fired && hh->sr_phys_held == 0u) || hh->sr_timer == 0u) {
                     ((void (*)(uint32_t, uint32_t))FN_INJECT_KEY_W0)(KEY_SHUTTER_FULL | KEY_SHUTTER_HALF, 2u);
-                    uint32_t taken = hires_shots_taken(hh);
+                    taken = hires_shots_taken(hh);
                     if (taken >= (uint32_t)hh->sr_target) {
-                        hh->sr_state            = 3u;  /* SR_COOLDOWN */
-                        hh->sr_timer            = 50u; /* 500ms cooldown */
-                        hh->sr_release_sent     = 0u;
-                        hh->sr_drive_overridden = 0u;
-                        hh->sr_phys_held        = 0u;
+                        stop_hires_burst_now(hh, 1);
+                        wake_ui_frame(c, 0);
                     } else if (shot_fired) {
                         hh->sr_release_sent     = 0u;
                         hh->sr_drive_overridden = 0u;
-                        hh->sr_phys_held        = 10u;  /* 100ms settle so new shot enters busy state */
+                        hh->sr_phys_held        = 4u;   /* 40ms settle so new shot enters busy state */
                         hh->sr_timer            = 500u; /* 5.00s per-shot watchdog */
                         hh->sr_state            = 1u;   /* SR_WAIT_READY */
+                        wake_ui_frame(c, 0);
                     } else if (++hh->sr_release_sent >= 3u) {
-                        hh->sr_state            = 3u;
-                        hh->sr_timer            = 50u;
-                        hh->sr_release_sent     = 0u;
-                        hh->sr_drive_overridden = 0u;
-                        hh->sr_phys_held        = 0u;
+                        stop_hires_burst_now(hh, 0);
+                        wake_ui_frame(c, 0);
                     } else {
                         hh->sr_drive_overridden = 0u;
-                        hh->sr_phys_held        = 15u;  /* 150ms backoff before retry */
+                        hh->sr_phys_held        = 12u;  /* 120ms backoff before retry */
                         hh->sr_timer            = 500u;
                         hh->sr_state            = 1u;
+                    }
+                }
+            } else if (hh->sr_state == 4u) {
+                /* SR_BURST_HOLD ([H] Burst): keep logical S2 latched continuously and cut pile at target! */
+                if (hh->sr_phys_held > 0u) hh->sr_phys_held--;
+                if (bad_mode) {
+                    stop_hires_burst_now(hh, 0);
+                } else if (taken >= (uint32_t)hh->sr_target) {
+                    stop_hires_burst_now(hh, 1);
+                    wake_ui_frame(c, 0);
+                } else {
+                    uint8_t cur_seq8 = (uint8_t)(*(volatile uint16_t *)ADDR_STILL_SHOT_SEQ);
+                    if (cur_seq8 != hh->sr_saved_drive) {
+                        hh->sr_saved_drive = cur_seq8;
+                        hh->sr_timer       = 200u; /* reset 2.00s stall watchdog on every shot */
+                        wake_ui_frame(c, 0);
+                    } else if (hh->sr_timer > 0u) {
+                        hh->sr_timer--;
+                    } else {
+                        stop_hires_burst_now(hh, 0);
+                        wake_ui_frame(c, 0);
                     }
                 }
             } else if (hh->sr_state == 3u) {
                 if (hh->sr_timer > 0u) hh->sr_timer--;
                 if (hh->sr_timer == 0u) {
                     hh->sr_state            = 0u;
+                    hh->sr_burst_mode       = 0u;
                     hh->sr_phys_held        = 0u;
                     hh->sr_release_sent     = 0u;
                     hh->sr_drive_overridden = 0u;
@@ -7415,8 +7643,8 @@ int osd_key_hook_impl(UiMsg *msg) {
                 wake_ui_frame(c, 1);
             }
         } else if (!(c->flags & FLAG_MENU_OPEN)) {
-            hh->set_holding    = 0u;
-            hh->set_long_fired = 0u;
+            hh->set_holding     = 0u;
+            hh->set_long_fired  = 0u;
         }
         /* Native Capacitive Touchscreen polling — Finger #0 (LCD only, EVF nose-tap guarded!)
          * Instant zero-lag press on non-scrollable views; smooth vertical drag (>=28px) + crisp tap
@@ -7510,6 +7738,7 @@ int osd_key_hook_impl(UiMsg *msg) {
                         c->hud_lcd_prof = (uint8_t)wrap_ring(cur, +1, (int)HUD_PROF_COUNT);
                     }
                     c->last_hud_fb = 0u;
+                    c->last_menu_tab = 0xFFFFFFFFu;
                     wake_ui_frame(c, 1);
                 }
                 hh->fn4_hold = 250u;
@@ -7544,9 +7773,11 @@ int osd_key_hook_impl(UiMsg *msg) {
             c->ui_settle--;
         }
 
-        /* Fast 20ms (50Hz) Mode-Dial Video <-> Photo Open Gate Auto-Bridge (runs even during ui_settle
-         * so target_ar applies on the very first 20ms tick after 0x0819F5BC==0 with zero 16:9 rescale flash,
-         * then re-verifies at +100ms / +180ms in case Panasonic's async mode loader finishes late!). */
+        /* Fast 20ms (50Hz) Mode-Dial Independent Video <-> Photo Aspect Ratio Sync:
+         * Panasonic shares one EEPROM slot (0x05FCF0D0) where 0x0300 means 3:2 OG in Video
+         * but 16:9 crop in Photo. Remembering Video & Photo ratios independently ensures
+         * switching the Mode Dial never corrupts the other mode (defaulting both to 3:2 OG
+         * so framing stays locked 1.500:1 across Video <-> Photo unless customized!). */
         if ((c->tick_cnt & 1u) == 0u && is_any_shooting_screen(scr) && !is_movie_recording()
             && *(volatile uint8_t *)ADDR_MODE_SW_BUSY == 0u) {
             uint32_t cfg = *(volatile uint32_t *)ADDR_G_CONFIG_FLAGS;
@@ -7554,45 +7785,51 @@ int osd_key_hook_impl(UiMsg *msg) {
             int has_both_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 5)) != 0u)
                            && (pwh != 0u && pwh != 0xFFFFFFFFu && (pwh & 0xFFFFu) >= 4000u);
             uint8_t cur_vid = is_creative_video_mode() ? 1u : 0u;
-            uint16_t ar = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
-            int wide_og = (cfg != 0xFFFFFFFFu) && ((cfg & (1u << 6)) != 0u);
-            int is_cur_og = cur_vid ? (ar == 0x0300u)
-                                    : (ar == 0x0100u || (wide_og && ar == 0x0200u));
-            if (!hh->mode_init) {
-                hh->mode_init = 1u;
-                hh->last_is_vid = cur_vid;
-                hh->og_pair_active = is_cur_og ? 1u : 0u;
-                hh->og_sw_cnt = 0u;
+            uint16_t ar     = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
+            uint16_t ram_ar = *(volatile uint16_t *)ADDR_RAM_ASPECT_MIRROR;
+            uint8_t ar_code = ((ar & 0xFFu) == 0u && (ar >> 8) >= 1u && (ar >> 8) <= 4u)
+                            ? (uint8_t)(ar >> 8) : 0u;
+            int need_init = (!hh->mode_init)
+                         || (c->vid_aspect_code < 1u || c->vid_aspect_code > 4u)
+                         || (c->pho_aspect_code < 1u || c->pho_aspect_code > 4u);
+            if (need_init) {
+                uint8_t def_v = default_vid_aspect_code();
+                uint8_t def_p = default_pho_aspect_code();
+                if (cur_vid) {
+                    c->vid_aspect_code = (ar_code != 0u) ? ar_code : def_v;
+                    if (c->pho_aspect_code < 1u || c->pho_aspect_code > 4u) c->pho_aspect_code = def_p;
+                } else {
+                    if (c->vid_aspect_code < 1u || c->vid_aspect_code > 4u) c->vid_aspect_code = def_v;
+                    /* If Photo booted/hotswapped with 0x0300 (16:9) left over in shared EEPROM from
+                     * Video 3:2 OG, snap Photo cleanly back to its default full-sensor OG ratio! */
+                    if (has_both_og && ar_code == 3u) {
+                        c->pho_aspect_code = def_p;
+                        set_sensor_aspect_ratio((uint16_t)def_p << 8);
+                    } else {
+                        c->pho_aspect_code = (ar_code != 0u) ? ar_code : def_p;
+                    }
+                }
+                hh->mode_init      = 1u;
+                hh->last_is_vid    = cur_vid;
+                hh->og_pair_active = 1u;
+                hh->og_sw_cnt      = 0u;
             } else if (cur_vid != hh->last_is_vid) {
                 hh->og_sw_cnt++;
-                if (!has_both_og) {
-                    hh->last_is_vid = cur_vid;
-                    hh->og_sw_cnt = 0u;
-                    if (c->flags & FLAG_MENU_OPEN) {
-                        c->last_menu_tab = 0xFFFFFFFFu;
-                        wake_ui_frame(c, 1);
-                    }
-                } else if ((hh->og_sw_cnt & 3u) == 1u) {
+                if ((hh->og_sw_cnt & 3u) == 1u) {
                     /* Apply immediately on tick 1 (~20ms) and re-verify on ticks 5 (~100ms) & 9 (~180ms) */
-                    uint16_t target_ar = 0u;
-                    if (!cur_vid && (hh->og_pair_active || ar == 0x0300u)) {
-                        target_ar = wide_og ? 0x0200u : 0x0100u;
-                    } else if (cur_vid && (hh->og_pair_active || ar == 0x0100u || (wide_og && ar == 0x0200u))) {
-                        target_ar = 0x0300u;
-                    }
-                    uint16_t ram_ar = *(volatile uint16_t *)ADDR_RAM_ASPECT_MIRROR;
-                    if (target_ar != 0u && (ar != target_ar || ram_ar != target_ar)) {
+                    uint8_t tgt_code   = cur_vid ? c->vid_aspect_code : c->pho_aspect_code;
+                    uint16_t target_ar = (uint16_t)tgt_code << 8;
+                    if (tgt_code >= 1u && tgt_code <= 4u && (ar != target_ar || ram_ar != target_ar)) {
                         set_sensor_aspect_ratio(target_ar);
                     }
                     uint16_t post_eep = *(volatile uint16_t *)ADDR_EEP_ASPECT_RATIO;
                     uint16_t post_ram = *(volatile uint16_t *)ADDR_RAM_ASPECT_MIRROR;
-                    int settled = (target_ar == 0u)
+                    int settled = (tgt_code < 1u || tgt_code > 4u)
                                || (post_eep == target_ar && post_ram == target_ar && hh->og_sw_cnt >= 9u)
                                || (hh->og_sw_cnt >= 21u);
                     if (settled) {
                         hh->last_is_vid = cur_vid;
-                        hh->og_sw_cnt = 0u;
-                        if (target_ar != 0u) hh->og_pair_active = 1u;
+                        hh->og_sw_cnt   = 0u;
                     }
                     if (c->flags & FLAG_MENU_OPEN) {
                         c->last_menu_tab = 0xFFFFFFFFu;
@@ -7601,7 +7838,11 @@ int osd_key_hook_impl(UiMsg *msg) {
                 }
             } else {
                 hh->og_sw_cnt = 0u;
-                if (has_both_og) hh->og_pair_active = is_cur_og ? 1u : 0u;
+                /* Adopt changes made via Panasonic's stock menu / Q.Menu into the active mode's slot */
+                if (ar_code != 0u && ar == ram_ar) {
+                    if (cur_vid) c->vid_aspect_code = ar_code;
+                    else         c->pho_aspect_code = ar_code;
+                }
             }
         }
 
@@ -7632,16 +7873,30 @@ int osd_key_hook_impl(UiMsg *msg) {
                 if (c->wifi_cmd != 0u && is_lv) {
                     uint32_t wcmd = c->wifi_cmd;
                     c->wifi_cmd = 0u;
-                    if (wcmd == 2u) {
+                    if (wcmd == WIFI_CMD_UPLOAD_YP3) {
                         volatile const uint32_t *src_u = (volatile const uint32_t *)(ADDR_CUSTOM_LUT_BASE | 0x80000000u);
                         volatile uint32_t *dst_c = (volatile uint32_t *)ADDR_CUSTOM_LUT_BASE;
                         for (uint32_t i = 0; i < (0x8ECu >> 2); i++) dst_c[i] = src_u[i];
                         clean_dcache_range(ADDR_CUSTOM_LUT_BASE, 0x8ECu);
                         c->active_film_bank = 8u;
+                        route_slot27_bank(c, 8u);
+                        ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
+                        commit_isp_style();
+                    } else if (wcmd == WIFI_CMD_COMMIT_BANK) {
+                        route_slot27_bank(c, c->active_film_bank);
+                        ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
+                        commit_isp_style();
+                    } else if (wcmd == WIFI_CMD_COMMIT_ISP) {
+                        uint32_t m = *(volatile uint32_t *)ADDR_G_ISP_ORGANIC_UNC;
+                        if (m <= 2u) {
+                            *(volatile uint32_t *)ADDR_G_ISP_ORGANIC = m;
+                            clean_dcache_range(ADDR_G_ISP_ORGANIC, 4u);
+                            commit_isp_style();
+                        }
                     }
-                    route_slot27_bank(c, c->active_film_bank);
-                    ((void (*)(uint32_t))FN_APPLY_PHOTO_STYLE)(6u);
-                    commit_isp_style();
+                    c->last_hud_fb = 0u;
+                    c->last_menu_tab = 0xFFFFFFFFu;
+                    wake_ui_frame(c, 1);
                 }
                 c->last_tick_frame_cnt = c->frame_cnt;
                 draw_front_if_vou0_idle(c, 0);
@@ -7711,13 +7966,33 @@ int osd_key_hook_impl(UiMsg *msg) {
             uint32_t shtr_mask = (KEY_SHUTTER_FULL | KEY_SHUTTER_HALF);
             if (hh->sr_state != 0u) {
                 if (hh->sr_state != 3u && ((w0_press & ~shtr_mask) != 0u
-                    || (hh->sr_state == 1u && hires_shots_taken(hh) >= 1u && (w0_press & KEY_SHUTTER_FULL) != 0u))) {
+                    || ((hh->sr_state == 1u || hh->sr_state == 4u) && hh->sr_phys_held == 0u
+                        && (w0_press & KEY_SHUTTER_FULL) != 0u))) {
                     /* Any non-shutter button (or a 2nd full-shutter press mid-burst) immediately aborts */
-                    stop_hires_burst_now(hh);
+                    stop_hires_burst_now(hh, 0);
+                    wake_ui_frame(c, 0);
                     ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
                     return 1;
                 }
-                if (hh->sr_state == 2u && ((w0_step & shtr_mask) != 0u || (w0_rel & shtr_mask) != 0u)) {
+                if (hh->sr_state == 1u && hh->sr_burst_mode != 0u && (w0_rel & shtr_mask) != 0u) {
+                    /* Seamless native [H] Burst: swallow physical finger release during Shot #1 so
+                     * ROM logical S2 ([0x08374040+3]) NEVER drops to 0 between Shot #1 and Shot #N! */
+                    if (hires_shots_taken(hh) >= (uint32_t)hh->sr_target) {
+                        stop_hires_burst_now(hh, 1);
+                        wake_ui_frame(c, 0);
+                        return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+                    }
+                    hh->sr_saved_drive      = (uint8_t)(*(volatile uint16_t *)ADDR_STILL_SHOT_SEQ);
+                    hh->sr_drive_overridden = 0u;
+                    hh->sr_phys_held        = 5u;   /* 50ms bounce guard before 2nd-press abort */
+                    hh->sr_timer            = 200u; /* 2.00s per-shot stall watchdog */
+                    hh->sr_state            = 4u;   /* SR_BURST_HOLD */
+                    wake_ui_frame(c, 0);
+                    ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                    return 1;
+                }
+                if ((hh->sr_state == 2u || hh->sr_state == 4u)
+                    && ((w0_step & shtr_mask) != 0u || (w0_rel & shtr_mask) != 0u)) {
                     /* Protect in-flight synthetic S1+S2 hold from stray physical shutter bounce */
                     ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
                     return 1;
@@ -7735,16 +8010,21 @@ int osd_key_hook_impl(UiMsg *msg) {
             } else if (hr_n != 0u && !(c->flags & FLAG_MENU_OPEN) && is_lv
                        && !is_creative_video_mode() && !is_movie_recording()
                        && (w0_press & KEY_SHUTTER_FULL) != 0u) {
-                /* Let Shot #1 fire 100% natively (zero Drive Dial change, zero LiveView crop jump!)
-                 * then wait for physical finger release + ROM idle flags before firing remaining shots. */
+                /* Let Shot #1 fire 100% natively (zero Drive Dial mutation!). If physical Drive Dial
+                 * is on Burst [H]/[M]/[L] (nibble==0), use native ~300ms/shot continuous hold cut at N;
+                 * otherwise in [S] Single use fast ready-gated & seq-confirmed shutter steps. */
+                uint32_t drive_nib = ((*(volatile uint32_t *)ADDR_DRIVE_STATE_W) >> 4) & 0xFu;
                 hh->sr_start_seq        = *(volatile uint16_t *)ADDR_STILL_SHOT_SEQ;
                 hh->sr_target           = hr_n;
-                hh->sr_phys_held        = 12u;  /* 120ms min settle so Shot #1 enters busy state */
+                hh->sr_burst_mode       = (drive_nib == 0u) ? 1u : 0u;
+                hh->sr_toast_timer      = 0u;
+                hh->sr_phys_held        = 5u;   /* 50ms initial settle so Shot #1 enters busy state */
                 hh->sr_release_sent     = 0u;   /* retry counter = 0 */
                 hh->sr_drive_overridden = 0u;   /* idle-debounce counter = 0 */
                 hh->sr_saved_drive      = (uint8_t)hh->sr_start_seq;
                 hh->sr_timer            = 500u; /* 5.00s per-shot watchdog */
                 hh->sr_state            = 1u;   /* SR_WAIT_READY */
+                wake_ui_frame(c, 0);
             }
         }
 
@@ -7921,11 +8201,9 @@ int osd_key_hook_impl(UiMsg *msg) {
             c->menu_cursor = (tab << 16) | row;
 
             if (launch_wifi) {
-                c->flags &= ~(FLAG_MENU_OPEN | FLAG_LIVE_PREVIEW | FLAG_INFO_OPEN);
-                for (int z = 0; z < 12; z++) msg->payload[z] = 0u;
-                msg->payload[4] = KEY_WIFI_W1;
-                msg->payload[5] = KEY_WIFI_W1;
-                return ((int (*)(UiMsg *))FN_STOCK_UI_DISPATCH)(msg);
+                launch_wifi_native(c);
+                ((void (*)(int, void *))FN_FREE_KEY_POOL)(6, msg->payload);
+                return 1;
             }
 
             /* Immediate VSync wake (<16ms flip!) + front-buffer fallback if VOU0 idle */

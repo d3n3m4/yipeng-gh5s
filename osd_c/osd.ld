@@ -3,7 +3,7 @@ ENTRY(osd_entry_table)
 MEMORY
 {
     CAVE    (rwx) : ORIGIN = 0x06AA6000, LENGTH = 0x1FFE0 /* 131,040 B postboot3 Always-On ceiling */
-    PB4DATA (rwx) : ORIGIN = 0x06ACA800, LENGTH = 0x0D800 /* 55,296 B postboot4 cave above G_FILM_SIM_EXT */
+    PB4DATA (rwx) : ORIGIN = 0x06ACA800, LENGTH = 0x0A800 /* 43,008 B strictly below Wi-Fi bridge 0x06AD5000 */
 }
 
 SECTIONS

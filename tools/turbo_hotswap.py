@@ -144,7 +144,7 @@ def main() -> int:
         "film_sim",
     )
     apply_osd_cinema(ps, lang=args.lang)
-    ps.verify_against_stock(stock_prog, stock_pb2)
+    ps.verify_against_stock(stock_prog, stock_pb2, stock_pb5)
 
     def _is_passive(p) -> bool:
         return (

@@ -188,8 +188,12 @@ int cgi_main(int argc, char **argv) {
 
     if (param_eq(op, "set_fc")) {
         ctrl[0xB9] = (uint8_t)(val & 3u);
+    } else if (param_eq(op, "set_wf")) {
+        if (val <= 3u) ctrl[0xE3] = (uint8_t)val;
     } else if (param_eq(op, "set_mask")) {
-        if (val <= 11u) *(volatile uint32_t *)(ctrl + 0x08) = val;  /* MASK_OFF..MASK_4_5_VERT */
+        if (val <= 18u) *(volatile uint32_t *)(ctrl + 0x08) = val;  /* MASK_OFF..MASK_M43_16_9 (all 19 guides) */
+    } else if (param_eq(op, "set_hires")) {
+        if (val <= 3u) ctrl[0xF4] = (uint8_t)val;
     } else if (param_eq(op, "set_bank")) {
         if (val <= 8u) {
             ctrl[0xB8] = (uint8_t)val;
