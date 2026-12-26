@@ -165,6 +165,7 @@ class GH5SWirelessBridge:
         self.demo = demo
 
         self._http_lock = threading.Lock()
+        self._connect_lock = threading.Lock()
         self._last_req_ts = 0.0
         self._min_gap_sec = min_gap_sec  # Calm >=140 ms spacing prevents GH5S HTTP server congestion
 
@@ -305,77 +306,83 @@ class GH5SWirelessBridge:
             self._merge_native_dict(d)
         return d
 
-    def connect_camera(self, max_pair_attempts: int = 20, pair_wait_sec: float = 1.0) -> bool:
+    def connect_camera(self, max_pair_attempts: int = 20, pair_wait_sec: float = 1.0, force: bool = False) -> bool:
         if self.demo:
             return True
-        try:
-            self.udn = self._discover_udn()
-            paired = False
-            last_txt = ""
-            for _ in range(max_pair_attempts):
-                code, raw = self._cam_http(
-                    f"/cam.cgi?mode=accctrl&type=req_acc&value={self.udn}&value2=YiPengStudio"
-                )
-                txt = raw.decode("utf-8", errors="replace").strip()
-                last_txt = txt
-                low = txt.lower()
-                if code == 200 and (low == "ok" or low.startswith("ok,")):
-                    paired = True
-                    break
-                if "err_user_refused" in low:
-                    self.connected = False
-                    self.state["connected"] = False
-                    self.state["last_msg"] = "Pairing refused on GH5S LCD — tap 'Yes' to allow remote control"
-                    return False
-                self.state["last_msg"] = f"Tap 'Yes' on GH5S LCD to pair ({txt[:40]})"
-                time.sleep(pair_wait_sec)
-
-            if not paired:
-                self.connected = False
-                self.state["connected"] = False
-                self.state["last_msg"] = f"Pairing timed out waiting for GH5S approval ({last_txt[:40]})"
-                return False
-
-            self._cam_http("/cam.cgi?mode=setsetting&type=device_name&value=YiPengStudio")
-            self._cam_http("/cam.cgi?mode=camcmd&value=recmode")
-            self._cam_http(f"/cam.cgi?mode=startstream&value={self.udp_port}")
-
-            # 1. Probe Always-On RTOS Wi-Fi tunnel (`postboot4` + `postboot5`, zero rootfs1 flash!)
-            self.has_rtos_tunnel = False
-            self.has_native_cgi = False
+        with self._connect_lock:
+            if self.connected and not force:
+                return True
             try:
-                if self._poll_rtos_telemetry() is not None:
-                    self.has_rtos_tunnel = True
-                    self.has_native_cgi = True
-            except OSError:
+                self.udn = self._discover_udn()
+                paired = False
+                last_txt = ""
+                for _ in range(max_pair_attempts):
+                    code, raw = self._cam_http(
+                        f"/cam.cgi?mode=accctrl&type=req_acc&value={self.udn}&value2=YiPengStudio"
+                    )
+                    txt = raw.decode("utf-8", errors="replace").strip()
+                    last_txt = txt
+                    low = txt.lower()
+                    if code == 200 and (low == "ok" or low.startswith("ok,")):
+                        paired = True
+                        break
+                    if "err_user_refused" in low:
+                        self.connected = False
+                        self._fps = 0.0
+                        self.state["connected"] = False
+                        self.state["last_msg"] = "Pairing refused on GH5S LCD — tap 'Yes' to allow remote control"
+                        return False
+                    self.state["last_msg"] = f"Tap 'Yes' on GH5S LCD to pair ({txt[:40]})"
+                    time.sleep(pair_wait_sec)
+
+                if not paired:
+                    self.connected = False
+                    self._fps = 0.0
+                    self.state["connected"] = False
+                    self.state["last_msg"] = f"Pairing timed out waiting for GH5S approval ({last_txt[:40]})"
+                    return False
+
+                self._cam_http("/cam.cgi?mode=setsetting&type=device_name&value=YiPengStudio")
+                self._cam_http("/cam.cgi?mode=camcmd&value=recmode")
+                self._cam_http(f"/cam.cgi?mode=startstream&value={self.udp_port}")
+
+                # 1. Probe Always-On RTOS Wi-Fi tunnel (`postboot4` + `postboot5`, zero rootfs1 flash!)
                 self.has_rtos_tunnel = False
-
-            # 2. Optional fallback to legacy Phase-3 `/yipeng.cgi` on rootfs1
-            if not self.has_rtos_tunnel:
+                self.has_native_cgi = False
                 try:
-                    c2, r2 = self._cam_http("/yipeng.cgi?op=status", timeout=1.0)
-                    if c2 == 200 and b'"magic"' in r2:
+                    if self._poll_rtos_telemetry() is not None:
+                        self.has_rtos_tunnel = True
                         self.has_native_cgi = True
-                        self._merge_native_status(r2)
                 except OSError:
-                    self.has_native_cgi = False
+                    self.has_rtos_tunnel = False
 
-            self.state["rtos_tunnel"] = self.has_rtos_tunnel
-            self.state["native_cgi"] = self.has_native_cgi
-            self.connected = True
-            self.state["connected"] = True
-            if self.has_rtos_tunnel:
-                self.state["last_msg"] = "Connected to GH5S (Always-On RTOS Tunnel + LiveView)"
-            elif self.has_native_cgi:
-                self.state["last_msg"] = "Connected to GH5S (Native /dev/mem CGI + LiveView)"
-            else:
-                self.state["last_msg"] = f"Connected to GH5S ({self.cam_ip} UDP:{self.udp_port})"
-            return True
-        except OSError as exc:
-            self.connected = False
-            self.state["connected"] = False
-            self.state["last_msg"] = f"Offline ({exc.__class__.__name__}) — join GH5S Wi-Fi AP ({self.cam_ip})"
-            return False
+                # 2. Optional fallback to legacy Phase-3 `/yipeng.cgi` on rootfs1
+                if not self.has_rtos_tunnel:
+                    try:
+                        c2, r2 = self._cam_http("/yipeng.cgi?op=status", timeout=1.0)
+                        if c2 == 200 and b'"magic"' in r2:
+                            self.has_native_cgi = True
+                            self._merge_native_status(r2)
+                    except OSError:
+                        self.has_native_cgi = False
+
+                self.state["rtos_tunnel"] = self.has_rtos_tunnel
+                self.state["native_cgi"] = self.has_native_cgi
+                self.connected = True
+                self.state["connected"] = True
+                if self.has_rtos_tunnel:
+                    self.state["last_msg"] = "Connected to GH5S (Always-On RTOS Tunnel + LiveView)"
+                elif self.has_native_cgi:
+                    self.state["last_msg"] = "Connected to GH5S (Native /dev/mem CGI + LiveView)"
+                else:
+                    self.state["last_msg"] = f"Connected to GH5S ({self.cam_ip} UDP:{self.udp_port})"
+                return True
+            except OSError as exc:
+                self.connected = False
+                self._fps = 0.0
+                self.state["connected"] = False
+                self.state["last_msg"] = f"Offline ({exc.__class__.__name__}) — join GH5S Wi-Fi AP ({self.cam_ip})"
+                return False
 
     def _merge_native_dict(self, d: dict[str, object]) -> None:
         for k in (
@@ -469,8 +476,11 @@ class GH5SWirelessBridge:
                     c2, r2 = self._cam_http("/yipeng.cgi?op=status", timeout=1.0)
                     if c2 == 200:
                         self._merge_native_status(r2)
+                if self._fps == 0.0:
+                    self._cam_http(f"/cam.cgi?mode=startstream&value={self.udp_port}")
             except OSError:
                 self.connected = False
+                self._fps = 0.0
                 self.state["connected"] = False
             time.sleep(6.0)
 
@@ -509,6 +519,11 @@ class GH5SWirelessBridge:
 
         if self.demo:
             return self._execute_demo_action(act, val, payload)
+
+        if act == "reconnect":
+            if not self.connect_camera(force=True):
+                return {"ok": False, "error": str(self.state["last_msg"]), "state": self.get_public_state()}
+            return {"ok": True, "state": self.get_public_state()}
 
         if not self.connected and not self.connect_camera():
             return {"ok": False, "error": str(self.state["last_msg"]), "state": self.get_public_state()}
@@ -583,10 +598,6 @@ class GH5SWirelessBridge:
                 }[act]
                 self.state[key] = iv
                 self.state["last_msg"] = f"Yi Peng {key} -> {iv}"
-
-            elif act == "reconnect":
-                if not self.connect_camera():
-                    return {"ok": False, "error": str(self.state["last_msg"]), "state": self.get_public_state()}
 
             else:
                 return {"ok": False, "error": f"Unsupported action or Yi Peng Always-On OS not active: {act}", "state": self.get_public_state()}
@@ -695,7 +706,9 @@ header { display:flex; flex-wrap:wrap; justify-content:space-between; align-item
 @media (max-width:780px) { .grid { grid-template-columns:1fr; } }
 .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
 .vf-wrap { position:relative; aspect-ratio:3/2; max-height:420px; background:#050505; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); }
-.vf-wrap img { width:100%; height:100%; object-fit:contain; }
+.vf-wrap img, .vf-wrap canvas { width:100%; height:100%; object-fit:contain; display:block; }
+.vf-offline { position:absolute; inset:0; background:rgba(0,0,0,.62); display:flex; align-items:center; justify-content:center; text-align:center; padding:16px; font-size:14px; font-weight:700; color:var(--amber); letter-spacing:.03em; pointer-events:none; }
+.vf-offline.hidden { display:none; }
 .vf-hud { position:absolute; left:10px; bottom:10px; right:10px; display:flex; justify-content:space-between; pointer-events:none; font-size:12px; font-family:ui-monospace,monospace; text-shadow:0 1px 3px #000; }
 .scope-grid { display:grid; grid-template-columns:1.45fr 1fr; gap:8px; margin-top:10px; }
 @media (max-width:520px) { .scope-grid { grid-template-columns:1fr; } }
@@ -728,7 +741,8 @@ input[type=file] { font-size:12px; color:var(--dim); width:100%; margin-top:4px;
 <div class="grid">
   <div class="panel">
     <div class="vf-wrap">
-      <img id="vf" src="/stream.mjpg" crossorigin="anonymous" alt="GH5S LiveView">
+      <canvas id="vf" width="640" height="432"></canvas>
+      <div id="vf-offline" class="vf-offline">OFFLINE — Connect PC Wi-Fi to GH5S AP (192.168.54.1)</div>
       <div class="vf-hud">
         <span id="hud-left">DUAL NATIVE ISO 400 / 2500</span>
         <span id="hud-right">CLEAN GH5S LCD</span>
@@ -737,11 +751,11 @@ input[type=file] { font-size:12px; color:var(--dim); width:100%; margin-top:4px;
     <div class="scope-grid">
       <div class="scope-box">
         <div class="scope-hdr"><b>LUMA WAVEFORM (IRE)</b><span id="wf-clip">CLIP 92%</span></div>
-        <canvas id="cv-wf" width="256" height="108"></canvas>
+        <canvas id="cv-wf" width="512" height="216"></canvas>
       </div>
       <div class="scope-box">
-        <div class="scope-hdr"><b style="color:var(--rose)">32-BAND HISTOGRAM</b><span id="hi-mid">MID 45%</span></div>
-        <canvas id="cv-hist" width="176" height="108"></canvas>
+        <div class="scope-hdr"><b style="color:var(--rose)">64-BAND HISTOGRAM</b><span id="hi-mid">MID 45%</span></div>
+        <canvas id="cv-hist" width="352" height="216"></canvas>
       </div>
     </div>
     <h3>Transport & Super-Resolution</h3>
@@ -813,10 +827,44 @@ input[type=file] { font-size:12px; color:var(--dim); width:100%; margin-top:4px;
   </div>
 </div>
 <script>
-let curVlog = false, curDemo = false, liveSpotIre = null;
+let curVlog = false, curDemo = false, liveSpotIre = null, hasValidFrame = false, frameSeq = -1;
+const SAMP_W = 512, SAMP_H = 180;
 const sampCv = document.createElement('canvas');
-sampCv.width = 128; sampCv.height = 72;
+sampCv.width = SAMP_W; sampCv.height = SAMP_H;
 const sampCtx = sampCv.getContext('2d', {willReadFrequently: true});
+let wfImgBuf = null;
+
+async function pumpFrames() {
+  const vf = document.getElementById('vf');
+  const vctx = vf.getContext('2d');
+  while (true) {
+    try {
+      const r = await fetch('/frame.jpg?after=' + frameSeq, {cache:'no-store'});
+      if (r.ok) {
+        const ns = parseInt(r.headers.get('X-Frame-Seq') || '-1', 10);
+        const blob = await r.blob();
+        if (ns !== frameSeq || frameSeq < 0) {
+          const bmp = await createImageBitmap(blob);
+          if (bmp.width > 8 && bmp.height > 8) {
+            if (vf.width !== bmp.width || vf.height !== bmp.height) {
+              vf.width = bmp.width; vf.height = bmp.height;
+            }
+            vctx.drawImage(bmp, 0, 0);
+            sampCtx.drawImage(bmp, 0, 0, SAMP_W, SAMP_H);
+            hasValidFrame = true;
+          }
+          bmp.close();
+          frameSeq = ns;
+        }
+      } else {
+        await new Promise(ok => setTimeout(ok, 400));
+      }
+    } catch (e) {
+      await new Promise(ok => setTimeout(ok, 500));
+    }
+  }
+}
+pumpFrames();
 
 async function cmd(action, value, extra={}) {
   const r = await fetch('/api/cmd', {
@@ -849,6 +897,9 @@ function renderState(s) {
   const pc = document.getElementById('p-conn');
   pc.textContent = s.connected ? (s.rtos_tunnel ? 'GH5S ALWAYS-ON' : (s.native_cgi ? 'GH5S + CGI' : 'GH5S LINKED')) : 'OFFLINE';
   pc.className = 'pill' + (s.connected ? ' ok' : '');
+  const ov = document.getElementById('vf-offline');
+  if (ov) ov.className = 'vf-offline' + ((s.connected || s.demo) ? ' hidden' : '');
+  document.getElementById('hud-right').textContent = (s.connected || s.demo) ? ('● LIVE #' + Math.max(0, frameSeq)) : 'OFFLINE';
   const ireVal = (s.native_cgi || s.demo) ? s.spot_ire : (liveSpotIre ?? s.spot_ire);
   const pire = document.getElementById('p-ire');
   pire.textContent = 'SPOT ' + (ireVal ?? '--') + '% IRE';
@@ -863,90 +914,107 @@ function renderState(s) {
 }
 
 function renderScopes() {
-  const vf = document.getElementById('vf');
   const wfCv = document.getElementById('cv-wf');
   const hiCv = document.getElementById('cv-hist');
   const wctx = wfCv.getContext('2d');
   const hctx = hiCv.getContext('2d');
-  const W = 128, H = 72;
-  let validFrame = false;
-  if (vf && vf.complete && vf.naturalWidth > 8 && vf.naturalHeight > 8) {
-    try {
-      sampCtx.drawImage(vf, 0, 0, W, H);
-      validFrame = true;
-    } catch (e) {}
-  }
+  const validFrame = hasValidFrame;
   if (!validFrame && !curDemo) return;
 
-  const hist = new Uint16Array(32);
-  wctx.fillStyle = '#060606';
-  wctx.fillRect(0, 0, wfCv.width, wfCv.height);
+  const wfW = wfCv.width, wfH = wfCv.height;
+  if (!wfImgBuf || wfImgBuf.width !== wfW || wfImgBuf.height !== wfH) {
+    wfImgBuf = wctx.createImageData(wfW, wfH);
+  }
+  const out = wfImgBuf.data;
+  for (let i = 0; i < out.length; i += 4) {
+    out[i] = 6; out[i + 1] = 6; out[i + 2] = 6; out[i + 3] = 255;
+  }
+
+  const hist = new Uint32Array(64);
   const clipIre = curVlog ? 77 : 92;
   const midIre  = curVlog ? 42 : 45;
+  const clipY   = Math.round((clipIre * 255) / 100);
+  const yScale  = (wfH - 12) / 255;
 
   if (validFrame) {
-    const px = sampCtx.getImageData(0, 0, W, H).data;
+    const px = sampCtx.getImageData(0, 0, SAMP_W, SAMP_H).data;
     let cSum = 0, cCnt = 0;
-    for (let cx = 0; cx < W; cx++) {
-      const bins = new Uint8Array(64);
-      for (let cy = 0; cy < H; cy++) {
-        const idx = (cy * W + cx) << 2;
+    const cx0 = (SAMP_W >> 1) - 16, cx1 = (SAMP_W >> 1) + 16;
+    const cy0 = (SAMP_H >> 1) - 10, cy1 = (SAMP_H >> 1) + 10;
+    for (let cy = 0; cy < SAMP_H; cy++) {
+      const rowOff = cy * SAMP_W;
+      const inCy = (cy >= cy0 && cy < cy1);
+      for (let cx = 0; cx < SAMP_W; cx++) {
+        const idx = (rowOff + cx) << 2;
         const y = (77 * px[idx] + 150 * px[idx + 1] + 29 * px[idx + 2]) >> 8;
-        bins[y >> 2]++;
-        hist[y >> 3]++;
-        if (cx >= 60 && cx < 68 && cy >= 32 && cy < 40) { cSum += y; cCnt++; }
-      }
-      const dx = cx << 1;
-      for (let b = 0; b < 64; b++) {
-        const c = bins[b];
-        if (!c) continue;
-        const ire = (b * 100) >> 6;
-        const py = wfCv.height - 3 - Math.round((b / 63) * (wfCv.height - 6));
-        wctx.fillStyle = (ire >= clipIre) ? '#ef4444' : (c >= 5 ? '#ffffff' : (c >= 2 ? '#38bdf8' : '#3a4a56'));
-        wctx.fillRect(dx, py, 2, 2);
+        hist[y >> 2]++;
+        if (inCy && cx >= cx0 && cx < cx1) { cSum += y; cCnt++; }
+        const py = (wfH - 6) - Math.round(y * yScale);
+        const o = (py * wfW + cx) << 2;
+        if (y >= clipY) {
+          out[o]     = Math.min(255, out[o] + 72);
+          out[o + 1] = Math.min(255, out[o + 1] + 18);
+          out[o + 2] = Math.min(255, out[o + 2] + 18);
+        } else {
+          out[o]     = Math.min(255, out[o] + 16);
+          out[o + 1] = Math.min(255, out[o + 1] + 46);
+          out[o + 2] = Math.min(255, out[o + 2] + 64);
+        }
       }
     }
     if (cCnt > 0) liveSpotIre = Math.round(((cSum / cCnt) * 100) / 255);
   } else {
     const t = Date.now() * 0.0025;
-    for (let cx = 0; cx < W; cx++) {
-      const base = 0.42 + 0.22 * Math.sin(cx * 0.06 + t) + 0.08 * Math.cos(cx * 0.19 - t);
-      for (let s = -2; s <= 2; s++) {
-        const yn = Math.max(0.04, Math.min(0.95, base + s * 0.035));
-        const b32 = Math.min(31, Math.floor(yn * 32));
-        hist[b32] += 3;
-        const py = wfCv.height - 3 - Math.round(yn * (wfCv.height - 6));
-        wctx.fillStyle = (yn * 100 >= clipIre) ? '#ef4444' : (s === 0 ? '#ffffff' : '#38bdf8');
-        wctx.fillRect(cx << 1, py, 2, 2);
+    for (let cx = 0; cx < wfW; cx++) {
+      const base = 0.42 + 0.22 * Math.sin(cx * 0.015 + t) + 0.08 * Math.cos(cx * 0.048 - t);
+      for (let s = -4; s <= 4; s++) {
+        const yn = Math.max(0.03, Math.min(0.96, base + s * 0.018));
+        const y = Math.round(yn * 255);
+        hist[y >> 2] += 4;
+        const py = (wfH - 6) - Math.round(y * yScale);
+        const o = (py * wfW + cx) << 2;
+        const w = (s === 0) ? 3 : 1;
+        if (y >= clipY) {
+          out[o] = Math.min(255, out[o] + 75 * w); out[o + 1] = Math.min(255, out[o + 1] + 20 * w); out[o + 2] = Math.min(255, out[o + 2] + 20 * w);
+        } else {
+          out[o] = Math.min(255, out[o] + 28 * w); out[o + 1] = Math.min(255, out[o + 1] + 65 * w); out[o + 2] = Math.min(255, out[o + 2] + 85 * w);
+        }
       }
     }
   }
+  wctx.putImageData(wfImgBuf, 0, 0);
 
-  /* Dashed V-Log 77% / Rec.709 92% clip & 18% middle gray guides */
-  const yClip = wfCv.height - 3 - Math.round((clipIre / 100) * (wfCv.height - 6));
-  const yMid  = wfCv.height - 3 - Math.round((midIre / 100) * (wfCv.height - 6));
-  wctx.strokeStyle = '#ef4444'; wctx.setLineDash([4, 4]);
-  wctx.beginPath(); wctx.moveTo(0, yClip); wctx.lineTo(wfCv.width, yClip); wctx.stroke();
+  /* Subtle 25/50/75 IRE graticule + dashed V-Log 77% / Rec.709 92% clip & middle gray guides */
+  wctx.lineWidth = 1;
+  wctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  for (const g of [25, 50, 75]) {
+    const yg = (wfH - 6) - Math.round((g / 100) * (wfH - 12)) + 0.5;
+    wctx.beginPath(); wctx.moveTo(0, yg); wctx.lineTo(wfW, yg); wctx.stroke();
+  }
+  const yClip = (wfH - 6) - Math.round((clipIre / 100) * (wfH - 12)) + 0.5;
+  const yMid  = (wfH - 6) - Math.round((midIre / 100) * (wfH - 12)) + 0.5;
+  wctx.strokeStyle = '#ef4444cc'; wctx.setLineDash([6, 6]);
+  wctx.beginPath(); wctx.moveTo(0, yClip); wctx.lineTo(wfW, yClip); wctx.stroke();
   wctx.strokeStyle = '#38bdf888';
-  wctx.beginPath(); wctx.moveTo(0, yMid); wctx.lineTo(wfCv.width, yMid); wctx.stroke();
+  wctx.beginPath(); wctx.moveTo(0, yMid); wctx.lineTo(wfW, yMid); wctx.stroke();
   wctx.setLineDash([]);
 
-  /* Render 32-band Luma Histogram */
+  /* Render crisp 64-band Luma Histogram */
   hctx.fillStyle = '#060606';
   hctx.fillRect(0, 0, hiCv.width, hiCv.height);
   let mx = 1;
-  for (let i = 0; i < 32; i++) if (hist[i] > mx) mx = hist[i];
-  const bw = Math.floor((hiCv.width - 8) / 32);
-  const clipBin = Math.floor((clipIre * 32) / 100);
-  for (let i = 0; i < 32; i++) {
-    const bh = Math.round((hist[i] / mx) * (hiCv.height - 10));
+  for (let i = 0; i < 64; i++) if (hist[i] > mx) mx = hist[i];
+  const bw = (hiCv.width - 12) / 64;
+  const clipBin = Math.floor((clipIre * 64) / 100);
+  for (let i = 0; i < 64; i++) {
+    const bh = Math.round((hist[i] / mx) * (hiCv.height - 16));
     if (bh <= 0) continue;
-    hctx.fillStyle = (i >= clipBin) ? '#ef4444' : ((i >= 11 && i <= 18) ? '#fb7185' : '#585858');
-    hctx.fillRect(4 + i * bw, hiCv.height - 4 - bh, Math.max(2, bw - 1), bh);
+    hctx.fillStyle = (i >= clipBin) ? '#ef4444' : ((i >= 22 && i <= 36) ? '#fb7185' : '#646464');
+    hctx.fillRect(6 + Math.round(i * bw), hiCv.height - 6 - bh, Math.max(2, Math.floor(bw) - 1), bh);
   }
 }
 
-setInterval(renderScopes, 120);
+setInterval(renderScopes, 66);
 setInterval(async () => {
   try {
     const r = await fetch('/api/state');
@@ -985,6 +1053,25 @@ def make_handler(bridge: GH5SWirelessBridge):
 
             if self.path.startswith("/api/state"):
                 self._send_json(200, bridge.get_public_state())
+                return
+
+            if self.path.startswith("/frame.jpg"):
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                try:
+                    after = int(qs.get("after", ["-1"])[0])
+                except ValueError:
+                    after = -1
+                seq, jpg = bridge.wait_next_jpeg(after, timeout=1.0)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.send_header("Cache-Control", "no-store, private")
+                self.send_header("X-Frame-Seq", str(seq))
+                self.end_headers()
+                try:
+                    self.wfile.write(jpg)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
                 return
 
             if self.path.startswith("/stream.mjpg"):
